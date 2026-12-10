@@ -90,7 +90,7 @@ Playback is always lined up to the sample; live monitoring is allowed to skip wh
 
 ## Engine spike
 
-The spike is a throwaway Windows app that proves this spec and Spec 4 on the owner's own PC before any DAW feature is built. It has no real UI: a window with a device picker, play, record, a CPU readout and counters. Phase 0's gate is met when every check below passes on BMO, the owner's main PC.
+The spike is a throwaway Windows app that proves this spec and Spec 4 on the owner's own PC before any DAW feature is built. It has no real UI: a window with a device picker, play, record, a CPU readout and counters. Phase 0's gate is met when every check below passes on BMO, the owner's main PC, with its Focusrite Scarlett 2i2 4th Gen.
 
 | Check | Setup | Pass when |
 | --- | --- | --- |
@@ -107,7 +107,7 @@ The spike's code is not kept as the engine. What carries forward is the measured
 
 Each has a default the spike and build use unless the owner changes it.
 
-- [ ] **Which audio interface is on BMO?** Needed to set up the spike and the loopback test. Default: test with whatever ASIO driver BMO has, and WASAPI as a second run.
+- [x] **Which audio interface is on BMO?** A Focusrite Scarlett 2i2 4th Gen, used on both PCs (owner, 9 Dec 2026). The spike runs on its Focusrite ASIO driver first and WASAPI second. It has 2 inputs, so the long-recording check uses both. For the loopback check, a cable runs from line output 2 to input 2.
 - [ ] **Monitor-path cutoff.** Default: inserts reporting more than 64 samples are skipped while monitoring. If VStrip's limiter lookahead is above that, VStrip runs with only its limiter skipped while live.
 - [ ] **Target buffer size.** Default: 128 samples at 48 kHz.
 - [ ] **Single audio thread at MVP.** Default: yes, with a parallel worker pool added once the spike shows the need.

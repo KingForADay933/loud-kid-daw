@@ -105,4 +105,5 @@ Each has a default the build uses unless the owner changes it.
 - [ ] **Pre-roll and post-roll defaults.** Default: 2 bars before, 1 bar after.
 - [ ] **Loop record: which cycle wins the comp?** Default: the last full cycle.
 - [ ] **Record on the fly grabs the 2 seconds before the press.** Default: yes, as hidden handles.
+- [ ] **Cue mix on 2-output interfaces.** The owner's Scarlett 2i2 4th Gen has one pair of line outputs, and its headphone jack appears to play the same mix ([Focusrite guide](https://userguides.focusrite.com/hc/en-gb/articles/19640363197458-2i2-4th-Gen-hardware-features); to confirm on the unit). If so, on that interface the cue bus and the main mix go to the same place, and "Add vocal booth" skips the separate cue send. Default: offer a cue send only when the interface has a second output pair.
 - [ ] **Inputs at MVP.** Default: up to 8 armed inputs at once, enough for a vocal plus a guitar or a small group; more after the spike measures disk speed.
