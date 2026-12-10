@@ -31,6 +31,7 @@ if(CAMPUS_SPIKE_APP)
     juce_add_gui_app(CampusSpike
         PRODUCT_NAME "Campus Engine Spike"
         COMPANY_NAME "Loud Kid Audio"
+        BUNDLE_ID com.loudkidaudio.campusspike
         VERSION 0.0.1)
 
     target_sources(CampusSpike PRIVATE

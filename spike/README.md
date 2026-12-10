@@ -9,11 +9,16 @@ The spike's code is not kept as the engine. What carries forward is the measured
 You need Visual Studio 2026 with the **Desktop development with C++** workload (it includes CMake and Ninja), and Git. The first build downloads JUCE 9.0.6, so it takes a few minutes.
 
 1. In GitHub Desktop, fetch and switch to this branch (or to `main` once the PR is merged).
-2. Open **Developer PowerShell for VS 2026** from the Start menu.
-3. Run:
+2. Open **Developer PowerShell for VS 2026** from the Start menu. It starts on the 32-bit compiler, so switch it to 64-bit first:
 
    ```powershell
-   cd C:\Users\Darius\Documents\GitHub\loud-kid-daw
+   & "C:\Program Files\Microsoft Visual Studio\18\Community\Common7\Tools\Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64
+   ```
+
+3. Go to the repo folder (in GitHub Desktop, **Repository > Show in Explorer** shows where it is) and run:
+
+   ```powershell
+   cd C:\Users\Darius\Documents\GitHub\loud-kid-daw\loud-kid-daw
    cmake --preset windows
    cmake --build --preset spike
    cmake --build --preset tests
