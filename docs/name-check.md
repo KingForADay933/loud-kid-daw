@@ -1,6 +1,6 @@
 # LKA Campus: Quick Name Check
 
-Status: free web screen, 10 Dec 2026. Not legal clearance.
+Status: free web screen plus the owner's own USPTO search, 9 to 10 Dec 2026. Not legal clearance.
 
 Risk for "Campus" as a DAW name looks low to medium: no music or audio software called Campus turned up, but CAMPUS is a common word with live marks in software (Class 9) and education (Class 41), so it would be hard to own on its own.
 
@@ -20,13 +20,28 @@ What that means: a rival is unlikely to stop Campus being used for a DAW, but Lo
 
 The owner chose **LKA Campus** as the full product name (9 Dec 2026), with "Campus" as the short name inside the app. Pairing the word with the company follows the VStrip rule in the plug-in repo's AGENTS.md and is the form that can be filed later.
 
-- [ ] **Owner: search USPTO yourself.** The USPTO search site is blocked from the cloud, as it was for the plug-in check. Search the word CAMPUS in Classes 9 and 42 at [tmsearch.uspto.gov](https://tmsearch.uspto.gov) and look for anything about music, audio or recording.
+- [x] **Owner: search USPTO yourself.** Done 9 Dec 2026; results are in the next section.
+  Original step: The USPTO search site is blocked from the cloud, as it was for the plug-in check. Search the word CAMPUS in Classes 9 and 42 at [tmsearch.uspto.gov](https://tmsearch.uspto.gov) and look for anything about music, audio or recording.
 - [ ] **Owner: check the EU and UK registers** (EUIPO eSearch, UK IPO) for the same, if Campus will be sold there.
 - [ ] Use the TM symbol and keep proof of first public use (the first alpha build page), as planned for the plug-ins.
 - [ ] Add Campus to the `TRADEMARKS.md` planned for the open-source release.
 - [ ] Attorney check before any paid launch or filing, per the existing IP plan.
 
 If the owner's register search finds a music or audio product called Campus, the fallback is the school-theme shortlist from the naming brainstorm (Homeroom is already taken by the plug-in line, so Auditorium, Band Room or Yearbook).
+
+## USPTO search by the owner (9 Dec 2026)
+
+A wordmark search for "Campus" returned 2,256 marks, 561 of them live. The owner filtered to Class 9 (coordinated classes) and shared the first screens. None of the marks shown covers music, audio or recording software.
+
+| Mark | Owner | Class and goods | Status | Risk to a DAW |
+| --- | --- | --- | --- | --- |
+| @CAMPUS (serial 90454427) | Individual, USA | 9: downloadable cloud-computing software for mobile devices | Live, registered | Low: same class, unrelated software; the closest live software mark seen |
+| CAMPUS I.D. (serial 78624579) | Campus I.D., Inc. | 6, 9, 14, 16, 20, 21: metal boxes, garment hooks and similar goods | Live, registered | Low |
+| CAMPUS + (serial 87151197) | Learfield Communications, LLC | 35: promoting goods and services of businesses | Live, registered | Low |
+| CAMPUS LITE (serial 99649254) | Kokuyo | 8, 16: scissors, stationery | Live, pending | Low |
+| CAMPUS AR, E CAMPUS, CAMPUS (globe design), CAMPUS-RS and others | Various | 9, 38, 42 | Dead or cancelled | None |
+
+The search supports the earlier finding. Plain CAMPUS is crowded, and nothing in audio software was seen. LKA Campus is the right full name. Only the first screens of the 561 live marks were reviewed, so this is still a screen, not a clearance.
 
 ## Sources
 
