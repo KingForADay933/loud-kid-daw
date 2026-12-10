@@ -8,6 +8,7 @@ LKA Campus is the full product name of the Loud Kid Audio DAW (owner decision, 9
 | [2. Session file format](02-session-file-format.md) | Song folder, JSON session file, audio files, plug-in state, versioning, saving and crash recovery |
 | [3. Engine threading model](03-engine-threading.md) | Threads, audio-thread rules, playback graph swap, delay compensation, monitor path, engine spike gate |
 | [4. Recording path](04-recording-path.md) | Capture to take file, record states, pre-roll, punch and loop, latency placement, monitoring, failures |
+| [5. Sharing LoudKidCore](05-shared-code.md) | How Campus builds against LoudKidCore from the plug-in repo: pinned fetch, local-clone switch, smoke test |
 
 Also: [name check](../name-check.md) for "Campus".
 
