@@ -37,7 +37,7 @@ The grid lives in the bottom panel (design plan, main surfaces) and shows one pa
 
 ## Steps and note rows
 
-Every row is either a hit row (drums: every step plays the same sound) or a note row (808s, keys: every step also has a note). Note rows are what let a user write an 808 line or a chord stab in Phase 1, before the piano roll arrives in Phase 2.
+Every row is either a hit row (drums: every step plays the same sound) or a note row (808s, keys: every step also has a note). Note rows let a user write an 808 line or a chord stab straight in the grid; the basic piano roll (Spec 13, moved into Phase 1 by the owner on 10 Dec 2026) edits the same notes in more detail.
 
 | Per step | Hit row | Note row | Default |
 | --- | --- | --- | --- |
@@ -49,8 +49,8 @@ Every row is either a hit row (drums: every step plays the same sound) or a note
 
 - A note row shows a thin strip under it with each step's note name; clicking a step's note opens a small scale-first note picker. Up and Down keys move the selected step's note through the scale.
 - The song key lives in the transport bar. Changing it never moves existing notes; it only changes which notes the picker offers first.
-- Chords are rows: three keys rows on the same sound make a triad. A real chord tool waits for the piano roll (Phase 2).
-- Internally each step becomes a note at a tick position (960 per quarter note, Spec 1), so the Phase 2 piano roll opens the same notes with nothing converted.
+- Chords are rows: three keys rows on the same sound make a triad. A row can also hold chords drawn in the piano roll (Spec 13); a chord tool that stamps them in one click is Phase 2.
+- Internally each step becomes a note at a tick position (960 per quarter note, Spec 1), so the piano roll (Spec 13) opens the same notes with nothing converted.
 
 ## Rows and sounds
 
@@ -124,4 +124,4 @@ Each has a default the build uses unless the owner changes it.
 - [ ] **Swing range.** Default: 0 to 100 %, where 100 % is a full triplet feel, starting at 0 %.
 - [ ] **Pattern mode for new songs.** Default: yes, with a visible Pattern / Song switch that never flips by itself.
 - [ ] **Rows shared by all patterns.** Default: yes, like a drum machine. The alternative is each pattern having its own rows.
-- [ ] **Live MIDI-keyboard recording into patterns.** Default: Phase 2, with the piano roll. Phase 1 plays a MIDI keyboard live through the armed instrument but does not record it.
+- [ ] **Live MIDI-keyboard recording into patterns.** Default: Phase 2. Phase 1 plays a MIDI keyboard live through the armed instrument but does not record it.
