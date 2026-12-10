@@ -41,7 +41,16 @@ A wordmark search for "Campus" returned 2,256 marks, 561 of them live. The owner
 | CAMPUS LITE (serial 99649254) | Kokuyo | 8, 16: scissors, stationery | Live, pending | Low |
 | CAMPUS AR, E CAMPUS, CAMPUS (globe design), CAMPUS-RS and others | Various | 9, 38, 42 | Dead or cancelled | None |
 
-The search supports the earlier finding. Plain CAMPUS is crowded, and nothing in audio software was seen. LKA Campus is the right full name. Only the first screens of the 561 live marks were reviewed, so this is still a screen, not a clearance.
+The owner also exported the first 500 of the 2,256 results (123 live, 377 dead). A keyword scan of every row's goods and services for music, audio, sound, recording, song, beat, podcast and instrument found **no mark for music-making, audio-editing or recording software**. The nearest hits are services or content, not software:
+
+| Mark | Owner | Class and goods | Status | Risk to a DAW |
+| --- | --- | --- | --- | --- |
+| MBS MEDIA CAMPUS (serial 88289814) | MBS Media Campus, LLC | 41: recording, production and post-production services in music, video and film | Live, registered | Low to medium: a studio service, not software, but in music. Avoid the word "Campus" alone in studio-service marketing |
+| AVENGERS CAMPUS (serial 88592878) | Marvel Characters, Inc. | 9: music recordings, games, phone cases | Live, registered | Low: a theme-park brand; distinct with "Avengers" |
+| CHECKPOINTXP ON CAMPUS (serial 90120997) | Beasley Media Group, LLC | 41: radio and podcasts about eSports | Live, registered | Low |
+| CAMPUS CAST (serial 97558844), CAMPUS RECORDS (serial 75928778) | Various | 42 podcast software; 35/41 music retail | Dead | None |
+
+The search supports the earlier finding. Plain CAMPUS is crowded, and nothing in audio software was seen. LKA Campus is the right full name. The remaining 1,756 results were not exported or reviewed, so this is still a screen, not a clearance.
 
 ## Sources
 
