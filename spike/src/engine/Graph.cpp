@@ -63,6 +63,9 @@ float CompiledGraph::process (float* outL, float* outR, int n, int64_t pos, bool
         if (missing > 0)
         {
             stats.underrunEvents.fetch_add (1, std::memory_order_relaxed);
+            if (stats.firstUnderrunPos.load (std::memory_order_relaxed) < 0)
+                stats.firstUnderrunPos.store (pos, std::memory_order_relaxed);
+            stats.lastUnderrunPos.store (pos, std::memory_order_relaxed);
             stats.underrunFrames.fetch_add ((uint64_t) missing, std::memory_order_relaxed);
         }
 

@@ -49,6 +49,8 @@ public:
     int64_t passTimelineStart() const noexcept { return passStart.load(); }
     std::optional<TakeInfo> takeFinished();
     juce::File currentSidecar() const;
+    /** Slowest header update + flush to disk, in ms, since the pass started. */
+    double slowestHeaderUpdateMs() const noexcept { return slowestHeader.load(); }
 
     /** Audio thread. inputs[i] is physical input i, or nullptr. */
     void processBlock (const float* const* inputs, int n, int64_t timelinePos) noexcept;
@@ -88,5 +90,6 @@ private:
     juce::File sidecar;
     juce::uint32 lastHeaderUpdate = 0;
     std::optional<TakeInfo> finished;
+    std::atomic<double> slowestHeader { 0.0 };
 };
 }

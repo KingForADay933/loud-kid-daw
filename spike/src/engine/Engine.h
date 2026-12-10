@@ -14,6 +14,8 @@ struct EngineStats
     std::atomic<float> loadNow { 0.0f }, loadMax { 0.0f };     // callback time / block time
     std::atomic<float> masterPeak { 0.0f };                    // since the last resetPeak()
     std::atomic<int> mixLatency { 0 };                         // current graph's L_mix
+    std::atomic<uint64_t> framesProcessed { 0 };               // every frame the device asked for
+    std::atomic<int64_t> firstUnderrunPos { -1 }, lastUnderrunPos { -1 }; // transport position
 };
 
 /** The real-time core. Platform-neutral: the app's device callback feeds it, and the tests

@@ -182,7 +182,10 @@ void DiskStreamer::run()
 {
     while (! threadShouldExit())
     {
+        const auto t0 = juce::Time::getMillisecondCounterHiRes();
         serviceAllNow();
+        const auto ms = juce::Time::getMillisecondCounterHiRes() - t0;
+        if (ms > longestPass.load()) longestPass.store (ms);
         wake.wait (5);
     }
 }

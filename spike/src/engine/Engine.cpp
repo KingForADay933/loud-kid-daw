@@ -153,6 +153,7 @@ void EngineCore::process (const float* const* inputs, int numInputs, float* cons
     if (load > stats.loadMax.load()) stats.loadMax.store (load);
     if (load >= 1.0f) stats.lateCallbacks.fetch_add (1);
     stats.callbacks.fetch_add (1);
+    stats.framesProcessed.fetch_add ((uint64_t) n);
 }
 
 //==============================================================================

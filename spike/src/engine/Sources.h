@@ -100,11 +100,15 @@ public:
     void rewindAll();
     bool waitUntilPrimed (const std::vector<std::shared_ptr<ClipStream>>& streams, int timeoutMs);
     int numStreams();
+    /** Longest single pass over all streams, in ms (a long one starves the rings). */
+    double longestPassMs() const noexcept { return longestPass.load(); }
+    void resetTiming() noexcept { longestPass.store (0.0); }
 
 private:
     void run() override;
     juce::CriticalSection lock;
     std::vector<std::weak_ptr<ClipStream>> streams;
     juce::WaitableEvent wake;
+    std::atomic<double> longestPass { 0.0 };
 };
 }

@@ -311,6 +311,75 @@ void testCrashSafeHeader()
 }
 
 //==============================================================================
+struct SineSource : Source
+{
+    explicit SineSource (double hz) : freq (hz) {}
+    int render (float* const* ch, int numChannels, int n, int64_t pos, bool playing) noexcept override
+    {
+        for (int i = 0; i < n; ++i)
+        {
+            const float v = playing ? 0.2f * (float) std::sin (juce::MathConstants<double>::twoPi * freq * (double) (pos + i) / sr) : 0.0f;
+            for (int c = 0; c < numChannels; ++c) ch[c][i] = v;
+        }
+        return 0;
+    }
+    double freq;
+};
+
+/** Largest sample-to-sample step on the left output over `blocks` blocks. */
+float maxStep (Rig& rig, int blocks, std::function<void (int)> each)
+{
+    float prev = rig.out.getSample (0, block - 1), worst = 0.0f;
+    for (int b = 0; b < blocks; ++b)
+    {
+        each (b);
+        rig.disk.serviceAllNow();
+        rig.engine.process (rig.in.getArrayOfReadPointers(), 2, rig.out.getArrayOfWritePointers(), 2, block);
+        rig.scene.tick();
+        for (int i = 0; i < block; ++i)
+        {
+            const float x = rig.out.getSample (0, i);
+            worst = juce::jmax (worst, std::abs (x - prev));
+            prev = x;
+        }
+    }
+    return worst;
+}
+
+void testSwapContinuity()
+{
+    std::puts ("Swap continuity: do graph swaps put steps into tracks that keep playing?");
+    auto setup = [] (Rig& rig)
+    {
+        for (double hz : { 110.0, 220.0, 330.0 })
+            rig.scene.addSourceTrack (std::make_shared<SineSource> (hz), { std::make_shared<EqCompStandIn>() }, 1.0f, 0.0f);
+        rig.scene.setMaster ({ std::make_shared<BusGlueStandIn>(), std::make_shared<MasterStandIn>() });
+        rig.scene.commit();
+        rig.engine.setPlaying (true);
+        rig.run (2000); // let compressors settle
+    };
+    const int blocks = (int) (20 * sr / block);
+
+    Rig still;
+    setup (still);
+    const float baseline = maxStep (still, blocks, [] (int) {});
+
+    Rig swapping;
+    setup (swapping);
+    int extra = -1;
+    const int every = (int) (0.5 * sr / block);
+    const float withSwaps = maxStep (swapping, blocks, [&] (int b)
+    {
+        if (b % every != 0) return;
+        if (extra < 0) extra = swapping.scene.addSourceTrack (std::make_shared<NoiseSource> (0.5f), { std::make_shared<EqCompStandIn>() }, 0.0f, 0.0f);
+        else { swapping.scene.removeTrack (extra); extra = -1; }
+        swapping.scene.commit();
+    });
+    std::printf ("  largest step: %.5f steady, %.5f with a silent track swapped every 0.5 s\n", baseline, withSwaps);
+    expect (withSwaps <= baseline * 1.05f + 1.0e-4f, "swapping a silent track adds no step to the tracks that keep playing");
+}
+
+//==============================================================================
 void testThroughput()
 {
     std::puts ("Throughput: 16 tracks of EQ+comp into the bus and master stand-ins (no device)");
@@ -350,6 +419,7 @@ int main()
     testGraphSwap();
     testPlacementWithSimulatedLoopback();
     testCrashSafeHeader();
+    testSwapContinuity();
     testThroughput();
     std::printf ("\n%s: %d failure(s)\n", failures == 0 ? "ALL PASSED" : "FAILED", failures);
     tempDir().deleteRecursively();

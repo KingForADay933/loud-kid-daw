@@ -160,7 +160,8 @@ void ResultsStore::save() const
 struct Counters
 {
     int xruns = -1;
-    uint64_t late = 0, underrunEvents = 0, underrunFrames = 0, allocations = 0, swaps = 0;
+    uint64_t late = 0, underrunEvents = 0, underrunFrames = 0, allocations = 0, swaps = 0, frames = 0;
+    double wallSeconds = 0;
 
     static Counters now (AppCore& core)
     {
@@ -172,6 +173,8 @@ struct Counters
         c.underrunFrames = s.underrunFrames.load();
         c.allocations = rt::allocationsOnAudioThread();
         c.swaps = s.graphSwaps.load();
+        c.frames = s.framesProcessed.load();
+        c.wallSeconds = juce::Time::getMillisecondCounterHiRes() * 0.001;
         return c;
     }
 };
@@ -299,6 +302,15 @@ protected:
         core.scene.commit();
     }
 
+    juce::String graphTimeoutMessage()
+    {
+        const auto info = core.device->info();
+        return "The graph was not built within 10 s. Device "
+               + (info.running ? "running (" + info.typeName + ")" : juce::String ("NOT running"))
+               + ", graph swaps " + juce::String ((juce::int64) core.engine.stats.graphSwaps.load())
+               + ". Did the device type change during the check? Run it again.";
+    }
+
     bool graphLive() const
     {
         return core.engine.stats.graphSwaps.load() > swapsAtCommit && core.builder.idle();
@@ -306,6 +318,9 @@ protected:
 
     void countersStart()
     {
+        core.engine.stats.firstUnderrunPos.store (-1);
+        core.engine.stats.lastUnderrunPos.store (-1);
+        core.disk.resetTiming();
         startCounters = Counters::now (core);
         cpuSum = 0; cpuMax = 0; cpuSamples = 0;
         core.engine.resetLoadMax();
@@ -333,7 +348,25 @@ protected:
         result.metric ("CPU (device manager) average / max",
                        juce::String (cpuSamples > 0 ? 100.0 * cpuSum / cpuSamples : 0.0, 1) + "% / " + juce::String (100.0 * cpuMax, 1) + "%");
         result.metric ("Worst callback (share of the buffer's time)", juce::String (100.0 * core.engine.stats.loadMax.load(), 1) + "%");
-        return xr <= 0 && late == 0 && (! includeUnderruns || under == 0) && allocs == 0;
+
+        // Audio the device asked for vs. wall-clock time. A driver that silently skips
+        // callbacks shows up here even when it reports no xruns.
+        const double wall = end.wallSeconds - startCounters.wallSeconds;
+        const double audioSecs = (double) (end.frames - startCounters.frames) / dev.sampleRate;
+        const double missing = wall - audioSecs;
+        const bool clockOk = missing < 0.1;
+        result.metric ("Audio processed vs wall clock", juce::String (audioSecs, 2) + " s of audio in " + juce::String (wall, 2)
+                                                         + " s (" + juce::String (missing, 2) + " s missing; limit 0.1 s)");
+        if (includeUnderruns && under > 0)
+        {
+            const auto first = core.engine.stats.firstUnderrunPos.load();
+            const auto last = core.engine.stats.lastUnderrunPos.load();
+            result.metric ("Under-runs happened between", fmtTime ((double) first / dev.sampleRate) + " and "
+                                                          + fmtTime ((double) last / dev.sampleRate) + " into playback");
+        }
+        if (includeUnderruns)
+            result.metric ("Longest disk-reader pass", juce::String (core.disk.longestPassMs(), 1) + " ms (the rings hold 2,000 ms)");
+        return xr <= 0 && late == 0 && (! includeUnderruns || under == 0) && allocs == 0 && clockOk;
     }
 
     bool fullLength;
@@ -386,7 +419,7 @@ public:
             case 0:
                 progress = "Building the graph";
                 if (graphLive()) { core.scene.playFromStart(); nextPhase (1); }
-                else if (elapsed() > 5) fail ("The graph was not built within 5 s");
+                else if (elapsed() > 10) fail (graphTimeoutMessage());
                 break;
             case 1:
                 progress = "Warming up";
@@ -450,7 +483,7 @@ public:
                     if (r.failed()) { fail (r.getErrorMessage()); return; }
                     nextPhase (1);
                 }
-                else if (elapsed() > 5) fail ("The graph was not built within 5 s");
+                else if (elapsed() > 10) fail (graphTimeoutMessage());
                 break;
             case 1:
             {
@@ -606,13 +639,14 @@ public:
                     graphsAtStart = core.builder.graphsBuilt();
                     nextPhase (1);
                 }
-                else if (elapsed() > 10) fail ("The graph was not built within 10 s");
+                else if (elapsed() > 10) fail (graphTimeoutMessage());
                 break;
             case 1:
             {
                 sampleCpu();
                 const double t = elapsed();
-                progress = "Adding and removing a track every 0.5 s: " + fmtTime (t) + " of " + fmtTime (length) + ". Listen for clicks.";
+                progress = "Adding and removing a silent track every 0.5 s: " + fmtTime (t) + " of " + fmtTime (length)
+                           + ". Listen: the 8 tracks should play on without any click or skip.";
                 if (memAtWarm == 0 && t > 20.0) memAtWarm = sys::privateMemoryBytes();
                 if (t >= nextToggle)
                 {
@@ -641,7 +675,10 @@ private:
         {
             auto files = clips();
             juce::String err;
-            extra = core.scene.addClipTrack (files[8 + (cycles % 8)], { std::make_shared<EqCompStandIn>() }, 0.22f, 0.0f, err);
+            // The swapped track is silent, so anything heard is the engine disturbing the 8 tracks
+            // that keep playing, not the new clip's own attack (a clip starting mid-loop sounds
+            // like a hit). It still goes through EQ+comp, so every swap is a full rebuild.
+            extra = core.scene.addClipTrack (files[8 + (cycles % 8)], { std::make_shared<EqCompStandIn>() }, 0.0f, 0.0f, err);
         }
         else
         {
@@ -675,7 +712,7 @@ private:
                                + (! freed ? "Old graphs were not freed." : ""));
             return;
         }
-        needAnswer ("Did you hear any clicks or pops while tracks were added and removed?",
+        needAnswer ("Did the 8 steady tracks ever click, pop or skip? (The swapped track is silent.)",
                     "No dropouts, memory flat (" + juce::String (growthMb, 2) + " MB), " + juce::String (cycles) + " swaps. Waiting for your listening answer.");
     }
 
@@ -726,7 +763,7 @@ public:
                     }
                     nextPhase (1);
                 }
-                else if (elapsed() > 10) fail ("The graph was not built within 10 s");
+                else if (elapsed() > 10) fail (graphTimeoutMessage());
                 break;
             case 1:
             {
@@ -736,7 +773,9 @@ public:
                            + fmtTime (elapsed()) + " of " + fmtTime (length)
                            + "  |  dropouts " + juce::String ((juce::int64) (now.late - startCounters.late))
                            + (now.xruns >= 0 && startCounters.xruns >= 0 ? " + " + juce::String (now.xruns - startCounters.xruns) + " driver" : juce::String())
-                           + ", under-runs " + juce::String ((juce::int64) (now.underrunEvents - startCounters.underrunEvents));
+                           + ", under-runs " + juce::String ((juce::int64) (now.underrunEvents - startCounters.underrunEvents))
+                           + ", audio behind clock " + juce::String ((now.wallSeconds - startCounters.wallSeconds)
+                                                                     - (double) (now.frames - startCounters.frames) / dev.sampleRate, 2) + " s";
                 if (elapsed() >= length)
                 {
                     capturedAtStop = rec.framesCaptured();
@@ -787,6 +826,7 @@ private:
         result.metric ("Gaps from a full record buffer", juce::String (take.gapCount) + " (" + juce::String (take.gapFrames) + " frames)");
         result.metric ("Record buffer peak fill", juce::String (100.0f * take.maxRingFill, 1) + "% (Spec 4 shows a disk warning above 50%)");
         result.metric ("Pre-roll handle", juce::String (take.prerollFrames) + " frames");
+        result.metric ("Slowest take-header update and flush", juce::String (core.engine.recorder().slowestHeaderUpdateMs(), 1) + " ms");
         const bool pass = clean && filesOk && take.gapCount == 0;
         finish (pass, pass ? "No dropouts; both takes complete and readable (" + fmtTime (length) + ")"
                            : juce::String (! clean ? "Dropouts or under-runs. " : "") + (! filesOk ? "A take file is incomplete. " : "")
@@ -829,7 +869,7 @@ public:
                     if (r.failed()) { fail (r.getErrorMessage()); return; }
                     nextPhase (1);
                 }
-                else if (elapsed() > 10) fail ("The graph was not built within 10 s");
+                else if (elapsed() > 10) fail (graphTimeoutMessage());
                 break;
             case 1:
             case 2:

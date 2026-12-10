@@ -64,6 +64,7 @@ juce::Result Recorder::startPass (const juce::File& folder, const juce::String& 
     writeSidecar (sidecar, pending, rate, false);
 
     finished.reset();
+    slowestHeader.store (0.0);
     ringFillMax.store (0.0f);
     captured.store (0);
     audioStopped.store (false);
@@ -206,9 +207,12 @@ void Recorder::serviceWriter()
     const auto now = juce::Time::getMillisecondCounter();
     if (now - lastHeaderUpdate >= headerIntervalMs)
     {
+        const auto t0 = juce::Time::getMillisecondCounterHiRes();
         for (auto& w : writers)
             if (w != nullptr)
                 w->updateHeader();
+        const auto ms = juce::Time::getMillisecondCounterHiRes() - t0;
+        if (ms > slowestHeader.load()) slowestHeader.store (ms);
         lastHeaderUpdate = now;
     }
 
