@@ -40,15 +40,15 @@ The transport bar holds everything a vocal session uses, in one row: record, pla
 - **Punch markers** are a pair of flags in the ruler. Turning punch on uses them instead of a selection; dragging either flag moves it.
 - **Loop record**: turn loop on over a range, press record; each cycle becomes a take (Spec 4).
 - **Record on the fly**: press record during playback with nothing selected. The 2 seconds before the press are kept as a hidden handle (confirmed by the owner).
-- **Shortcuts.** R records, Space plays and stops, Ctrl+Space stops and discards the last pass (it is kept as an unused take, never deleted, and the discard is undoable).
+- **Shortcuts** follow the layout the owner already uses in Pro Tools: Ctrl+Space (or F12) starts recording, Space plays and stops, and Ctrl+Period during a pass stops it and discards that pass (it is kept as an unused take, never deleted, and the discard is undoable).
 
 ### Metronome
 
-Recording needs a click, so Phase 1 ships one. It plays a built-in click (our own synthesised sound, accent on beat one) to the main outputs and, when there is one, the cue bus.
+Recording needs a click, so Phase 1 ships one. It plays a built-in click (our own synthesised sound, accent on beat one) to the main outputs and, when there is one, the cue bus. It is one on/off switch in the transport bar (also 7 on the number pad): when it is on, it plays whenever the transport runs, in playback and in recording alike (owner, 10 Dec 2026).
 
 | Setting | Choices | Default |
 | --- | --- | --- |
-| When | Off / While recording / Always | While recording |
+| Metronome | On / Off | Off |
 | Count-in | None / 1 bar / 2 bars (used when pre-roll is 0) | None |
 | Level | -24 to +6 dB | -6 dB |
 
@@ -102,7 +102,7 @@ Each has a default the build uses unless the owner changes it.
 - [ ] **Cue mix on 2-output interfaces.** Default: skip the cue bus and cue send when the interface has only one output pair, as on the Scarlett 2i2. (Carried over from Spec 4; still to confirm on the unit.)
 - [ ] **Direct monitor tick box.** Default: unticked; when ticked, monitor is set to Off so the singer does not hear themselves twice.
 - [ ] **Latency warning threshold.** Default: suggest a smaller buffer when round-trip latency is above 12 ms.
-- [ ] **Metronome.** Default: plays only while recording, at -6 dB, no count-in.
+- [x] **Metronome.** One on/off switch; when on it plays during playback and recording alike (owner, 10 Dec 2026). Still a guess: it starts Off in a new song, at -6 dB, with no count-in.
 - [ ] **Comp crossfade.** Default: 10 ms equal-power at every boundary, adjustable up to 200 ms.
 - [ ] **Newest take lane on top.** Default: yes, directly under the comp lane.
-- [ ] **Ctrl+Space discards the last pass.** Default: yes, as an unused take (never deleted) and undoable.
+- [x] **Recording shortcuts.** Ctrl+Space records, as in Pro Tools (owner, 10 Dec 2026). Still a guess: F12 also records, and Ctrl+Period discards the pass being recorded, keeping it as an unused take.

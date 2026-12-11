@@ -90,7 +90,7 @@ The first time a clip lands on the timeline, a one-line hint points at the switc
 
 ## Starter content on launch
 
-A new song opens with one Instrument track named "Kit" holding Talent Show loaded with the starter kit, and one empty 1-bar pattern named "Beat 1" with eight rows: Kick, Snare, Clap, Closed hat, Open hat, Perc, 808 (note row) and Keys (note row). Tempo 140 BPM, key C minor. The kit's sounds and their licence are in Spec 7.
+A new song opens with one Instrument track named "Kit" holding Talent Show loaded with the starter kit, and one empty 1-bar pattern named "Beat 1" with eight rows: Kick, Snare, Clap, Closed hat, Open hat, Perc, 808 (note row) and Keys (note row). Tempo 140 BPM, key C major (owner, 10 Dec 2026). The kit's sounds and their licence are in Spec 7.
 
 ## What is saved
 
@@ -119,7 +119,7 @@ Each has a default the build uses unless the owner changes it.
 
 - [ ] **Steps per bar.** Default: 16 (1/16 notes), with 1/8, 1/32 and 1/16 triplets in the menu.
 - [ ] **Starting rows.** Default: Kick, Snare, Clap, Closed hat, Open hat, Perc, 808 and Keys, all empty.
-- [ ] **New-song tempo and key.** Default: 140 BPM, C minor.
+- [x] **New-song tempo and key.** 140 BPM, C major (owner chose C major, 10 Dec 2026).
 - [ ] **Pattern lengths.** Default: 1, 2, 4 or 8 bars, one length for every row of a pattern (different row lengths wait for a later phase).
 - [ ] **Swing range.** Default: 0 to 100 %, where 100 % is a full triplet feel, starting at 0 %.
 - [ ] **Pattern mode for new songs.** Default: yes, with a visible Pattern / Song switch that never flips by itself.

@@ -66,7 +66,7 @@ Every command below is one undo step (Spec 1) and works on the selected clips or
 | Delete time | Ctrl+Shift+Delete | Removes the selected range from every track and closes the gap (asked for, never a mode) |
 
 - **Overlaps.** When an audio clip is moved over another on the same lane, the clip on top plays and the one underneath is trimmed back where they meet. Undo restores both.
-- **Clip edges never click.** Every audio clip edge gets a 3 ms fade unless the user draws a longer one.
+- **No automatic edge fades.** A clip plays exactly as cut; a fade happens only when the user draws one with the fade corners (owner, 10 Dec 2026). Comp boundaries inside a vocal still get their crossfades (Spec 8).
 - **Vocal tracks** follow the same commands on the comp lane: splitting the comp makes a segment boundary, and deleting a range makes it silent. The take files are never touched (Spec 2).
 
 ## Snap
@@ -80,6 +80,6 @@ Each has a default the build uses unless the owner changes it.
 - [ ] **Smart cursor zones.** Default: trim at the edges (6 px), fades at the top corners (10 px), select in the upper half, move in the lower half.
 - [ ] **Copy modifier.** Default: Ctrl-drag copies (the Windows convention); Alt-drag turns snap off.
 - [ ] **Overlapping audio clips.** Default: the clip on top plays and trims the one underneath, no automatic crossfade.
-- [ ] **Edge fades.** Default: 3 ms on every audio clip edge.
+- [x] **Edge fades.** None added automatically (owner, 10 Dec 2026).
 - [ ] **Snap on by default.** Default: yes, with the grid following zoom.
 - [ ] **Ripple edits.** Default: only Insert time and Delete time ripple, and only when used. No ripple mode.
