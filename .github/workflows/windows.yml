@@ -73,8 +73,14 @@ jobs:
       - name: Build the spike app
         run: cmake --build --preset spike
 
+      - name: Build CampusModelTests
+        run: cmake --build --preset model-tests
+
       - name: Run CampusEngineTests
         run: ctest --test-dir build/spike -C Release --verbose --no-tests=error
+
+      - name: Run CampusModelTests
+        run: ctest --test-dir build/model -C Release --verbose --no-tests=error
 
   lkc-smoke:
     name: LoudKidCore smoke test (x64 Release)
