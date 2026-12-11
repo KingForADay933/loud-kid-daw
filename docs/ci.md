@@ -4,7 +4,7 @@ Every pull request, and every push to `main`, is built and tested on a GitHub-ho
 
 | Check | What it does |
 |---|---|
-| **Engine tests (x64 Release)** | `cmake --preset windows`, then the `tests` and `spike` build presets, then runs `CampusEngineTests`. Skipped on branches that have no `CMakePresets.json` yet (`main` until the engine spike merges). |
+| **Engine tests (x64 Release)** | `cmake --preset windows`, then the `tests`, `spike`, `model-tests` and `engine-tests` build presets, then runs `CampusEngineTests` (spike), `CampusModelTests` and `CampusEngineLibTests` (the engine library). `CampusEngineDeviceCheck` is built so the device code always compiles, but not run (CI has no audio interface). |
 | **Campus app and timeline tests (x64 Release)** | Downloads `loud-kid-audio` at the pinned commit (the app uses its Loud Kid look and fonts), builds and runs `CampusTimelineTests`, builds the `Campus` app, then saves four screenshots of the window as the `campus-screenshots` artifact on the run's Summary page (best effort: the screenshot step never fails the check). Needs the same `LKA_DEPLOY_KEY` secret as the smoke test. |
 | **LoudKidCore smoke test (x64 Release)** | Downloads `loud-kid-audio` at the commit pinned in `cmake/LoudKidAudio.cmake`, builds `tools/lkc-smoke`, and checks it prints `LKC SMOKE PASSED`. |
 

@@ -1,0 +1,855 @@
+// LKA Campus engine library tests. AGPLv3.
+// Headless: they drive EngineCore::process() directly with made-up input, so they run in CI and
+// on any PC. The hardware gate (ASIO on the owner's PC) was the spike's job; see spike-results/.
+#include "Engine.h"
+#include "RtCheck.h"
+#include <NewSong.h>
+#include <cstdio>
+#include <cmath>
+#include <set>
+
+// The tests compare samples bit for bit on purpose.
+JUCE_BEGIN_IGNORE_WARNINGS_GCC_LIKE ("-Wfloat-equal")
+
+using namespace campus;
+using namespace campus::engine;
+
+namespace
+{
+int failures = 0, checks = 0;
+
+void expect (bool ok, const juce::String& what)
+{
+    ++checks;
+    if (! ok)
+    {
+        ++failures;
+        std::printf ("  [FAIL] %s\n", what.toRawUTF8());
+    }
+}
+
+void section (const char* name) { std::printf ("%s\n", name); }
+
+constexpr double sr = 48000.0;
+constexpr int block = 128;
+
+/** Deterministic noise, the same for a given index and channel. */
+float noise (juce::int64 index, int channel)
+{
+    auto x = (unsigned long long) index * 0x9E3779B97F4A7C15ull + (unsigned long long) (channel + 1) * 0xBF58476D1CE4E5B9ull;
+    x ^= x >> 31; x *= 0x94D049BB133111EBull; x ^= x >> 29;
+    return (float) ((double) (x >> 11) / 9007199254740992.0 * 2.0 - 1.0) * 0.5f;
+}
+
+// ---- Test processors ---------------------------------------------------------------------------
+struct DelayProc : Processor
+{
+    explicit DelayProc (int n) : amount (n) {}
+    void prepare (double, int) override { line.allocate (2, amount); }
+    void process (float* const* ch, int numCh, int n, const ProcessContext&) noexcept override { line.process (ch, numCh, n, amount); }
+    int latencySamples() const noexcept override { return reported.load(); }
+    int amount;
+    std::atomic<int> reported { 0 };
+    DelayLine line;
+};
+
+struct GainProc : Processor
+{
+    explicit GainProc (float g) : gain (g) {}
+    void prepare (double, int) override {}
+    void process (float* const* ch, int numCh, int n, const ProcessContext&) noexcept override
+    {
+        for (int c = 0; c < numCh; ++c) juce::FloatVectorOperations::multiply (ch[c], gain, n);
+    }
+    float gain;
+};
+
+/** An instrument that records the notes it receives, at absolute timeline positions. */
+struct MidiLog : Processor
+{
+    struct Event { juce::int64 time; bool on; int channel, note, velocity; };
+    void prepare (double, int) override { events.reserve (4096); }
+    void process (float* const* ch, int numCh, int n, const ProcessContext& ctx) noexcept override
+    {
+        for (int c = 0; c < numCh; ++c) juce::FloatVectorOperations::clear (ch[c], n);
+        if (ctx.midi == nullptr) return;
+        for (const auto meta : *ctx.midi)
+        {
+            const auto m = meta.getMessage();
+            if ((m.isNoteOn() || m.isNoteOff()) && events.size() < events.capacity())
+                events.push_back ({ ctx.position + meta.samplePosition, m.isNoteOn(), m.getChannel(), m.getNoteNumber(), m.getVelocity() });
+        }
+    }
+    std::vector<Event> events;
+};
+
+std::map<juce::String, Processor*> made; // insert id -> processor, for the tests to poke
+
+std::shared_ptr<Processor> testFactory (const InsertInfo& info)
+{
+    std::shared_ptr<Processor> p;
+    if (info.type.startsWith ("test.delay:"))
+    {
+        auto d = std::make_shared<DelayProc> (info.type.fromFirstOccurrenceOf (":", false, false).getIntValue());
+        d->reported.store (d->amount);
+        p = d;
+    }
+    else if (info.type.startsWith ("test.gain:"))
+        p = std::make_shared<GainProc> (info.type.fromFirstOccurrenceOf (":", false, false).getFloatValue());
+    else if (info.type == InsertType::talentShow)
+        p = std::make_shared<MidiLog>();
+    if (p != nullptr) made[info.id] = p.get();
+    return p;
+}
+
+juce::File scratch (const juce::String& name)
+{
+    auto d = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("campus-engine-lib-tests").getChildFile (name);
+    d.deleteRecursively();
+    d.createDirectory();
+    return d;
+}
+
+/** One song, one engine, and a fake device: process() with input and output buffers. */
+struct Rig
+{
+    explicit Rig (const juce::String& name, bool patternMode = false)
+    {
+        auto parent = scratch (name);
+        SongFolder::create (parent, name, songDir);
+        folder = std::make_unique<SongFolder> (songDir);
+        doc = createNewSong ({ name, 48000, false, false });
+        ed = std::make_unique<SongEditor> (*doc);
+        if (! patternMode) ed->setPlayMode (PlayMode::song);
+        engine.prepare (sr, block, 2, 2);
+        engine.attach (*doc, songDir);
+        in.setSize (2, block);
+        out.setSize (2, block);
+    }
+
+    ~Rig() { engine.detach(); }
+
+    /** A stereo (or mono) noise file in Audio/, added to the pool. */
+    juce::String addNoiseFile (const juce::String& fileName, int channels, int frames, juce::int64 seed)
+    {
+        auto f = folder->getSubfolder ("Audio").getChildFile (fileName);
+        WavFileWriter w;
+        w.open (f, sr, channels, WavFileWriter::Format::float32);
+        std::vector<float> l ((size_t) frames), r ((size_t) frames);
+        for (int i = 0; i < frames; ++i) { l[(size_t) i] = noise (seed + i, 0); r[(size_t) i] = noise (seed + i, 1); }
+        const float* ch[2] { l.data(), r.data() };
+        w.write (ch, frames);
+        w.close();
+        RecordedFile rf { folder->relativePathOf (f), SongFolder::hashFile (f), channels, frames };
+        return ed->addAudioFile (rf);
+    }
+
+    juce::String laneOf (const juce::String& trackId) { return doc->getSong().findTrack (trackId).getLanes().front().getId(); }
+
+    /** Runs blocks; the disk and the message thread are serviced between them, as their threads would. */
+    void run (int blocks, bool keepOutput = true)
+    {
+        for (int b = 0; b < blocks; ++b)
+        {
+            for (int c = 0; c < 2; ++c)
+                for (int i = 0; i < block; ++i)
+                    in.setSample (c, i, liveInput ? noise (inputFrame + i, c + 7) : 0.0f);
+            inputFrame += block;
+            if (! threaded)
+                engine.diskReader().serviceAllNow();
+            else
+                juce::Thread::sleep (2); // about a block's time at 48 kHz, so the threads keep up as on a device
+            engine.core().process (in.getArrayOfReadPointers(), 2, out.getArrayOfWritePointers(), 2, block);
+            if (keepOutput)
+                for (int i = 0; i < block; ++i) { left.push_back (out.getSample (0, i)); right.push_back (out.getSample (1, i)); }
+            engine.service();
+        }
+    }
+
+    /** Rebuilds, then lets new tracks finish their 5 ms appear fade before the test plays. */
+    void rebuild()
+    {
+        engine.rebuildNow();
+        run (4, false);
+    }
+
+    void runUntilStopped (int maxBlocks)
+    {
+        for (int b = 0; b < maxBlocks && engine.isPlaying(); ++b)
+            run (1);
+    }
+
+    juce::File songDir;
+    std::unique_ptr<SongFolder> folder;
+    std::unique_ptr<SongDocument> doc;
+    std::unique_ptr<SongEditor> ed;
+    Engine engine { testFactory };
+    juce::AudioBuffer<float> in, out;
+    std::vector<float> left, right;
+    juce::int64 inputFrame = 0;
+    bool liveInput = false;
+    bool threaded = false;
+};
+
+float maxAbs (const std::vector<float>& v, size_t from = 0, size_t to = SIZE_MAX)
+{
+    float m = 0.0f;
+    for (size_t i = from; i < juce::jmin (to, v.size()); ++i) m = juce::jmax (m, std::abs (v[i]));
+    return m;
+}
+
+// ================================================================================================
+void testHelpers()
+{
+    section ("Helpers: inputs, outputs, pads, fades");
+    expect (parseInput ("in1") == std::make_pair (0, 1), "in1 is input 0, mono");
+    expect (parseInput ("in1+2") == std::make_pair (0, 2), "in1+2 is a stereo pair");
+    expect (parseInput ("") == std::make_pair (-1, 0), "no input");
+    expect (parseOutput ("out1+2") == std::make_pair (0, 2), "out1+2");
+    expect (parseOutput ("out3+4") == std::make_pair (2, 2), "out3+4 (cue)");
+    expect (padNote ("A1") == 36 && padNote ("A8") == 43 && padNote ("B1") == 52 && padNote ("D16") == 99, "pad notes 36 to 99 (Spec 7)");
+    expect (padNote ("E1") == -1, "not a pad");
+    expect (fadeGain (0.0f, 0.0f) == 0.0f && fadeGain (1.0f, 0.0f) == 1.0f && std::abs (fadeGain (0.5f, 0.0f) - 0.5f) < 1e-6f, "linear fade");
+    expect (std::abs (fadeGain (0.5f, 1.0f) - 0.70710677f) < 1e-5f, "equal-power fade is -3 dB in the middle");
+}
+
+void testTimeAndBeatLockedClips()
+{
+    section ("Playback: time-locked and beat-locked clips land on the exact sample");
+    Rig rig ("clips");
+    const auto audio = rig.addNoiseFile ("a.wav", 2, 20000, 1000);
+    const auto trk = rig.ed->addTrack (TrackType::audio, "Gtr");
+    rig.ed->addAudioClip (rig.laneOf (trk), audio, 1000, LockMode::time);
+    const auto tick = (juce::int64) 3840;
+    rig.ed->addAudioClip (rig.laneOf (trk), audio, tick, LockMode::beat);
+    rig.rebuild();
+    const auto beatStart = rig.doc->getSong().getTempoMap().ticksToSamples (tick);
+
+    rt::resetCounters();
+    rig.engine.play();
+    rig.run ((int) ((beatStart + 21000) / block) + 1);
+    expect (rt::allocationsOnAudioThread() == 0, "no allocations on the audio thread");
+
+    bool exact = true;
+    for (juce::int64 t = 0; t < 1000; ++t) exact = exact && rig.left[(size_t) t] == 0.0f;
+    for (juce::int64 t = 1000; t < 21000; ++t)
+        exact = exact && rig.left[(size_t) t] == noise (1000 + t - 1000, 0) && rig.right[(size_t) t] == noise (1000 + t - 1000, 1);
+    expect (exact, "time-locked clip at sample 1000 plays the file sample for sample");
+    bool beat = true;
+    for (juce::int64 t = beatStart; t < beatStart + 20000; ++t)
+        beat = beat && rig.left[(size_t) t] == noise (1000 + t - beatStart, 0);
+    expect (beat && rig.left[(size_t) beatStart - 1] == 0.0f, "beat-locked clip at bar 2 starts at ticksToSamples(3840) = " + juce::String (beatStart));
+    expect (rig.engine.core().stats.underrunEvents.load() == 0, "no disk under-runs");
+
+    // Clip gain, offset, mono pan law
+    section ("Playback: clip gain, trim offset, mono pan law");
+    Rig r2 ("gain");
+    const auto mono = r2.addNoiseFile ("m.wav", 1, 10000, 5);
+    const auto t2 = r2.ed->addTrack (TrackType::audio, "Mono");
+    const auto clip = r2.ed->addAudioClip (r2.laneOf (t2), mono, 0, LockMode::time);
+    r2.ed->setClipBounds (clip, 0, 5000, 100);
+    r2.ed->setClipGain (clip, -6.0);
+    r2.rebuild();
+    r2.engine.play();
+    r2.run (60);
+    const float g = juce::Decibels::decibelsToGain (-6.0f) * std::cos (juce::MathConstants<float>::pi * 0.25f);
+    bool ok = true;
+    for (int t = 0; t < 5000; ++t)
+        ok = ok && std::abs (r2.left[(size_t) t] - noise (5 + 100 + t, 0) * g) < 1e-6f && std::abs (r2.right[(size_t) t] - noise (5 + 100 + t, 0) * g) < 1e-6f;
+    expect (ok, "offset 100, -6 dB, mono track at -3 dB each side (constant power, Spec 10)");
+    expect (maxAbs (r2.left, 5000) == 0.0f, "silent after the clip ends (no automatic edge fade)");
+}
+
+void testOverlapCrossfade()
+{
+    section ("Playback: overlapping clips crossfade equal power (Spec 9, X2)");
+    Rig rig ("overlap");
+    const auto a = rig.addNoiseFile ("a.wav", 2, 10000, 0);
+    const auto b = rig.addNoiseFile ("b.wav", 2, 10000, 50000);
+    const auto trk = rig.ed->addTrack (TrackType::audio, "T");
+    rig.ed->addAudioClip (rig.laneOf (trk), a, 0, LockMode::time);
+    rig.ed->addAudioClip (rig.laneOf (trk), b, 8000, LockMode::time); // overlap 8000..10000
+    rig.rebuild();
+    rig.engine.play();
+    rig.run (150);
+    const auto snap = rig.engine.currentSnapshot();
+    const auto& regs = snap->tracks[(size_t) snap->indexOf (trk)].regions;
+    expect (regs.size() == 2 && regs[0].fadeOut.length == 2000 && regs[1].fadeIn.length == 2000, "both sides fade over the 2000-sample overlap");
+    const int mid = 9000;
+    const float w = std::sin (0.5f * juce::MathConstants<float>::halfPi);
+    const float want = noise (mid, 0) * fadeGain ((float) (10000 - mid - 1) / 2000.0f, 1.0f) + noise (50000 + mid - 8000, 0) * fadeGain ((mid - 8000) / 2000.0f, 1.0f);
+    expect (std::abs (rig.left[mid] - want) < 1e-5f, "mid-overlap sample is the equal-power mix");
+    juce::ignoreUnused (w);
+    expect (rig.left[7999] == noise (7999, 0) && rig.left[10000] == noise (50000 + 2000, 0), "outside the overlap each clip plays untouched");
+}
+
+void testCompPlayback()
+{
+    section ("Playback: a vocal comp plays its takes, crossfaded 10 ms at each boundary (Spec 8)");
+    Rig rig ("comp");
+    const auto vox = rig.ed->addVocalBooth ("Vox", "in1", false, false);
+    rig.ed->setArmed (vox, false);
+    const auto f1 = rig.addNoiseFile ("t1.wav", 1, 60000, 0);
+    const auto f2 = rig.addNoiseFile ("t2.wav", 1, 60000, 100000);
+    const auto pass1 = rig.ed->allocatePass();
+    auto af1 = rig.doc->getSong().findAudioFile (f1);
+    auto af2 = rig.doc->getSong().findAudioFile (f2);
+    RecordedFile r1 { af1.getFile(), af1.getHash(), 1, 60000 }, r2 { af2.getFile(), af2.getHash(), 1, 60000 };
+    const auto takes1 = rig.ed->recordPass (vox, r1, { { 10000, 5000, 40000 } }, pass1);
+    const auto takes2 = rig.ed->recordPass (vox, r2, { { 20000, 15000, 10000 } }, rig.ed->allocatePass());
+    // Comp now: [10000,20000) take1, [20000,30000) take2, [30000,50000) take1
+    rig.rebuild();
+    rig.engine.play();
+    rig.run (450);
+    const float g = std::cos (juce::MathConstants<float>::pi * 0.25f); // mono vocal, centre
+    auto take1At = [&] (int t) { return noise (5000 + (t - 10000), 0) * g; };
+    auto take2At = [&] (int t) { return noise (100000 + 15000 + (t - 20000), 0) * g; };
+    expect (std::abs (rig.left[15000] - take1At (15000)) < 1e-6f, "inside segment 1: take 1");
+    expect (std::abs (rig.left[25000] - take2At (25000)) < 1e-6f, "inside segment 2: take 2");
+    expect (std::abs (rig.left[40000] - take1At (40000)) < 1e-6f, "inside segment 3: take 1 again");
+    expect (rig.left[9999] == 0.0f && rig.left[50000] == 0.0f, "silence outside the comp");
+    // At the boundary both takes are heard, each at -3 dB (equal power).
+    const float both = take1At (20000) * fadeGain ((float) (240 - 1 - 0) / 480.0f, 1.0f) + take2At (20000) * fadeGain (240.0f / 480.0f, 1.0f);
+    expect (std::abs (rig.left[20000] - both) < 1e-3f, "boundary sample is a crossfade of both takes");
+}
+
+void testLoop()
+{
+    section ("Transport: loop wraps sample-exact inside a block");
+    Rig rig ("loop");
+    const auto audio = rig.addNoiseFile ("a.wav", 2, 200000, 0);
+    const auto trk = rig.ed->addTrack (TrackType::audio, "T");
+    rig.ed->addAudioClip (rig.laneOf (trk), audio, 0, LockMode::time);
+    rig.ed->setLoop (960, 960 * 3, true); // beat 2 to beat 4
+    rig.rebuild();
+    const auto map = rig.doc->getSong().getTempoMap();
+    const auto ls = map.ticksToSamples (960), le = map.ticksToSamples (2880);
+    rig.engine.play();
+    rig.run ((int) ((le + (le - ls) * 2) / block) + 2);
+    bool ok = true;
+    for (juce::int64 t = 0; t < le; ++t) ok = ok && rig.left[(size_t) t] == noise (t, 0);
+    const auto len = le - ls;
+    for (juce::int64 t = le; t < le + 2 * len; ++t) ok = ok && rig.left[(size_t) t] == noise (ls + (t - le) % len, 0);
+    expect (ok, "plays to the loop end, then the loop range again, sample for sample (loop " + juce::String (ls) + "-" + juce::String (le) + ")");
+    expect (rig.engine.core().stats.underrunEvents.load() == 0, "the disk reader followed the loop (no under-runs)");
+
+    section ("Transport: locate and stop");
+    rig.engine.stop();
+    rig.run (1);
+    expect (! rig.engine.isPlaying(), "stopped");
+    rig.engine.locate (123456);
+    rig.run (1);
+    expect (rig.engine.getPosition() == 123456, "locate while stopped moves the position");
+    rig.ed->setLoop (0, 3840, false);
+    rig.rebuild();
+    rig.left.clear();
+    rig.engine.play();
+    rig.run (10);
+    expect (rig.left[0] == noise (123456, 0), "play after a locate starts at the new spot with audio ready");
+}
+
+void testDelayCompensation()
+{
+    section ("Delay compensation: 857-sample insert vs an inverted dry copy cancels (Spec 3 null test)");
+    Rig rig ("pdc");
+    const auto audio = rig.addNoiseFile ("a.wav", 2, 48000, 0);
+    const auto a = rig.ed->addTrack (TrackType::audio, "Delayed");
+    const auto b = rig.ed->addTrack (TrackType::audio, "Inverted");
+    rig.ed->addAudioClip (rig.laneOf (a), audio, 0, LockMode::time);
+    rig.ed->addAudioClip (rig.laneOf (b), audio, 0, LockMode::time);
+    rig.ed->setInsert (a, 0, "test.delay:857");
+    rig.ed->setInsert (b, 0, "test.gain:-1");
+    rig.rebuild();
+    rig.engine.play();
+    rig.run (300);
+    expect (rig.engine.getMixLatency() == 857, "L_mix = 857");
+    expect (maxAbs (rig.left) == 0.0f && maxAbs (rig.right) == 0.0f, "the sum is digital silence");
+
+    section ("Delay compensation through a bus");
+    Rig r2 ("pdcbus");
+    const auto audio2 = r2.addNoiseFile ("a.wav", 2, 48000, 0);
+    const auto bus = r2.ed->addTrack (TrackType::bus, "Drums bus");
+    const auto x = r2.ed->addTrack (TrackType::audio, "Via bus");
+    const auto y = r2.ed->addTrack (TrackType::audio, "Direct");
+    r2.ed->addAudioClip (r2.laneOf (x), audio2, 0, LockMode::time);
+    r2.ed->addAudioClip (r2.laneOf (y), audio2, 0, LockMode::time);
+    r2.ed->setOutput (x, bus);
+    r2.ed->setInsert (bus, 0, "test.delay:300");
+    r2.ed->setInsert (y, 0, "test.gain:-1");
+    r2.rebuild();
+    r2.engine.play();
+    r2.run (300);
+    expect (r2.engine.getMixLatency() == 300, "L_mix = 300 via the bus");
+    expect (maxAbs (r2.left) == 0.0f, "bus path and direct path line up");
+
+    section ("Bypass keeps latency (Spec 10)");
+    r2.ed->setInsertBypass (bus, 0, true);
+    r2.left.clear();
+    r2.run (100);
+    expect (maxAbs (r2.left) == 0.0f, "a bypassed delay insert still delays, so the null holds");
+}
+
+void testParametersWithoutRebuild()
+{
+    section ("Fader, pan, mute and solo move without a rebuild (Spec 3)");
+    Rig rig ("params");
+    const auto audio = rig.addNoiseFile ("a.wav", 2, 96000, 0);
+    const auto a = rig.ed->addTrack (TrackType::audio, "A");
+    const auto b = rig.ed->addTrack (TrackType::audio, "B");
+    rig.ed->addAudioClip (rig.laneOf (a), audio, 0, LockMode::time);
+    rig.rebuild();
+    rig.engine.play();
+    rig.run (20);
+    const auto built = rig.engine.graphBuilder().graphsBuilt();
+    rig.ed->setFader (a, -6.0);
+    rig.run (3);
+    const float g = juce::Decibels::decibelsToGain (-6.0f);
+    const size_t t = rig.left.size() - 10;
+    expect (std::abs (rig.left[t] - noise ((juce::int64) t, 0) * g) < 1e-6f, "fader -6 dB applied within a block");
+    rig.ed->setMute (a, true);
+    rig.run (3);
+    expect (rig.left.back() == 0.0f, "mute");
+    rig.ed->setMute (a, false);
+    rig.ed->setSolo (b, true);
+    rig.run (3);
+    expect (rig.left.back() == 0.0f, "soloing another track silences this one");
+    rig.ed->setSolo (b, false);
+    rig.ed->setSolo (a, true);
+    rig.run (3);
+    expect (rig.left.back() != 0.0f, "soloed track plays through the mix bus and master (solo-safe)");
+    rig.engine.service();
+    expect (rig.engine.graphBuilder().graphsBuilt() == built, "no graph was rebuilt for any of these");
+    const auto m = rig.engine.readMeter (a);
+    expect (m.left > 0.0f && rig.engine.readMeter (a).left == 0.0f, "meters read and reset");
+}
+
+void testGraphSwap()
+{
+    section ("Graph swap during playback: unrelated edits are seamless, clip edits crossfade (Spec 3)");
+    Rig rig ("swap");
+    const auto audio = rig.addNoiseFile ("a.wav", 2, 96000, 0);
+    const auto a = rig.ed->addTrack (TrackType::audio, "A");
+    const auto clip = rig.ed->addAudioClip (rig.laneOf (a), audio, 0, LockMode::time);
+    rig.rebuild();
+    rig.engine.play();
+    rt::resetCounters();
+    for (int k = 0; k < 20; ++k)
+    {
+        rig.run (5);
+        const auto extra = rig.ed->addTrack (TrackType::audio, "Extra " + juce::String (k));
+        rig.engine.rebuildNow();
+        rig.run (5);
+        rig.ed->deleteTrack (extra);
+        rig.engine.rebuildNow();
+    }
+    bool same = true;
+    for (size_t t = 0; t < rig.left.size(); ++t) same = same && rig.left[t] == noise ((juce::int64) t, 0);
+    expect (same, "40 swaps while playing: output identical to the file, sample for sample");
+    expect (rt::allocationsOnAudioThread() == 0, "no allocations on the audio thread across swaps");
+
+    const size_t before = rig.left.size();
+    rig.ed->setClipGain (clip, -6.0);
+    rig.engine.rebuildNow();
+    rig.run (10);
+    const float g = juce::Decibels::decibelsToGain (-6.0f);
+    bool between = true;
+    for (size_t t = before; t < before + 240; ++t)
+    {
+        const float x = noise ((juce::int64) t, 0);
+        between = between && std::abs (rig.left[t]) <= std::abs (x) + 1e-6f && std::abs (rig.left[t]) >= std::abs (x * g) - 1e-6f;
+    }
+    expect (between, "a clip-gain change crossfades from the old audio to the new over 5 ms");
+    expect (std::abs (rig.left[before + 300] - noise ((juce::int64) before + 300, 0) * g) < 1e-6f, "then plays the new gain");
+
+    section ("Deleting a track while playing fades it out, then it leaves the graph");
+    const size_t at = rig.left.size();
+    rig.ed->deleteTrack (a);
+    rig.engine.rebuildNow();
+    rig.run (4);
+    expect (std::abs (rig.left[at]) > 0.0f && rig.left[at + 400] == 0.0f, "faded out within 5 ms instead of cutting");
+    const int liveBefore = TrackState::live.load();
+    rig.engine.rebuildNow(); // what service() does once the fade is done
+    rig.run (2);
+    rig.engine.core().collectGarbage();
+    rig.engine.rebuildNow();
+    rig.engine.core().collectGarbage();
+    expect (TrackState::live.load() < liveBefore, "its state is freed once it has faded out");
+}
+
+void testUnderrun()
+{
+    section ("Disk under-run: silence and a counter, never a wait (Spec 3)");
+    Rig rig ("underrun");
+    const auto audio = rig.addNoiseFile ("a.wav", 2, 480000, 0);
+    const auto a = rig.ed->addTrack (TrackType::audio, "A");
+    rig.ed->addAudioClip (rig.laneOf (a), audio, 0, LockMode::time);
+    rig.rebuild();
+    rig.engine.play();
+    // Run 3 s without servicing the disk (the ring holds 2 s).
+    for (int b = 0; b < 1200; ++b)
+        rig.engine.core().process (rig.in.getArrayOfReadPointers(), 2, rig.out.getArrayOfWritePointers(), 2, block);
+    expect (rig.engine.core().stats.underrunEvents.load() > 0, "under-runs counted");
+    rig.run (40);
+    const auto pos = rig.engine.getPosition();
+    expect (rig.out.getSample (0, block - 1) == noise (pos - 1, 0), "recovers at the current position once the disk catches up");
+}
+
+void testPatterns()
+{
+    section ("Pattern clips: notes reach the instrument on the exact sample (Spec 6)");
+    Rig rig ("patterns");
+    const auto kit = rig.ed->addTrack (TrackType::instrument, "Kit");
+    const auto kick = rig.ed->addRow (kit, "Kick", RowKind::hit, "A1", 60);
+    const auto bass = rig.ed->addRow (kit, "808", RowKind::note, "A7", 36);
+    const auto pat = rig.ed->addPattern (kit, "Beat");
+    rig.ed->setStep (pat, kick, 0, true);
+    rig.ed->setStep (pat, kick, 4, true, 90);
+    rig.ed->addNote (pat, bass, 480, 240, 100, 41);
+    rig.ed->addPatternClip (rig.laneOf (kit), pat, 3840);           // bar 2
+    rig.ed->addPatternClip (rig.laneOf (kit), pat, 3840 * 3);       // bar 4
+    rig.rebuild();
+    auto* log = dynamic_cast<MidiLog*> (made[rig.doc->getSong().findTrack (kit).getInstrument().getId()]);
+    expect (log != nullptr, "the instrument came from the factory");
+    if (log == nullptr) return;
+    const auto map = rig.doc->getSong().getTempoMap();
+    rig.engine.play();
+    rig.run ((int) (map.ticksToSamples (3840 * 5) / block) + 1);
+    std::vector<MidiLog::Event> ons;
+    for (auto& e : log->events) if (e.on) ons.push_back (e);
+    expect (ons.size() == 6, "3 notes x 2 clips = 6 note-ons (got " + juce::String ((int) ons.size()) + ")");
+    if (ons.size() == 6)
+    {
+        expect (ons[0].time == map.ticksToSamples (3840) && ons[0].note == 36 && ons[0].channel == 1, "kick on pad A1 = note 36, channel 1, at bar 2");
+        expect (ons[1].time == map.ticksToSamples (3840 + 480) && ons[1].note == 41 && ons[1].channel == 2, "808 note row: note 41 on the chromatic channel 2");
+        expect (ons[2].time == map.ticksToSamples (3840 + 960) && ons[2].velocity == 90, "step 5 at tick 960 with its velocity");
+        expect (ons[3].time == map.ticksToSamples (3840 * 3), "second clip at bar 4");
+    }
+    int offs = 0;
+    for (auto& e : log->events) if (! e.on) ++offs;
+    expect (offs == 6, "every note is released");
+
+    section ("Pattern mode loops the current patterns (Spec 6)");
+    Rig pm ("patternmode", true);
+    const auto k2 = pm.ed->addTrack (TrackType::instrument, "Kit");
+    const auto row = pm.ed->addRow (k2, "Kick", RowKind::hit, "A1", 60);
+    const auto p2 = pm.ed->addPattern (k2, "Beat");
+    pm.ed->setStep (p2, row, 0, true);
+    pm.ed->setStep (p2, row, 8, true);
+    pm.rebuild();
+    auto* log2 = dynamic_cast<MidiLog*> (made[pm.doc->getSong().findTrack (k2).getInstrument().getId()]);
+    const auto bar = pm.doc->getSong().getTempoMap().ticksToSamples (3840);
+    pm.engine.play();
+    pm.run ((int) (bar * 3 / block));
+    int count = 0;
+    bool aligned = true;
+    for (auto& e : log2->events)
+        if (e.on) { ++count; aligned = aligned && (e.time == 0 || e.time == pm.doc->getSong().getTempoMap().ticksToSamples (1920)); }
+    expect (count == 6 && aligned, "a one-bar pattern plays 3 times in 3 bars, at the same positions each time");
+    expect (pm.engine.getPosition() < bar, "the transport loops the pattern");
+
+    section ("Live MIDI reaches the instrument (Spec 6: a keyboard plays the armed instrument)");
+    log2->events.clear();
+    pm.engine.sendLiveMidi (k2, juce::MidiMessage::noteOn (1, 60, (juce::uint8) 100));
+    pm.run (1);
+    expect (! log2->events.empty() && log2->events.front().note == 60, "note 60 arrived");
+}
+
+// ---- Recording ---------------------------------------------------------------------------------
+struct RecordRig : Rig
+{
+    explicit RecordRig (const juce::String& name) : Rig (name)
+    {
+        vox = ed->addVocalBooth ("Vox", "in1", false, false);
+        engine.rebuildNow();
+        engine.setDeviceLatencies (100, 50);
+        engine.setLoopbackCorrection (-3);
+        engine.onPassFinished = [this] (const PassResult& p, const CommitResult& c) { lastPass = p; lastCommit = c; ++passes; };
+        liveInput = true;
+    }
+
+    std::vector<Take> takes() { return doc->getSong().findTrack (vox).getTakes(); }
+
+    /** Input sample (channel 0) that was fed at absolute input frame f. */
+    static float inputAt (juce::int64 f) { return noise (f, 7); }
+
+    float fileSample (const Take& t, juce::int64 offsetInTake)
+    {
+        auto af = doc->getSong().findAudioFile (t.getAudioId());
+        juce::AudioFormatManager fm;
+        fm.registerBasicFormats();
+        std::unique_ptr<juce::AudioFormatReader> r (fm.createReaderFor (folder->resolve (af.getFile())));
+        if (r == nullptr) return -99.0f;
+        juce::AudioBuffer<float> b (1, 1);
+        r->read (&b, 0, 1, t.getOffset() + offsetInTake, true, false);
+        return b.getSample (0, 0);
+    }
+
+    juce::String vox;
+    std::optional<PassResult> lastPass;
+    CommitResult lastCommit;
+    int passes = 0;
+};
+
+void testRecordFromHere()
+{
+    section ("Recording from a stop: one take, placed by the shift (Spec 4)");
+    RecordRig rig ("rec");
+    rig.run (200);                                   // capture history fills while stopped
+    expect (rig.engine.placementShift() == 147, "shift = L_mix 0 + out 50 + in 100 + L_cal -3 = 147");
+    const auto startFrame = rig.inputFrame;          // the first block after record() is this input frame
+    rt::resetCounters();
+    expect (rig.engine.record().wasOk(), "record() starts");
+    rig.run (400);
+    expect (rig.engine.isRecording() && rig.engine.isPunchedIn(), "recording and punched in");
+    rig.engine.stop();
+    rig.run (5);
+    expect (rt::allocationsOnAudioThread() == 0, "no allocations on the audio thread while recording");
+    expect (rig.passes == 1, "the pass finished and was committed");
+    auto takes = rig.takes();
+    expect (takes.size() == 1, "one take");
+    if (takes.size() != 1) return;
+    const auto& t = takes.front();
+    const int pre = 2 * 48000 > 200 * block ? 200 * block : 2 * 48000;
+    expect (t.getStart() == 0, "take starts at the record position");
+    expect (t.getOffset() == pre + 147, "file offset = 2 s handle (or what history had) + shift (" + juce::String (t.getOffset()) + ")");
+    expect (t.getLength() == 400 * block - 147, "length = recorded frames minus the shift");
+    expect (rig.fileSample (t, 0) == RecordRig::inputAt (startFrame + 147), "the take's first sample is the input from 147 frames after the transport started");
+    expect (rig.fileSample (t, -pre - 147 + 10) == RecordRig::inputAt (startFrame - pre + 10), "the handle before the press holds the earlier input");
+    const auto comp = rig.doc->getSong().findTrack (rig.vox).getComp();
+    expect (comp.size() == 1 && comp[0].take == t.getId() && comp[0].start == 0, "the new take wins its range in the comp");
+    expect (rig.doc->getUndoManager().getUndoDescription() == "Record", "one undo step named Record");
+
+    section ("The recorded take plays back");
+    rig.ed->setArmed (rig.vox, false);
+    rig.rebuild();
+    rig.engine.locate (0);
+    rig.liveInput = false;
+    rig.run (2, false); // stopped: the streams cue to the new position
+    rig.left.clear();
+    rig.engine.play();
+    rig.run (100);
+    const float g = std::cos (juce::MathConstants<float>::pi * 0.25f);
+    expect (std::abs (rig.left[1000] - RecordRig::inputAt (startFrame + 147 + 1000) * g) < 1e-6f, "timeline 1000 plays what was sung at 1000");
+}
+
+void testQuickPunch()
+{
+    section ("QuickPunch: play with a track armed, punch in and out twice (Spec 4, R2)");
+    RecordRig rig ("punch");
+    rig.engine.play();
+    rig.run (100);
+    expect (rig.engine.isRecording() && ! rig.engine.isPunchedIn(), "the pass file runs from playback start, not punched in");
+    rig.engine.record();      rig.run (100);   // in at 100 blocks
+    rig.engine.record();      rig.run (50);    // out at 200
+    rig.engine.record();      rig.run (80);    // in at 250
+    rig.engine.record();      rig.run (20);    // out at 330
+    rig.engine.stop();
+    rig.run (3);
+    auto takes = rig.takes();
+    expect (takes.size() == 2, "two punches = two takes");
+    if (takes.size() == 2)
+    {
+        expect (takes[0].getStart() == 100 * block && takes[0].getLength() == 100 * block, "first punch range");
+        expect (takes[1].getStart() == 250 * block && takes[1].getLength() == 80 * block, "second punch range");
+        expect (takes[0].getAudioId() == takes[1].getAudioId() && takes[0].getPassId() == takes[1].getPassId(), "one file, one pass");
+        expect (takes[1].getOffset() == 250 * block + 147, "offset into the pass file + shift");
+    }
+
+    section ("Playing with a track armed but never punching keeps nothing (Spec 4)");
+    const auto poolBefore = rig.doc->getSong().getAudioFiles().size();
+    const auto filesBefore = rig.folder->getSubfolder ("Audio").getNumberOfChildFiles (juce::File::findFiles);
+    rig.engine.locate (0);
+    rig.engine.play();
+    rig.run (50);
+    rig.engine.stop();
+    rig.run (3);
+    expect (rig.lastPass.has_value() && rig.lastPass->deleted, "the pass reports its files deleted");
+    expect (rig.doc->getSong().getAudioFiles().size() == poolBefore, "nothing added to the pool");
+    expect (rig.folder->getSubfolder ("Audio").getNumberOfChildFiles (juce::File::findFiles) == filesBefore, "no file left behind");
+}
+
+void testSelectionRecord()
+{
+    section ("Selection record: pre-roll, the range, post-roll, stop (Spec 4)");
+    RecordRig rig ("selection");
+    rig.engine.setPrerollBars (1.0);
+    const auto bar = rig.doc->getSong().getTempoMap().ticksToSamples (3840);
+    const juce::int64 s = bar + 1000, e = s + 48000;
+    expect (rig.engine.record (Engine::RecordRange { s, e }).wasOk(), "record with a selection");
+    rig.run (1);
+    rig.runUntilStopped (5000);
+    rig.run (3);
+    expect (! rig.engine.isPlaying(), "stopped by itself after the post-roll");
+    expect (rig.engine.getPosition() == e + bar, "stopped exactly one bar after the range");
+    auto takes = rig.takes();
+    expect (takes.size() == 1, "one take");
+    if (takes.size() == 1)
+    {
+        expect (takes[0].getStart() == s && takes[0].getLength() == e - s, "take covers exactly the selection");
+        expect (takes[0].getOffset() == (s - 1000) + 147, "offset = frames since the pre-roll started + shift");
+    }
+}
+
+void testLoopRecord()
+{
+    section ("Loop record: one file, one take per cycle, the last full cycle wins (Spec 4)");
+    RecordRig rig ("looprec");
+    rig.ed->setLoop (0, 3840, true);
+    rig.rebuild();
+    rig.engine.setPrerollBars (0.0);
+    rig.engine.setLoopRecord (true);
+    const auto bar = rig.doc->getSong().getTempoMap().ticksToSamples (3840);
+    rig.engine.record();
+    rig.run ((int) (bar * 3 / block) + (int) (bar / 2 / block));
+    rig.engine.stop();
+    rig.run (3);
+    auto takes = rig.takes();
+    expect (takes.size() == 4, "3 full cycles + 1 partial = 4 takes (got " + juce::String ((int) takes.size()) + ")");
+    if (takes.size() != 4) return;
+    std::set<juce::String> files;
+    for (auto& t : takes) files.insert (t.getAudioId());
+    expect (files.size() == 1, "all from one continuous file");
+    juce::String lastFull;
+    juce::int64 maxOffset = -1;
+    for (auto& t : takes)
+        if (t.getLength() == bar - 0 && t.getOffset() > maxOffset) { maxOffset = t.getOffset(); lastFull = t.getId(); }
+    const auto comp = rig.doc->getSong().findTrack (rig.vox).getComp();
+    expect (! comp.empty() && comp[0].take == lastFull, "the comp plays the last full cycle, not the partial one");
+    expect (maxOffset == 2 * bar + 147, "third cycle starts two bars into the file (+ shift)");
+}
+
+void testDiscard()
+{
+    section ("Ctrl+Period discards the pass: kept as unused audio, undoable (Spec 8)");
+    RecordRig rig ("discard");
+    rig.engine.record();
+    rig.run (100);
+    rig.engine.discardPass();
+    rig.run (3);
+    expect (rig.takes().empty(), "no takes");
+    expect (rig.lastPass.has_value() && rig.lastPass->discarded && ! rig.lastPass->deleted, "pass discarded, file kept");
+    expect (rig.doc->getSong().getAudioFiles().size() == 1, "the file is in the pool (unused audio)");
+    rig.doc->undoLast();
+    expect (rig.doc->getSong().getAudioFiles().empty(), "undo removes it from the pool");
+}
+
+void testMonitoring()
+{
+    section ("Monitoring an armed track (Spec 4 table, monitor Auto)");
+    RecordRig rig ("monitor");
+    rig.run (10);
+    const float g = std::cos (juce::MathConstants<float>::pi * 0.25f);
+    const auto f = rig.inputFrame - block;
+    expect (std::abs (rig.left.back() - RecordRig::inputAt (f + block - 1) * g) < 1e-6f, "stopped: hears the live input, no delay");
+    rig.engine.play();
+    rig.run (10);
+    expect (rig.left.back() == 0.0f, "playing, not punched in: hears the track's clips (none here), not the input");
+    rig.engine.record();
+    rig.run (3);
+    expect (rig.left.back() != 0.0f, "punched in: hears the input again");
+    rig.engine.stop();
+    rig.run (2);
+
+    section ("Monitor path skips inserts above 64 samples (Spec 3)");
+    RecordRig r2 ("monitor2");
+    r2.ed->setInsert (r2.vox, 1, "test.delay:857");
+    r2.rebuild();
+    r2.run (10);
+    const auto f2 = r2.inputFrame - 1;
+    expect (std::abs (r2.left.back() - RecordRig::inputAt (f2) * g) < 1e-6f, "the live input skips the 857-sample insert");
+    expect (std::abs (r2.engine.liveLatencyMs() - 150.0 / 48.0) < 1e-9, "live latency readout = driver in + out");
+}
+
+void testMetronome()
+{
+    section ("Metronome: clicks on the beats as heard (Spec 8)");
+    Rig rig ("click");
+    rig.engine.setMetronome (true);
+    rig.engine.play();
+    rig.run (200);
+    const double spb = 60.0 * sr / 140.0;
+    const auto beat1 = (size_t) std::llround (spb);
+    expect (rig.left[1] != 0.0f && rig.left[beat1 + 1] != 0.0f, "clicks at beat 1 and beat 2");
+    expect (rig.left[beat1 - 10] == 0.0f, "silence between clicks");
+    expect (std::abs (rig.left[1]) > std::abs (rig.left[beat1 + 1]) * 0.5f, "an accent exists on the bar");
+}
+
+void testThreaded()
+{
+    section ("With real threads: disk reader, batched rebuilds on the builder thread, take writer");
+    RecordRig rig ("threads");
+    const auto audio = rig.addNoiseFile ("a.wav", 2, 480000, 0);
+    const auto a = rig.ed->addTrack (TrackType::audio, "A");
+    rig.ed->addAudioClip (rig.laneOf (a), audio, 0, LockMode::time);
+    rig.ed->setArmed (rig.vox, false);
+    rig.rebuild();
+    rig.engine.startThreads();
+    rig.threaded = true;
+    rig.liveInput = false;
+    rig.engine.play();
+    rig.run (100);
+    // An edit while playing: batched (20 ms), built on the builder thread, swapped in by the audio thread.
+    const auto swapsBefore = rig.engine.core().stats.graphSwaps.load();
+    rig.ed->addTrack (TrackType::audio, "Extra");
+    rig.run (100);
+    expect (rig.engine.core().stats.graphSwaps.load() > swapsBefore, "the edit was rebuilt and swapped in");
+    bool same = true;
+    for (size_t t = 0; t < rig.left.size(); ++t) same = same && rig.left[t] == noise ((juce::int64) t, 0);
+    expect (same, "output is the file, sample for sample, across the swap");
+
+    rig.engine.stop();
+    rig.run (2);
+    rig.ed->setArmed (rig.vox, true);
+    rig.run (20); // the arm change rebuilds through the builder thread
+    rig.liveInput = true;
+    rig.engine.record();
+    rig.run (150);
+    rig.engine.stop();
+    for (int i = 0; i < 100 && rig.passes == 0; ++i)
+        rig.run (1);
+    expect (rig.passes == 1 && rig.takes().size() == 1, "the take writer thread finished the pass and it became a take");
+    rig.engine.stopThreads();
+}
+
+void testSnapshotRouting()
+{
+    section ("Snapshot: routing, sends and solo-safe buses (Spec 10)");
+    Rig rig ("snap");
+    const auto fx = rig.ed->addTrack (TrackType::bus, "Reverb", BusKind::fx);
+    const auto a = rig.ed->addTrack (TrackType::audio, "A");
+    rig.rebuild();
+    const auto snap = rig.engine.currentSnapshot();
+    const auto& ta = snap->tracks[(size_t) snap->indexOf (a)];
+    expect (ta.output.track == snap->indexOf (rig.doc->getSong().getMixBus().getId()), "a new track feeds the mix bus");
+    expect (! ta.sends.empty() && ta.sends[0].target == snap->indexOf (fx) && ta.sends[0].level == 0.0f, "and has a send to each FX bus (at -inf)");
+    const auto& master = snap->tracks[(size_t) snap->indexOf (rig.doc->getSong().getMaster().getId())];
+    expect (master.output.firstChannel == 0 && master.output.numChannels == 2 && master.soloSafe, "master to Out 1+2, solo-safe");
+}
+} // namespace
+
+int main (int argc, char** argv)
+{
+    juce::ignoreUnused (argc, argv);
+    juce::ScopedJuceInitialiser_GUI init;
+    testHelpers();
+    testTimeAndBeatLockedClips();
+    testOverlapCrossfade();
+    testCompPlayback();
+    testLoop();
+    testDelayCompensation();
+    testParametersWithoutRebuild();
+    testGraphSwap();
+    testUnderrun();
+    testPatterns();
+    testRecordFromHere();
+    testQuickPunch();
+    testSelectionRecord();
+    testLoopRecord();
+    testDiscard();
+    testMonitoring();
+    testMetronome();
+    testSnapshotRouting();
+    testThreaded();
+    std::printf ("\n%d checks, %d failed\n", checks, failures);
+    return failures == 0 ? 0 : 1;
+}

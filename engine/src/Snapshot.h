@@ -1,0 +1,155 @@
+// LKA Campus engine: what the engine needs from the song, as plain data (Spec 3, step 1). AGPLv3.
+//
+// The message thread turns the session model (model/, Spec 1) into a SessionSnapshot. Everything
+// after that (graph building, disk streaming, the audio thread) reads only the snapshot, never
+// the model. Positions here are all in samples at the song's rate: beat-locked clips and pattern
+// notes are converted through the song's tempo map when the snapshot is taken.
+#pragma once
+#include <Model.h>
+#include <map>
+#include <optional>
+#include <vector>
+
+namespace campus::engine
+{
+/** A file the song plays, resolved to its place on disk. */
+struct FileRef
+{
+    juce::File file;
+    int channels = 0;
+    juce::int64 length = 0;     // samples, as the pool says
+    bool missing = false;
+};
+
+/** One fade shape (Spec 9). curve: 0 = linear, +1 = equal power (fast start), -1 = slow start. */
+struct FadeShape
+{
+    juce::int64 length = 0;     // samples
+    float curve = 0.0f;
+
+    bool operator== (const FadeShape&) const = default;
+};
+
+/** A piece of one audio file placed on the timeline: an audio clip, or one segment of a comp. */
+struct Region
+{
+    int file = -1;                  // index into SessionSnapshot::files
+    juce::int64 start = 0;          // timeline, samples
+    juce::int64 length = 0;
+    juce::int64 fileOffset = 0;     // file frame that plays at `start`
+    float gain = 1.0f;              // clip gain, linear
+    FadeShape fadeIn, fadeOut;
+
+    juce::int64 end() const { return start + length; }
+    bool operator== (const Region&) const = default;
+};
+
+/** A note for a track's instrument (from pattern clips). */
+struct NoteEvent
+{
+    juce::int64 time = 0;           // samples
+    juce::int64 length = 0;         // samples, at least 1
+    int channel = 1;                // MIDI channel 1 to 16
+    int note = 60;
+    int velocity = 100;             // 1 to 127
+
+    bool operator== (const NoteEvent&) const = default;
+};
+
+enum class Monitor { autoMode, on, off };
+
+struct SendInfo
+{
+    juce::String id;
+    int target = -1;                // track index
+    float level = 1.0f;             // linear
+    bool preFader = false;
+    bool sidechainOnly = false;
+};
+
+struct InsertInfo
+{
+    juce::String id;                // the insert's id (stable across edits)
+    juce::String type;              // "lka.vstrip", "vst3", ...
+    int slot = 0;
+    bool bypass = false;
+    juce::var params, extra;        // as saved (Spec 2)
+};
+
+/** Where a strip's output goes: another track, or a pair of physical outputs. */
+struct OutputInfo
+{
+    int track = -1;                 // index of the bus/group/master it feeds, or -1
+    int firstChannel = -1;          // physical output (0 = Out 1) when track is -1
+    int numChannels = 2;
+};
+
+struct TrackInfo
+{
+    juce::String id, name;
+    TrackType type = TrackType::audio;
+    BusKind busKind = BusKind::none;
+    OutputInfo output;
+    float fader = 1.0f;             // linear
+    float pan = 0.0f;               // -1 to 1
+    bool mute = false, solo = false;
+    bool soloSafe = false;          // mix bus, master, cue bus (Spec 10)
+    bool monoPanLaw = false;        // constant power -3 dB for mono tracks, balance otherwise
+
+    std::vector<Region> regions;    // sorted by start
+    std::vector<NoteEvent> notes;   // sorted by time
+    std::optional<InsertInfo> instrument;
+    std::vector<InsertInfo> inserts; // slot order
+    std::vector<SendInfo> sends;
+
+    bool armed = false;
+    Monitor monitor = Monitor::autoMode;
+    int inputFirst = -1, inputChannels = 0; // physical input (0 = In 1), 1 or 2 channels
+
+    bool isBus() const { return type == TrackType::bus || type == TrackType::group || type == TrackType::master; }
+};
+
+struct SessionSnapshot
+{
+    double sampleRate = 48000.0;
+    double bpm = 140.0;
+    int beatsPerBar = 4;
+    juce::int64 samplesPerBeat = 0;     // rounded; the metronome uses the exact tempo map
+    std::vector<FileRef> files;
+    std::vector<TrackInfo> tracks;      // song order; the master is among them
+
+    PlayMode playMode = PlayMode::song;
+    bool loopEnabled = false;
+    juce::int64 loopStart = 0, loopEnd = 0;   // samples
+    /** Pattern mode: the loop every current pattern repeats inside (longest of them). */
+    juce::int64 patternLoopLength = 0;
+    juce::int64 contentEnd = 0;         // last sample any clip plays
+
+    TempoMap tempo { 140.0, 48000.0 };
+
+    int indexOf (const juce::String& trackId) const;
+};
+
+/** What the snapshot needs that is not in the song file. */
+struct SnapshotOptions
+{
+    /** Pattern mode plays each instrument track's current pattern (Spec 6). Tracks not listed use
+        their first pattern. */
+    std::map<juce::String, juce::String> currentPatterns;
+    /** Comp boundaries crossfade, equal power (Spec 8 default: 10 ms). */
+    double compCrossfadeMs = 10.0;
+};
+
+/** Message thread. Reads the song; never changes it. */
+SessionSnapshot makeSnapshot (const Song& song, const juce::File& songFolder, const SnapshotOptions& = {});
+
+/** "in1" -> (0, 1); "in1+2" -> (0, 2); anything else -> (-1, 0). */
+std::pair<int, int> parseInput (const juce::String&);
+/** "out1+2" -> (0, 2); "out3" -> (2, 1). */
+std::pair<int, int> parseOutput (const juce::String&);
+/** Talent Show pad name to its MIDI note on channel 1: A1 = 36 ... D16 = 99 (Spec 7). -1 if not a pad. */
+int padNote (const juce::String& pad);
+
+/** Gain of a fade at position x in [0, 1] going up (fade in). Fade out uses 1 - x. */
+float fadeGain (float x, float curve) noexcept;
+} // namespace campus::engine

@@ -10,6 +10,7 @@ option(CAMPUS_SPIKE_TESTS "Build the headless engine tests" ON)
 option(CAMPUS_MODEL_TESTS "Build the session model and file format tests" ON)
 option(CAMPUS_APP "Build the Campus app (downloads loud-kid-audio for the Loud Kid look)" ON)
 option(CAMPUS_APP_TESTS "Build the headless timeline tests" ON)
+option(CAMPUS_ENGINE_TESTS "Build the engine library tests" ON)
 
 if(WIN32 AND NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
     message(FATAL_ERROR "This is a 32-bit compiler. Campus builds 64-bit only. Delete the build folder, then "
@@ -27,5 +28,6 @@ FetchContent_MakeAvailable(JUCE)
 
 enable_testing()
 add_subdirectory(model)
+add_subdirectory(engine)
 add_subdirectory(spike)
 add_subdirectory(app)
