@@ -37,7 +37,7 @@ stateDiagram-v2
     Finalising: Finalising (file closed, take added)
 ```
 
-With pre-roll set to zero, Pre-roll is skipped; with post-roll at zero, Post-roll is skipped. Loop record stays in Recording across cycles and splits takes at each loop point. The state lives on the message thread; the audio thread only sees "write to the record queue: on or off" through an atomic, switched at an exact sample.
+With pre-roll set to zero, Pre-roll is skipped; with post-roll at zero, Post-roll is skipped. Loop record stays in Recording across cycles and splits takes at each loop point. Punching during playback also stays in Recording for the whole pass: the file keeps being written, and each punch-in and punch-out only marks where a take starts and ends. The state lives on the message thread; the audio thread only sees "write to the record queue: on or off" through an atomic, switched at an exact sample.
 
 ## Pre-roll, punch and loop recording
 
@@ -46,10 +46,11 @@ The file always keeps more than the clip shows. Audio sung during pre-roll and p
 | Mode | How it starts | What goes on disk | What lands on the timeline |
 | --- | --- | --- | --- |
 | Selection record (default) | Select a range, press record. Playback starts 2 bars before the range (pre-roll) and stops 1 bar after (post-roll) | One file from pre-roll start to post-roll end | One take covering the selected range; wins that range in the comp |
-| Record on the fly | Press record during playback, no selection | One file from 2 seconds before the press (taken from the capture ring) to stop | One take from the press to stop |
+| Record on the fly, with punches | Press record (Ctrl+Space) during playback, no selection. Press it again to punch out; playback keeps going. Press again for the next punch | One file for the whole pass, from the moment playback started to stop | One take per punched range, on the pass's take lane; each wins its range of the comp |
 | Punch markers | Drop punch-in and punch-out markers; press record | One file with pre-roll and post-roll handles | One take between the markers; the comp outside them is untouched |
 | Loop record | Turn loop on over a range; press record | One continuous file for the whole pass, so there is never a gap at the loop point | One take per loop cycle, each pointing at its slice of the file, stacked in lanes; the last full cycle wins the comp |
 
+- **Punching during playback** (owner adopted Pro Tools' QuickPunch without its mode, 11 Dec 2026, behavior study R2). While the transport plays with any track armed, the take writer writes the armed inputs to a pass file from playback start, so every punch has handles back to that point. If no punch happens before stop, the file is deleted. Disk use rises by one stream per armed input whenever playback runs, which the disk-space warning (below) counts. There is no limit on punches per pass. Ctrl+Period discards the whole pass, as Spec 8 says.
 - Pre-roll and post-roll lengths come from the transport bar (defaults 2 bars and 1 bar) and can be set to zero.
 - A loop cycle cut short by stop is kept as a take but does not win the comp.
 - Takes recorded together on several armed tracks share one pass id (Spec 1).
@@ -74,7 +75,7 @@ shift = L_mix + L_out + L_in + L_cal
 | Track state | Transport stopped | Playing | Recording |
 | --- | --- | --- | --- |
 | Not armed | Plays its clips | Plays its clips | Plays its clips |
-| Armed, monitor Auto (default) | Hears the live input | Hears the clips, except inside a punch range or selection, where it hears the live input | Hears the live input |
+| Armed, monitor Auto (default) | Hears the live input | Hears the clips, except inside a punch range or selection, where it hears the live input | Hears the live input while punched in; hears the clips again the instant it punches out |
 | Armed, monitor On | Live input | Live input | Live input |
 | Armed, monitor Off | Nothing | Clips | Nothing (for singers using the interface's own direct monitoring) |
 
@@ -104,6 +105,6 @@ Each has a default the build uses unless the owner changes it.
 
 - [ ] **Pre-roll and post-roll defaults.** Default: 2 bars before, 1 bar after.
 - [ ] **Loop record: which cycle wins the comp?** Default: the last full cycle.
-- [ ] **Record on the fly grabs the 2 seconds before the press.** Default: yes, as hidden handles.
+- [x] **Record on the fly keeps audio before the press.** The pass file runs from playback start, so each punch has handles back to it, and a second press punches out (owner, 11 Dec 2026).
 - [ ] **Cue mix on 2-output interfaces.** The owner's Scarlett 2i2 4th Gen has one pair of line outputs, and its headphone jack appears to play the same mix ([Focusrite guide](https://userguides.focusrite.com/hc/en-gb/articles/19640363197458-2i2-4th-Gen-hardware-features); to confirm on the unit). If so, on that interface the cue bus and the main mix go to the same place, and "Add vocal booth" skips the separate cue send. Default: offer a cue send only when the interface has a second output pair.
 - [ ] **Inputs at MVP.** Default: up to 8 armed inputs at once, enough for a vocal plus a guitar or a small group; more after the spike measures disk speed.

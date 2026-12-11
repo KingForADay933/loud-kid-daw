@@ -32,7 +32,7 @@ Clicking an empty insert slot or "Add instrument" opens one list: built-ins firs
 A VST3 runs inside the engine like any other node (Spec 3), with the format's own rules on top.
 
 - **Threads.** Plug-ins are created, opened, closed and destroyed on the message thread, as VST3 requires, and prepared before they join a playback graph. Processing happens only on the audio thread; parameter changes from the plug-in's own window come back through JUCE's listener and are written into the model as commands, so they undo like anything else.
-- **Bus layouts.** Phase 1 offers mono and stereo. An effect is asked for the track's channel count first, then stereo; if it accepts neither, it cannot go on that track and the list says why. Side-chain inputs are not connected in Phase 1.
+- **Bus layouts.** Phase 1 offers mono and stereo. An effect is asked for the track's channel count first, then stereo; if it accepts neither, it cannot go on that track and the list says why. A plug-in's side-chain input bus, when it has one, is offered to the routing view's "Sidechain to this" and to its own sidechain picker (Spec 10; owner adopted, 11 Dec 2026, behavior study S2). Extra outputs are not connected in Phase 1.
 - **Instruments.** A VST3 instrument receives MIDI from the step grid (note rows, Spec 6) and from a MIDI keyboard when its track is armed. Its main stereo output feeds the track's strip; extra outputs are ignored in Phase 1.
 - **Tempo and transport.** Plug-ins get the song's tempo, time signature, play state and position every block, so tempo-synced delays and arpeggiators follow the song.
 - **Latency.** Each plug-in's reported latency goes into delay compensation (Spec 3). A plug-in that changes its latency (a lookahead turned on) triggers a graph rebuild. On an armed track, any VST3 insert over 64 samples is skipped while monitoring and marked "live" on the header (Spec 3).
@@ -61,7 +61,8 @@ Each has a default the build uses unless the owner changes it.
 - [ ] **Scan in a helper process.** Default: yes, with a 30-second limit per file and a blocked list.
 - [ ] **Background rescans.** Default: full scan on first launch, then only new or changed files, in the background.
 - [ ] **Hide installed VST3 copies of LKA plug-ins.** Default: yes, the built-ins are shown instead.
-- [ ] **Side-chain and extra outputs.** Default: not in Phase 1.
+- [x] **Side-chain inputs.** Connected in Phase 1 through Spec 10's routing view (owner, 11 Dec 2026).
+- [ ] **Extra outputs.** Default: not in Phase 1.
 - [ ] **Bad output (NaN) handling.** Default: silence that insert and bypass it, with a visible "Turn back on".
 - [ ] **Crash recovery opens the song with the suspect plug-in bypassed.** Default: offered, not forced.
 - [ ] **Plug-in windows.** Default: floating windows on top of Campus, reopened where they were.

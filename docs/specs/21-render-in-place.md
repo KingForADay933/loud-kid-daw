@@ -46,6 +46,10 @@ Every render made on a new track gets "Unrender" in that track's right-click men
 - **Progress.** A bar on the track shows progress, with Cancel; playback keeps working while a render runs.
 - **Freeze**, a hidden render that swaps back automatically when the user opens an insert, is not in Phase 2.
 
+## Consolidate
+
+Consolidate joins a run of edited clips into one clean clip without effects (Ableton's Ctrl+J and Pro Tools' Consolidate; owner adopted, 11 Dec 2026, behavior study O3). Select clips on one lane, or a range of a comp lane, and pick Consolidate (Alt+Shift+3, as in Pro Tools): Campus writes one new audio file covering the selection, with clip gain and fades applied and clip FX and inserts left off, and replaces the pieces with one clip. Gaps become silence. Undo brings the pieces back; the old files stay in `Audio/` until "Clean up unused audio" (Spec 2). On a Vocal track the result is a new take, swiped into the comp over that range, as a vocal render is.
+
 ## What is saved
 
 Nothing new: rendered audio is a normal audio file, clip or take. The render track remembers its source track's id in an optional `renderedFrom` key so "Unrender" can find it.
@@ -60,3 +64,4 @@ Numbers run on from Spec 20.
 - [ ] **57. Fader and sends excluded.** Default: never in a render, so the result sits in the mix at the same level.
 - [ ] **58. Shortcut.** Default: Ctrl+Alt+B.
 - [ ] **59. No Freeze in Phase 2.** Default: Render in place and Unrender only.
+- [ ] **60. Consolidate key.** Default: Alt+Shift+3, as in Pro Tools. To check against the owner's layout.

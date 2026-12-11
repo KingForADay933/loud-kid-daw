@@ -30,7 +30,7 @@ On Audio tracks there is no comp, so all three live on the clip.
 ```
 
 - **The readout** in the clip's top-left corner shows the clip's overall gain; dragging it up or down changes it, double-click resets to 0 dB.
-- **The gain line** shows across the clip when "Clip gain line" is on in the View menu (Ctrl+Shift+Minus). With it on, the smart cursor's upper half (Spec 9) edits the line instead of selecting: click adds a point, drag moves points, Alt-click deletes one. Selecting a range and dragging inside it moves that whole range up or down (the Pro Tools gesture), adding points at its edges.
+- **The gain line** shows across the clip when "Clip gain line" is on in the View menu (Ctrl+Shift+Minus). With it on, the upper half of a clip edits the line in the Draw and Smart tools (Spec 9) instead of their usual action: click adds a point, drag moves points, Alt-click deletes one, and the curve dot in the middle of each segment bends it, as on fades and automation (owner, 11 Dec 2026, behavior study A2). Selecting a range and dragging inside it moves that whole range up or down (the Pro Tools gesture), adding points at its edges.
 - **Keys.** Ctrl+Shift+Up / Down nudges the selected clips, or the selected range, by 1 dB. Pro Tools on Windows uses Start+Shift+Up / Down for this; Campus accepts both, so the owner's habit works.
 - **Range.** -144 dB (silent) to +36 dB, points rounded to 0.1 dB.
 - **Waveforms** redraw with the gain applied, so a levelled vocal looks level.

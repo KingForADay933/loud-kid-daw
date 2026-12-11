@@ -25,7 +25,7 @@ What **Create** makes:
 1. A Vocal track with its take lanes and comp lane (Spec 1), named and coloured.
 2. VStrip on the first insert, on the chosen preset (Spec 10).
 3. The mic input picked, the track armed, monitor set to Auto (Spec 4).
-4. **On interfaces with a second output pair:** a cue bus feeding that pair, and a pre-fader cue send to it from every track (and from every track added later), so the singer hears the whole beat and the engineer can ride faders freely (Spec 4).
+4. **On interfaces with a second output pair:** a cue bus feeding that pair, and a pre-fader cue send to it from every track (and from every track added later). The cue bus is an FX bus (Spec 10) whose sends default to pre-fader, so it works like any other FX bus, so the singer hears the whole beat and the engineer can ride faders freely (Spec 4).
 5. **On 2-output interfaces** such as the owner's Scarlett 2i2 4th Gen: no cue bus or cue send. The headphone jack plays the main outputs, so a cue mix would land in the same place. The panel says "Headphones play the main mix on this interface" instead of offering the field.
 6. **If direct monitor is ticked:** monitor is set to Off instead of Auto, so the singer does not hear their voice twice (once from the interface, once late from Campus). The panel explains this in one line.
 
@@ -37,11 +37,12 @@ What **Create** makes:
 
 The transport bar holds everything a vocal session uses, in one row: record, play, stop, loop, pre-roll and post-roll lengths, punch markers on/off, metronome, and the latency readout.
 
-- **Selection record** (Spec 4's default): select a range on the timeline and press record. Pre-roll and post-roll come from the transport bar (2 bars and 1 bar, confirmed by the owner).
+- **Selection record** (Spec 4's default): select a range on the timeline and press record. Pre-roll and post-roll come from the transport bar (2 bars and 1 bar, confirmed by the owner); Ctrl+K turns them on and off. The selection stays after the pass, so pressing Ctrl+Space again re-records the same range as a new take (owner adopted, 11 Dec 2026, behavior study R3).
 - **Punch markers** are a pair of flags in the ruler. Turning punch on uses them instead of a selection; dragging either flag moves it.
-- **Loop record**: turn loop on over a range, press record; each cycle becomes a take (Spec 4).
-- **Record on the fly**: press record during playback with nothing selected. The 2 seconds before the press are kept as a hidden handle (confirmed by the owner).
-- **Shortcuts** follow the layout the owner already uses in Pro Tools: Ctrl+Space (or F12) starts recording, Space plays and stops, and Ctrl+Period during a pass stops it and discards that pass (it is kept as an unused take, never deleted, and the discard is undoable).
+- **Loop record**: turn loop on over a range, press record; each cycle becomes a take (Spec 4). Alt+L turns loop record on and off, as in Pro Tools.
+- **Record on the fly, with punches** (Pro Tools' QuickPunch without a mode; owner adopted, 11 Dec 2026, behavior study R2): press Ctrl+Space during playback with nothing selected to punch in, press it again to punch out while the beat keeps playing, and repeat for each fix. Space stops. Each punched range is a take on the pass's lane and wins that range of the comp; the pass file runs from playback start, so dragging a take's edge reveals what was sung before the punch (Spec 4).
+- **Shortcuts** follow the layout the owner already uses in Pro Tools: Ctrl+Space, F12 or 3 on the number pad start recording (and, during playback, punch in and out), Space plays and stops, and Ctrl+Period during a pass stops it and discards that pass (it is kept as an unused take, never deleted, and the discard is undoable).
+- **Nothing armed.** If no track is armed, Ctrl+Space arms the selected Vocal or Audio track and records on it. If there is no such track, it opens "Add vocal booth" instead of doing nothing (owner adopted, 11 Dec 2026, behavior study R1).
 
 ### Metronome
 
@@ -91,7 +92,7 @@ Building a comp is dragging across the lanes. Every swipe is one undo step.
 | Drag a boundary on the comp lane | Moves the cut point between two segments |
 | Alt-drag across the comp lane | Makes that range silent |
 
-- **Crossfades.** Every boundary between comp segments gets an equal-power crossfade, 10 ms by default. Hovering a boundary shows a handle to make it longer or shorter, up to 200 ms.
+- **Crossfades.** Every boundary between comp segments gets an equal-power crossfade, 10 ms by default. Hovering a boundary shows the same three handles as any fade (length, curve, crossover; Spec 9), and the length goes up to 1 second (owner, 11 Dec 2026, behavior study X2).
 - **Snap.** Swipes follow the one snap toggle (design plan interaction rules). With snap off, boundaries land exactly where the mouse lets go, and the crossfade prevents clicks.
 - **New pass wins its range** (Spec 1, confirmed by the owner): a finished pass replaces the comp over its recorded range and leaves the rest alone. Loop record's last full cycle wins (Spec 4, confirmed).
 - **Moving a vocal.** Dragging the comp lane moves the comp and every take together, because takes are time-locked to the comp. Moving only part of a take in time is not a Phase 1 feature.
@@ -104,6 +105,6 @@ Each has a default the build uses unless the owner changes it.
 - [ ] **Direct monitor tick box.** Default: unticked; when ticked, monitor is set to Off so the singer does not hear themselves twice.
 - [ ] **Latency warning threshold.** Default: suggest a smaller buffer when round-trip latency is above 12 ms.
 - [x] **Metronome.** One on/off switch; when on it plays during playback and recording alike (owner, 10 Dec 2026). Still a guess: it starts Off in a new song, at -6 dB, with no count-in.
-- [ ] **Comp crossfade.** Default: 10 ms equal-power at every boundary, adjustable up to 200 ms.
+- [ ] **Comp crossfade.** Default: 10 ms equal-power at every boundary, with Spec 9's fade handles, adjustable up to 1 second.
 - [ ] **Newest take lane on top.** Default: yes, directly under the comp lane.
-- [x] **Recording shortcuts.** Ctrl+Space records, as in Pro Tools (owner, 10 Dec 2026). Still a guess: F12 also records, and Ctrl+Period discards the pass being recorded, keeping it as an unused take.
+- [x] **Recording shortcuts.** Ctrl+Space records and, during playback, punches in and out; F12 and number-pad 3 also record; Ctrl+K toggles pre- and post-roll; Alt+L toggles loop record; Ctrl+Space with nothing armed arms the selected track or opens "Add vocal booth" (owner, 10 and 11 Dec 2026). Still a guess: Ctrl+Period discards the pass being recorded, keeping it as an unused take.

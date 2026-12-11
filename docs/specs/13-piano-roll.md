@@ -33,7 +33,7 @@ Turning a step off in the grid removes every note that starts in that step, as o
 Example song in C minor (new songs start in C major, Spec 6):
 
 ```
- [Draw|Erase]  Snap [1/16 v]  New note [1/4 v]  Key: C minor  [Keep in key: on]     [Undo] [Oct up] [Oct down]
+ [P B C S T D E Y]  Snap [1/16 v]  New note [1/4 v]  Key: C minor  [Keep in key: on]     [Undo] [Oct up] [Oct down]
  ------------------------------------------------------------------------------------------------------------
  Pattern: Chords A   | keys | 1           2           3           4
  Row: Keys           |  C5  | ...........................................
@@ -58,16 +58,16 @@ The view starts scrolled so the row's notes are centred; an empty row starts aro
 
 ## Gestures
 
-Draw is the default tool. Every gesture is one undo step (Spec 1).
+Draw is the default tool. The piano roll uses the timeline's FL-style tools and letters (Spec 9; owner, 11 Dec 2026, behavior study T4): Draw (P), Paint (B, drag to lay a run of notes at the New note length), Slice (C, cut notes), Slip (S, slide notes inside the pattern without moving its edges), Mute (T, muted notes stay but do not play), Delete (D), Select (E) and Playback (Y, click to hear from there). Holding a letter borrows the tool while held, and Alt turns snap off, as on the timeline. Every gesture is one undo step (Spec 1).
 
 | Gesture | Result |
 | --- | --- |
 | Click an empty spot (Draw) | Adds a note with the "New note" length at the snapped position. Keep dragging right to set its length |
 | Drag a note's body | Moves it in time (snapped) and pitch |
 | Drag a note's right edge (last 6 px, as Spec 9's trim zone) | Changes its length |
-| Right-click a note, or click it with Erase | Deletes it |
-| Shift-drag on an empty spot | Box-selects notes |
-| Ctrl-drag a note or selection | Copies it |
+| Right-click a note, or click it with Delete (D) | Deletes it |
+| Ctrl-drag on an empty spot | Box-selects notes (Ctrl selects in every tool, Spec 9) |
+| Shift-drag a note or selection | Copies it (as on the timeline, Spec 9) |
 | Alt while dragging | No snap, as on the timeline (Spec 9) |
 | Double-click a note | Toggles slide (Spec 6: glides into the next note, for 808s) |
 

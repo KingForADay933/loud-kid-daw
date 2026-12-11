@@ -11,7 +11,7 @@ A new song makes sound in ten seconds: the step grid is open on launch with the 
 The grid lives in the bottom panel under the timeline (design plan, main surfaces), the same way the piano roll does (Spec 13), and shows one pattern at a time. It opens there on a new song, not full-window (owner, 11 Dec 2026); a Maximise button gives it the whole window below the transport bar and Restore puts it back. Each row is one sound; each column is one step.
 
 ```
- Pattern: [Beat 1 v]  [+ New] [Clone]  Length [1 bar v]  Steps [1/16 v]  Swing [ 0 %]  [Link: off]
+ Pattern: [Beat 1 v]  [+ New] [Clone]  Length [1 bar v] [x2]  Steps [1/16 v]  Swing [ 0 %]  [Link: off]
  ------------------------------------------------------------------------------------------------
  M S  Kick      [x][ ][ ][ ] [x][ ][ ][ ] [x][ ][ ][ ] [x][ ][ ][ ]
  M S  Snare     [ ][ ][ ][ ] [x][ ][ ][ ] [ ][ ][ ][ ] [x][ ][ ][ ]
@@ -24,7 +24,8 @@ The grid lives in the bottom panel under the timeline (design plan, main surface
 | --- | --- |
 | Pattern picker | Shows the current pattern; lists every pattern in the pool with its colour |
 | New / Clone | New makes an empty pattern with the same rows; Clone duplicates the current one (new id, Spec 1) |
-| Length | 1, 2, 4 or 8 bars. Default 1 bar |
+| Length | Any whole number of bars from 1 to 16. Default 1 bar |
+| x2 (Double) | Doubles the pattern's length and copies its notes into the new half, so bar 2 starts as an editable copy of bar 1 (Ableton's Duplicate Loop; owner adopted, 11 Dec 2026, behavior study M1). Greyed at 16 bars. One undo step |
 | Steps | Step size: 1/8, 1/16 (default), 1/32, or 1/16 triplets (12 per bar) |
 | Swing | 0 to 100 %. Delays every second step; 100 % lands it on the triplet. Default 0 % |
 | Link toggle | Spec 1's toggle, off by default. Saved with the song |
@@ -33,7 +34,7 @@ The grid lives in the bottom panel under the timeline (design plan, main surface
 
 **Mouse.** Left-click turns a step on, right-click turns it off, and dragging along a row paints or erases, so a hat line is one drag. Scrolling over a step changes its velocity (shown as the step's fill height). Double-clicking a row name opens that sound in Talent Show (Spec 7).
 
-**Keyboard.** Space plays and stops. Arrow keys move a step cursor; Enter toggles the step under it. Ctrl+D clones the pattern, as Clone does, while the grid has focus (on the timeline it duplicates clips, Spec 9).
+**Keyboard.** Space plays and stops. Arrow keys move a step cursor; Enter toggles the step under it. Ctrl+D clones the pattern, as Clone does, while the grid has focus (on the timeline it duplicates clips, Spec 9). Ctrl+Shift+D doubles it, as x2 does.
 
 ## Steps and note rows
 
@@ -54,27 +55,27 @@ Every row is either a hit row (drums: every step plays the same sound) or a note
 
 ## Rows and sounds
 
-A row points at one target, and the target decides what plays. Most rows target a Talent Show pad; a row can also target any instrument track, including a third-party VST3 synth (Spec 11).
+Every pattern belongs to one Instrument track, and its rows play only that track's instrument (owner, 11 Dec 2026, behavior study M2: Ableton's one-track clips, so a lane never plays another track's sound). On a kit track the rows are Talent Show pads; on a VST3 instrument track (Spec 11) the rows are note rows for that synth.
 
 | Row target | What a step sends | Example |
 | --- | --- | --- |
 | Talent Show pad (hit row) | A note-on for that pad's MIDI note | Kick on pad A1 |
 | Talent Show pad in chromatic mode (note row) | The step's note, which pitches the pad's sample (Spec 7) | 808 on pad A7 |
-| Instrument track (note row) | The step's note, to that track's instrument | A VST3 piano |
+| The track's VST3 instrument (note row) | The step's note, to that instrument | A VST3 piano on its own track |
 
 - Dropping a sample on the grid (from the browser or Windows Explorer) adds a row, puts the sample on the next free pad of the kit's Talent Show, and copies the file into the song's `Audio/` folder (Spec 2's import rule).
-- Rows are shared by every pattern in the song, as on a drum machine: a new pattern starts with the same rows, empty. A row with no steps in the current pattern is shown dimmed, never hidden, so the layout stays put.
+- Rows are shared by every pattern of the same track, as on a drum machine: a new pattern on that track starts with the same rows, empty. A row with no steps in the current pattern is shown dimmed, never hidden, so the layout stays put.
 - Deleting a row asks first if any pattern has steps on it, and is undoable.
 
 ## Patterns on the timeline
 
-A pattern plays from the timeline as a pattern clip. The clip's position decides when the pattern plays; the pattern's rows decide which instruments play it.
+A pattern plays from the timeline as a pattern clip on its own track. The clip's position decides when the pattern plays; the track's instrument decides what it sounds like.
 
-1. **Drag** the pattern name from the grid header onto the timeline, or press **P** to drop the current pattern at the playhead on the selected track.
-2. A pattern clip is beat-locked (Spec 1) and as long as its pattern. Dragging its right edge longer repeats the pattern; shorter cuts it off.
+1. **Drag** the pattern name from the grid header onto the timeline, click an empty spot with the Draw tool (Spec 9) to place the current pattern there, or press **Insert** to drop it at the playhead on the selected track. (P is the Draw tool's key, Spec 9.)
+2. A pattern clip is beat-locked (Spec 1) and as long as its pattern. Dragging its right edge longer repeats the pattern; shorter cuts it off. Dragging its left edge in starts the clip partway into the pattern, like Ableton's start marker; the pattern itself is unchanged. The Paint tool (Spec 9) lays repeats back to back with one drag.
 3. Copying a pattern clip follows the link toggle exactly as in Spec 1's table: off makes an independent copy with its own pattern, on shares the pattern and shows a link mark.
 4. Double-clicking a pattern clip opens its pattern in the grid.
-5. A pattern clip can sit on any lane of any Instrument or Audio track ("any clip on any lane", design plan). Vocal tracks take only takes and comps. By default a dropped clip lands on the track of the pattern's first row.
+5. A pattern clip is locked to the track its pattern belongs to (owner, 11 Dec 2026). It can move to any lane of that track and anywhere in time, but not onto another track; dropping it on another track does nothing and the help strip says why. To reuse a part on another instrument, "Copy pattern to track..." in the clip menu makes a new pattern owned by the chosen track. Audio clips can still go on any lane of any Audio track.
 
 ## Pattern mode and Song mode
 
@@ -87,6 +88,12 @@ The transport has one visible switch: **Pattern** plays the current pattern on a
 | Pressing play with the grid focused and the timeline empty | Pattern, whatever the switch says, with the switch lit to show it |
 
 The first time a clip lands on the timeline, a one-line hint points at the switch. It does not flip the switch.
+
+**Pattern mode plays the whole beat.** Each Instrument track has a current pattern (the one last opened, picked or placed). In Pattern mode, play loops every track's current pattern together, so the kit, the 808 track and a VST3 piano are heard as one beat, as in FL Studio.
+
+## Seeing every track in the grid
+
+The grid shows the selected track's current pattern on top. Under it, a **Show other tracks** switch (on by default) lists every other Instrument track's current pattern, each under its track name, dimmed and at the same step size, so the whole beat is visible in one place as in FL Studio. Clicking a step in another track's section edits that track's pattern; clicking its track name makes it the selected track. The pattern picker, Clone and x2 act on the selected track's pattern.
 
 ## Starter content on launch
 
@@ -111,7 +118,7 @@ Each pattern is saved in the song's pattern pool (Spec 2), with steps stored as 
 }
 ```
 
-One bar of 4/4 is 3,840 ticks and a 1/16 step is 240. The rows themselves (id, name, target, hit or note, root note, colour) are saved once at song level, since every pattern shares them.
+One bar of 4/4 is 3,840 ticks and a 1/16 step is 240. Each pattern also saves its `track` id. The rows themselves (id, name, target, hit or note, root note, colour) are saved once per track, since every pattern of that track shares them.
 
 ## Open questions
 
@@ -120,8 +127,8 @@ Each has a default the build uses unless the owner changes it.
 - [ ] **Steps per bar.** Default: 16 (1/16 notes), with 1/8, 1/32 and 1/16 triplets in the menu.
 - [ ] **Starting rows.** Default: Kick, Snare, Clap, Closed hat, Open hat, Perc, 808 and Keys, all empty.
 - [x] **New-song tempo and key.** 140 BPM, C major (owner chose C major, 10 Dec 2026).
-- [ ] **Pattern lengths.** Default: 1, 2, 4 or 8 bars, one length for every row of a pattern (different row lengths wait for a later phase).
+- [x] **Pattern lengths.** Any whole number of bars from 1 to 16, with x2 to double (owner, 11 Dec 2026). One length for every row of a pattern (different row lengths wait for a later phase).
 - [ ] **Swing range.** Default: 0 to 100 %, where 100 % is a full triplet feel, starting at 0 %.
 - [ ] **Pattern mode for new songs.** Default: yes, with a visible Pattern / Song switch that never flips by itself.
-- [ ] **Rows shared by all patterns.** Default: yes, like a drum machine. The alternative is each pattern having its own rows.
+- [x] **Patterns belong to one track.** Each pattern is owned by one Instrument track and its clips stay on that track; rows are shared by that track's patterns (owner, 11 Dec 2026).
 - [ ] **Live MIDI-keyboard recording into patterns.** Default: Phase 2. Phase 1 plays a MIDI keyboard live through the armed instrument but does not record it.
