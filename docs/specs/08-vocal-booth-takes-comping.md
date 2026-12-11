@@ -1,0 +1,108 @@
+# LKA Campus Spec 8: Vocal Booth, Take Lanes and Comping
+
+Status: draft for owner review, 10 Dec 2026. Phase 1 spec; no code until approved.
+
+## Goal
+
+A singer goes from "I want to record" to a finished comp without touching routing. One button sets up the booth; every pass lands in its own lane under the track; the user rates takes and swipes the best parts into a comp. This spec is the user side of Spec 4 (the recording engine) and Spec 1 (takes and comps); it changes nothing in either.
+
+## "Add vocal booth"
+
+"Add vocal booth" is a button in the transport bar and in the track menu. It opens one small panel, and pressing **Create** makes everything in one undo step (Spec 1).
+
+| Field | Choices | Default |
+| --- | --- | --- |
+| Mic input | The interface's inputs, mono or a stereo pair | Input 1, mono |
+| Headphones | Shown only when the interface has a second output pair: which pair feeds the singer | The second pair |
+| Direct monitor | "My interface's direct monitor is on" tick box | Unticked |
+| Vocal chain | VStrip presets, plus "Off" | VStrip's default chain |
+| Track name | Text | "Vocal 1", then "Vocal 2"... |
+| Arm now | Tick box | Ticked |
+
+What **Create** makes:
+
+1. A Vocal track with its take lanes and comp lane (Spec 1), named and coloured.
+2. VStrip on the first insert, on the chosen preset (Spec 10).
+3. The mic input picked, the track armed, monitor set to Auto (Spec 4).
+4. **On interfaces with a second output pair:** a cue bus feeding that pair, and a pre-fader cue send to it from every track (and from every track added later), so the singer hears the whole beat and the engineer can ride faders freely (Spec 4).
+5. **On 2-output interfaces** such as the owner's Scarlett 2i2 4th Gen: no cue bus or cue send. The headphone jack plays the main outputs, so a cue mix would land in the same place. The panel says "Headphones play the main mix on this interface" instead of offering the field.
+6. **If direct monitor is ticked:** monitor is set to Off instead of Auto, so the singer does not hear their voice twice (once from the interface, once late from Campus). The panel explains this in one line.
+
+**Second booth.** Pressing the button again with a booth already set up offers "Add another vocal track on this booth" (for doubles and ad-libs). It reuses the input, headphones and chain, and names the track "Vocal 2". It does not make a second cue bus.
+
+**Latency readout.** The panel shows the round-trip latency the singer will hear (driver in and out plus the monitor path, Spec 3). Above 12 ms it suggests a smaller buffer, with a button that opens the audio settings.
+
+## Recording controls
+
+The transport bar holds everything a vocal session uses, in one row: record, play, stop, loop, pre-roll and post-roll lengths, punch markers on/off, metronome, and the latency readout.
+
+- **Selection record** (Spec 4's default): select a range on the timeline and press record. Pre-roll and post-roll come from the transport bar (2 bars and 1 bar, confirmed by the owner).
+- **Punch markers** are a pair of flags in the ruler. Turning punch on uses them instead of a selection; dragging either flag moves it.
+- **Loop record**: turn loop on over a range, press record; each cycle becomes a take (Spec 4).
+- **Record on the fly**: press record during playback with nothing selected. The 2 seconds before the press are kept as a hidden handle (confirmed by the owner).
+- **Shortcuts** follow the layout the owner already uses in Pro Tools: Ctrl+Space (or F12) starts recording, Space plays and stops, and Ctrl+Period during a pass stops it and discards that pass (it is kept as an unused take, never deleted, and the discard is undoable).
+
+### Metronome
+
+Recording needs a click, so Phase 1 ships one. It plays a built-in click (our own synthesised sound, accent on beat one) to the main outputs and, when there is one, the cue bus. It is one on/off switch in the transport bar (also 7 on the number pad): when it is on, it plays whenever the transport runs, in playback and in recording alike (owner, 10 Dec 2026).
+
+| Setting | Choices | Default |
+| --- | --- | --- |
+| Metronome | On / Off | Off |
+| Count-in | None / 1 bar / 2 bars (used when pre-roll is 0) | None |
+| Level | -24 to +6 dB | -6 dB |
+
+The click is never recorded and never exported.
+
+## Take lanes
+
+A vocal track shows its comp lane on top and one lane per take under it, open by default, so takes are never hidden in a mode. A small arrow on the track header folds the take lanes away.
+
+```
+ Vocal 1  [R][M][S][Mon: Auto] [In 1 v]           | bar 9          bar 13         bar 17
+   Comp   ----------------------------------------| [T3      ][T1        ][T3     ]
+   T3  ***..  [Listen]                             | [========================]
+   T2  **...  [Listen]                             | [========================]
+   T1  ****.  [Listen]                             | [========================]
+   Show: [All v]
+```
+
+| Lane control | What it does |
+| --- | --- |
+| Take name | "T3" by default; double-click to rename |
+| Rating | 1 to 5 stars; click a star, or press 1 to 5 while the take is selected. Click the same star again to clear |
+| Listen | Plays this take instead of the comp until clicked again, so a user can hear a whole pass |
+| Right-click | Rename, colour, delete take (undoable; its ranges in the comp become silence, Spec 1), reveal the file |
+
+- **Newest take on top.** Each new pass adds a lane directly under the comp lane.
+- **Colour.** Each take gets the next colour from the Loud Kid Sunset accents, and comp segments show the colour of the take they play. Matching colours across tracks recorded together is Phase 2 (Spec 1 already stores the pass id).
+- **Ratings filter.** "Show" at the bottom of the lanes picks All, 3 and up, 4 and up, or 5 only. It hides lanes from view; it never changes the comp or deletes anything (Spec 1).
+
+## Swipe comping
+
+Building a comp is dragging across the lanes. Every swipe is one undo step.
+
+| Gesture | Result |
+| --- | --- |
+| Drag across a take lane | That range of the comp now plays this take |
+| Click a take lane | The comp segment under the click switches to this take, keeping its edges |
+| Up / Down arrow | The comp segment under the playhead (or the selected segment) moves to the take above or below, for quick auditioning |
+| Drag a boundary on the comp lane | Moves the cut point between two segments |
+| Alt-drag across the comp lane | Makes that range silent |
+
+- **Crossfades.** Every boundary between comp segments gets an equal-power crossfade, 10 ms by default. Hovering a boundary shows a handle to make it longer or shorter, up to 200 ms.
+- **Snap.** Swipes follow the one snap toggle (design plan interaction rules). With snap off, boundaries land exactly where the mouse lets go, and the crossfade prevents clicks.
+- **New pass wins its range** (Spec 1, confirmed by the owner): a finished pass replaces the comp over its recorded range and leaves the rest alone. Loop record's last full cycle wins (Spec 4, confirmed).
+- **Moving a vocal.** Dragging the comp lane moves the comp and every take together, because takes are time-locked to the comp. Moving only part of a take in time is not a Phase 1 feature.
+
+## Open questions
+
+Each has a default the build uses unless the owner changes it.
+
+- [ ] **Cue mix on 2-output interfaces.** Default: skip the cue bus and cue send when the interface has only one output pair, as on the Scarlett 2i2. (Carried over from Spec 4; still to confirm on the unit.)
+- [ ] **Direct monitor tick box.** Default: unticked; when ticked, monitor is set to Off so the singer does not hear themselves twice.
+- [ ] **Latency warning threshold.** Default: suggest a smaller buffer when round-trip latency is above 12 ms.
+- [x] **Metronome.** One on/off switch; when on it plays during playback and recording alike (owner, 10 Dec 2026). Still a guess: it starts Off in a new song, at -6 dB, with no count-in.
+- [ ] **Comp crossfade.** Default: 10 ms equal-power at every boundary, adjustable up to 200 ms.
+- [ ] **Newest take lane on top.** Default: yes, directly under the comp lane.
+- [x] **Recording shortcuts.** Ctrl+Space records, as in Pro Tools (owner, 10 Dec 2026). Still a guess: F12 also records, and Ctrl+Period discards the pass being recorded, keeping it as an unused take.
