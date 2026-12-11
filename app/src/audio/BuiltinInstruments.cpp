@@ -60,13 +60,17 @@ public:
         ts.setRateAndBufferSizeDetails (sampleRate, maxBlock);
         ts.prepareToPlay (sampleRate, maxBlock);
         buffer.setSize (juce::jmax (2, ts.getTotalNumOutputChannels()), maxBlock, false, true, false);
+        preparedBlock = maxBlock;
         midi.ensureSize (8192);
     }
 
     void process (float* const* channels, int numChannels, int numSamples, const engine::ProcessContext& ctx) noexcept override
     {
-        if (numSamples > buffer.getNumSamples()) return;   // never bigger than prepare() said
-        buffer.setSize (buffer.getNumChannels(), numSamples, false, false, true);
+        // The engine splits blocks at loop ends and punches, so sizes vary up to the prepared
+        // maximum. Compare with that, not with the last block (a short block at the loop end
+        // used to shrink this check and silence the kit from then on).
+        if (numSamples <= 0 || numSamples > preparedBlock) return;
+        buffer.setSize (buffer.getNumChannels(), numSamples, false, false, true);   // no allocation
 
         midi.clear();
         if (silenceNext.exchange (false))
@@ -87,6 +91,7 @@ private:
     TalentShowProcessor ts;
     juce::AudioBuffer<float> buffer;
     juce::MidiBuffer midi;
+    int preparedBlock = 0;
     std::atomic<bool> silenceNext { false };
 };
 } // namespace

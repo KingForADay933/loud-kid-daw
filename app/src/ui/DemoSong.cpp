@@ -114,6 +114,7 @@ juce::File writeDemoSong (const juce::File& parent)
     ed.addMarker (bar * 4, "Hook");
     ed.addMarker (bar * 8, "Verse");
     ed.setLoop (bar * 4, bar * 8, true);
+    ed.setPlayMode (PlayMode::song);   // the demo is an arrangement: play it, not one pattern
     juce::ignoreUnused (g1);
 
     if (session.save().failed()) return {};

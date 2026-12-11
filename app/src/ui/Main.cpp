@@ -6,9 +6,10 @@
 //   Campus --screenshot out.png [--scene N] [--size 1600x900]
 //                                  opens the demo, saves a picture of the window, then quits
 //   Campus --no-audio              runs without the audio engine (silent; the playhead still moves)
-//   Campus --bounce out.wav [--seconds N] [song.campus]
+//   Campus --bounce out.wav [--seconds N] [--pattern] [song.campus]
 //                                  plays the song (or the demo) through the engine offline, no
-//                                  audio device, and writes what it heard: a check that Campus
+//                                  audio device (Song mode, or Pattern mode with --pattern), and
+//                                  writes what it heard: a check that Campus
 //                                  makes sound on a PC without an interface, and in CI
 #include "BuiltinInstruments.h"
 #include "DemoSong.h"
@@ -67,7 +68,8 @@ public:
             juce::File song;
             for (auto& a : args) if (a.endsWithIgnoreCase (".campus")) song = juce::File::getCurrentWorkingDirectory().getChildFile (a);
             const int r = bounce (juce::File::getCurrentWorkingDirectory().getChildFile (args[bounceIndex + 1]), song,
-                                  secondsIndex >= 0 ? args[secondsIndex + 1].getDoubleValue() : 12.0);
+                                  secondsIndex >= 0 ? args[secondsIndex + 1].getDoubleValue() : 12.0,
+                                  args.contains ("--pattern"));
             setApplicationReturnValue (r);
             quit();
             return;
@@ -156,7 +158,7 @@ private:
     }
 
     /** --bounce: the engine with no device, driven block by block like a sound card would. */
-    static int bounce (const juce::File& out, juce::File songFile, double seconds)
+    static int bounce (const juce::File& out, juce::File songFile, double seconds, bool patternMode)
     {
         if (songFile == juce::File())
             songFile = writeDemoSong (juce::File::getSpecialLocation (juce::File::tempDirectory)
@@ -166,7 +168,7 @@ private:
         if (opened.result.failed()) { std::printf ("Could not open %s: %s\n", songFile.getFullPathName().toRawUTF8(), opened.result.getErrorMessage().toRawUTF8()); return 1; }
         auto& doc = session.getDocument();
         kit::fillEmptyKits (doc);
-        SongEditor (doc).setPlayMode (PlayMode::song);   // the whole arrangement, not one pattern
+        SongEditor (doc).setPlayMode (patternMode ? PlayMode::pattern : PlayMode::song);
         std::printf ("Starter kit: %s\n", kit::folder() == juce::File() ? "NOT FOUND" : kit::folder().getFullPathName().toRawUTF8());
 
         constexpr double rate = 48000.0;
@@ -183,7 +185,7 @@ private:
         const int total = (int) (seconds * rate);
         juce::AudioBuffer<float> mix (2, total), io (2, block);
         mix.clear();
-        float peak = 0.0f;
+        float peak = 0.0f, lastQuarterPeak = 0.0f;
         for (int done = 0; done < total; done += block)
         {
             const int n = juce::jmin (block, total - done);
@@ -192,6 +194,7 @@ private:
             eng.core().process (io.getArrayOfReadPointers(), 2, io.getArrayOfWritePointers(), 2, n);
             for (int c = 0; c < 2; ++c) mix.copyFrom (c, done, io, c, 0, n);
             peak = juce::jmax (peak, io.getMagnitude (0, n));
+            if (done >= total * 3 / 4) lastQuarterPeak = juce::jmax (lastQuarterPeak, io.getMagnitude (0, n));
             eng.service();
         }
         std::printf ("Engine: playing %d, position %.2f s, underruns %llu, graph swaps %llu, load max %.2f\n",
@@ -212,7 +215,9 @@ private:
         std::printf ("Wrote %s: %.1f s, peak %.1f dBFS\n", out.getFullPathName().toRawUTF8(), seconds, juce::Decibels::gainToDecibels (peak));
         session.getDocument().markSaved();
         session.closeCleanly();
-        return peak > 0.001f ? 0 : 2;
+        // Fails when it is silent, or goes silent before the end (it once played one loop and stopped).
+        if (lastQuarterPeak <= 0.001f) std::printf ("FAILED: silent in the last quarter\n");
+        return peak > 0.001f && lastQuarterPeak > 0.001f ? 0 : 2;
     }
 
     /** Screenshot scenes for review (the owner often reviews from a phone). */

@@ -18,7 +18,7 @@ build\app\Campus_artefacts\Release\Campus.exe --demo
 
 `--demo` writes a sample song ("Late Bus": two beats, a guitar loop with an automatic crossfade, a vocal with a drawn fade, markers and a loop range) to a temp folder and opens it. Without it, Campus opens a new song. Configuring downloads `loud-kid-audio` at the pinned commit with your own git sign-in, as `tools/lkc-smoke` does; `-DCAMPUS_LKA_DIR=<your clone>` uses a local clone instead.
 
-Hear it without an interface: `Campus.exe --bounce late-bus.wav` plays the demo song through the engine offline and writes a WAV (`--seconds N`, default 12; add a `.campus` path to bounce your own song). Keys: Space plays, Ctrl+Space records (with nothing armed it arms the selected audio or vocal track; save the song first), numpad 7 turns the metronome on and off.
+Hear it without an interface: `Campus.exe --bounce late-bus.wav` plays the demo song through the engine offline and writes a WAV (`--seconds N`, default 12; `--pattern` plays Pattern mode; add a `.campus` path to bounce your own song). Keys: Space plays, Ctrl+Space records (with nothing armed it arms the selected audio or vocal track; save the song first), numpad 7 turns the metronome on and off.
 
 Timeline tests (headless, no loud-kid-audio needed):
 

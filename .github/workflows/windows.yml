@@ -159,8 +159,10 @@ jobs:
         shell: bash
         run: |
           mkdir -p screenshots
-          timeout 300 build/app/Campus_artefacts/Release/Campus.exe --bounce screenshots/late-bus-bounce.wav --seconds 24
-          ls -la screenshots/late-bus-bounce.wav
+          exe=build/app/Campus_artefacts/Release/Campus.exe
+          timeout 300 "$exe" --bounce screenshots/late-bus-bounce.wav --seconds 24
+          timeout 300 "$exe" --bounce screenshots/late-bus-pattern-mode.wav --seconds 12 --pattern
+          ls -la screenshots/*.wav
 
       - name: Screenshots of the window
         # Best effort: a hosted runner's desktop may refuse to draw windows.
