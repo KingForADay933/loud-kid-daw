@@ -27,7 +27,8 @@ Phase 1 is the smallest app in which one person makes a beat, tracks and comps a
 | [10. Mixer and the built-in LKA chain](10-mixer-and-lka-chain.md) | Auto routing, the channel strip, VStrip / Assembly / Honor Roll by default, compiling the plug-ins in, symbol clashes |
 | [11. VST3 hosting](11-vst3-hosting.md) | Scanning in a helper process, loading and running VST3s, misbehaving plug-ins |
 | [12. WAV export](12-wav-export.md) | The export panel, offline render, tails and dither, the loudness report |
+| [13. Basic piano roll](13-piano-roll.md) | Editing a note row's notes: draw, move, stretch, velocity, keep in key; how the grid shows chords and off-step notes |
 
 Each spec ends with open questions. Each question has a default, which the build uses unless the owner changes it.
 
-Phase 0 ends when the engine spike passes Spec 3's table on the owner's PC. Phase 1 code starts after that gate and after the owner approves Specs 6 to 12.
+Phase 0 ends when the engine spike passes Spec 3's table on the owner's PC. Phase 1 code starts after that gate and after the owner approves Specs 6 to 13.
