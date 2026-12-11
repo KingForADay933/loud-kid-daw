@@ -108,6 +108,21 @@ int ClickSource::render (float* const* ch, int numChannels, int n, int64_t pos, 
 }
 
 //==============================================================================
+int ToneSource::render (float* const* ch, int numChannels, int n, int64_t pos, bool playing) noexcept
+{
+    // Phase from the position modulo the period keeps precision over hours of playback.
+    const double period = rate / freq;
+    for (int i = 0; i < n; ++i)
+    {
+        const double phase = std::fmod ((double) (pos + i), period) / period;
+        const float v = playing ? gain * (float) std::sin (juce::MathConstants<double>::twoPi * phase) : 0.0f;
+        for (int c = 0; c < numChannels; ++c)
+            ch[c][i] = v;
+    }
+    return 0;
+}
+
+//==============================================================================
 float NoiseSource::valueAt (int64_t index, int channel) noexcept
 {
     auto x = (uint64_t) index * (uint64_t) 0x9E3779B97F4A7C15ull + (uint64_t) (channel + 1) * (uint64_t) 0xBF58476D1CE4E5B9ull;
