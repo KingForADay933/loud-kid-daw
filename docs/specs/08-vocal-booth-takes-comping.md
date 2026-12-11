@@ -71,12 +71,12 @@ A vocal track shows its comp lane on top and one lane per take under it, open by
 | Lane control | What it does |
 | --- | --- |
 | Take name | "T3" by default; double-click to rename |
-| Rating | 1 to 5 stars; click a star, or press 1 to 5 while the take is selected. Click the same star again to clear |
+| Rating | 1 to 5 stars in the lane header on the left (owner, 11 Dec 2026); click a star, or press 1 to 5 while the take is selected. Click the same star again to clear |
 | Listen | Plays this take instead of the comp until clicked again, so a user can hear a whole pass |
 | Right-click | Rename, colour, delete take (undoable; its ranges in the comp become silence, Spec 1), reveal the file |
 
 - **Newest take on top.** Each new pass adds a lane directly under the comp lane.
-- **Colour.** Each take gets the next colour from the Loud Kid Sunset accents, and comp segments show the colour of the take they play. Matching colours across tracks recorded together is Phase 2 (Spec 1 already stores the pass id).
+- **Colour.** Each take gets the next colour from the Loud Kid Sunset accents, in the order yellow, pink, violet, tangerine (owner kept these defaults, 11 Dec 2026). Any lane's colour can be changed by clicking its colour swatch in the lane header or from the right-click menu, and comp segments show the colour of the take they play. Matching colours across tracks recorded together is Phase 2 (Spec 1 already stores the pass id).
 - **Ratings filter.** "Show" at the bottom of the lanes picks All, 3 and up, 4 and up, or 5 only. It hides lanes from view; it never changes the comp or deletes anything (Spec 1).
 
 ## Swipe comping
