@@ -15,7 +15,8 @@ class MainComponent final : public juce::Component,
                             private juce::Timer
 {
 public:
-    /** The transport is the engine's when it is joined up; StubTransport until then. */
+    /** The app passes EngineTransport (the audio engine); tests and screenshots use the silent
+        StubTransport. */
     explicit MainComponent (std::unique_ptr<Transport> transport = std::make_unique<StubTransport>());
     ~MainComponent() override;
 
@@ -31,6 +32,9 @@ public:
     /** Asks to save unsaved changes first, then runs `then` (unless the user cancels). */
     void checkUnsavedThen (std::function<void()> then);
     void openFile (const juce::File& sessionFile);
+
+    /** Options > Audio settings (the app owns the device; null hides the item). */
+    std::function<void()> onShowAudioSettings;
 
     /** Window title text ("Late Bus - Campus"). */
     std::function<void (const juce::String&)> onTitleChanged;
@@ -58,6 +62,7 @@ private:
     void importWithChooser();
     void importFiles (const juce::StringArray&, juce::String laneId, juce::int64 tick);
     void showMessage (const juce::String& title, const juce::String& text);
+    void pushCurrentPatterns();
     void zoomTo (juce::int64 start, juce::int64 end);
     juce::String helpText() const;
 

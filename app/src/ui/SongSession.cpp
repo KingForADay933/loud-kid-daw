@@ -25,6 +25,7 @@ juce::String SongSession::getSongName() const
 
 void SongSession::replace (std::unique_ptr<SongDocument> d, std::optional<SongFolder> f)
 {
+    if (onSongClosing) onSongClosing();
     if (folder) folder->markClosedCleanly();
     doc = std::move (d);
     folder = std::move (f);

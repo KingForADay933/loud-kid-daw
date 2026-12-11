@@ -5,8 +5,17 @@
 //   Campus --demo                  writes the "Late Bus" sample song to a temp folder and opens it
 //   Campus --screenshot out.png [--scene N] [--size 1600x900]
 //                                  opens the demo, saves a picture of the window, then quits
+//   Campus --no-audio              runs without the audio engine (silent; the playhead still moves)
+//   Campus --bounce out.wav [--seconds N] [song.campus]
+//                                  plays the song (or the demo) through the engine offline, no
+//                                  audio device, and writes what it heard: a check that Campus
+//                                  makes sound on a PC without an interface, and in CI
+#include "BuiltinInstruments.h"
 #include "DemoSong.h"
+#include "EngineTransport.h"
 #include "MainComponent.h"
+#include "StarterKit.h"
+#include <juce_audio_utils/juce_audio_utils.h>
 
 namespace campus
 {
@@ -51,10 +60,37 @@ public:
         args.removeEmptyStrings();
         for (auto& a : args) a = a.unquoted();
 
-        window = std::make_unique<MainWindow> (std::make_unique<MainComponent>());
-        auto& main = window->getMain();
-
         const int shotIndex = args.indexOf ("--screenshot");
+        if (const int bounceIndex = args.indexOf ("--bounce"); bounceIndex >= 0)
+        {
+            const int secondsIndex = args.indexOf ("--seconds");
+            juce::File song;
+            for (auto& a : args) if (a.endsWithIgnoreCase (".campus")) song = juce::File::getCurrentWorkingDirectory().getChildFile (a);
+            const int r = bounce (juce::File::getCurrentWorkingDirectory().getChildFile (args[bounceIndex + 1]), song,
+                                  secondsIndex >= 0 ? args[secondsIndex + 1].getDoubleValue() : 12.0);
+            setApplicationReturnValue (r);
+            quit();
+            return;
+        }
+
+        std::unique_ptr<Transport> transport;
+        EngineTransport* engineTransport = nullptr;
+        if (shotIndex < 0 && ! args.contains ("--no-audio"))
+        {
+            auto et = std::make_unique<EngineTransport> (makeBuiltinFactory());
+            engineTransport = et.get();
+            transport = std::move (et);
+        }
+        else
+        {
+            transport = std::make_unique<StubTransport>();
+        }
+
+        window = std::make_unique<MainWindow> (std::make_unique<MainComponent> (std::move (transport)));
+        auto& main = window->getMain();
+        if (engineTransport != nullptr)
+            main.onShowAudioSettings = [engineTransport] { showAudioSettings (*engineTransport); };
+
         if (args.contains ("--demo") || shotIndex >= 0)
         {
             auto folder = juce::File::getSpecialLocation (juce::File::tempDirectory)
@@ -98,6 +134,87 @@ public:
     void anotherInstanceStarted (const juce::String&) override {}
 
 private:
+    /** Options > Audio settings: the driver (ASIO first), interface, rate and buffer. Saved per PC
+        when the window closes. */
+    static void showAudioSettings (EngineTransport& t)
+    {
+        struct Settings final : juce::AudioDeviceSelectorComponent
+        {
+            explicit Settings (EngineTransport& tr)
+                : juce::AudioDeviceSelectorComponent (tr.deviceManager(), 0, 64, 0, 64, true, false, true, false),
+                  transport (tr) { setSize (560, 440); }
+            ~Settings() override { transport.saveDeviceSettings(); }
+            EngineTransport& transport;
+        };
+        juce::DialogWindow::LaunchOptions o;
+        o.content.setOwned (new Settings (t));
+        o.dialogTitle = "Audio settings";
+        o.dialogBackgroundColour = Pal::surface();
+        o.useNativeTitleBar = true;
+        o.resizable = false;
+        o.launchAsync();
+    }
+
+    /** --bounce: the engine with no device, driven block by block like a sound card would. */
+    static int bounce (const juce::File& out, juce::File songFile, double seconds)
+    {
+        if (songFile == juce::File())
+            songFile = writeDemoSong (juce::File::getSpecialLocation (juce::File::tempDirectory)
+                                          .getChildFile ("Campus bounce " + juce::String (juce::Time::getCurrentTime().toMilliseconds())));
+        SongSession session;
+        auto opened = session.open (songFile);
+        if (opened.result.failed()) { std::printf ("Could not open %s: %s\n", songFile.getFullPathName().toRawUTF8(), opened.result.getErrorMessage().toRawUTF8()); return 1; }
+        auto& doc = session.getDocument();
+        kit::fillEmptyKits (doc);
+        SongEditor (doc).setPlayMode (PlayMode::song);   // the whole arrangement, not one pattern
+        std::printf ("Starter kit: %s\n", kit::folder() == juce::File() ? "NOT FOUND" : kit::folder().getFullPathName().toRawUTF8());
+
+        constexpr double rate = 48000.0;
+        constexpr int block = 128;
+        engine::Engine eng (makeBuiltinFactory());
+        eng.onProblem = [] (const juce::String& t) { std::printf ("Engine problem: %s\n", t.toRawUTF8()); };
+        eng.prepare (rate, block, 2, 2);
+        eng.core().setDeviceRunning (true);
+        eng.attach (doc, session.getFolder()->getFolder());
+        eng.rebuildNow();
+        eng.locate (0);
+        eng.play();
+
+        const int total = (int) (seconds * rate);
+        juce::AudioBuffer<float> mix (2, total), io (2, block);
+        mix.clear();
+        float peak = 0.0f;
+        for (int done = 0; done < total; done += block)
+        {
+            const int n = juce::jmin (block, total - done);
+            io.clear();
+            eng.diskReader().serviceAllNow();   // the disk reader's work, done in step (no threads)
+            eng.core().process (io.getArrayOfReadPointers(), 2, io.getArrayOfWritePointers(), 2, n);
+            for (int c = 0; c < 2; ++c) mix.copyFrom (c, done, io, c, 0, n);
+            peak = juce::jmax (peak, io.getMagnitude (0, n));
+            eng.service();
+        }
+        std::printf ("Engine: playing %d, position %.2f s, underruns %llu, graph swaps %llu, load max %.2f\n",
+                     eng.isPlaying() ? 1 : 0, (double) eng.getPosition() / rate,
+                     (unsigned long long) eng.core().stats.underrunEvents.load(),
+                     (unsigned long long) eng.core().stats.graphSwaps.load(), (double) eng.core().stats.loadMax.load());
+        eng.stop();
+        eng.core().setDeviceRunning (false);
+        eng.detach();
+
+        out.deleteFile();
+        juce::WavAudioFormat wav;
+        std::unique_ptr<juce::OutputStream> stream = std::make_unique<juce::FileOutputStream> (out);
+        auto writer = wav.createWriterFor (stream, juce::AudioFormatWriterOptions().withSampleRate (rate).withNumChannels (2).withBitsPerSample (24));
+        if (writer == nullptr) { std::printf ("Could not write %s\n", out.getFullPathName().toRawUTF8()); return 1; }
+        writer->writeFromAudioSampleBuffer (mix, 0, total);
+        writer.reset();
+        std::printf ("Wrote %s: %.1f s, peak %.1f dBFS\n", out.getFullPathName().toRawUTF8(), seconds, juce::Decibels::gainToDecibels (peak));
+        session.getDocument().markSaved();
+        session.closeCleanly();
+        return peak > 0.001f ? 0 : 2;
+    }
+
     /** Screenshot scenes for review (the owner often reviews from a phone). */
     static void setUpScene (MainComponent& main, int scene)
     {

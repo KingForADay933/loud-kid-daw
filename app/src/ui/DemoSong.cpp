@@ -26,7 +26,7 @@ juce::File writeWav (const juce::File& file, double seconds, int kind)
             const double local = std::fmod (t, eighth);
             const int step = (int) (t / eighth);
             const double freq = 196.0 * std::pow (2.0, (double) ((step * 5) % 12) / 12.0);
-            v = (float) (std::sin (2 * juce::MathConstants<double>::pi * freq * t) * std::exp (-local * 9.0) * 0.6);
+            v = (float) (std::sin (2 * juce::MathConstants<double>::pi * freq * t) * std::exp (-local * 9.0) * 0.4);
         }
         else
         {
@@ -34,7 +34,7 @@ juce::File writeWav (const juce::File& file, double seconds, int kind)
             const double syll = 0.5 + 0.5 * std::sin (t * 2 * juce::MathConstants<double>::pi * 3.1);
             const double phrase = std::fmod (t, 4.0) < 3.2 ? 1.0 : 0.05;
             lp += 0.08f * ((rng.nextFloat() * 2 - 1) - lp);
-            v = (float) ((lp * 3.0 + std::sin (t * 2 * juce::MathConstants<double>::pi * 220.0) * 0.25) * syll * phrase * 0.7);
+            v = (float) ((lp * 3.0 + std::sin (t * 2 * juce::MathConstants<double>::pi * 220.0) * 0.25) * syll * phrase * 0.45);
         }
         buf.setSample (0, i, v);
     }

@@ -153,6 +153,15 @@ jobs:
       - name: Build the Campus app
         run: cmake --build --preset app
 
+      - name: Sound check (the demo song through the engine, offline)
+        # Plays "Late Bus" through the real engine and Talent Show with no audio device and fails
+        # if what comes out is silent. The WAV is uploaded with the screenshots.
+        shell: bash
+        run: |
+          mkdir -p screenshots
+          timeout 300 build/app/Campus_artefacts/Release/Campus.exe --bounce screenshots/late-bus-bounce.wav --seconds 24
+          ls -la screenshots/late-bus-bounce.wav
+
       - name: Screenshots of the window
         # Best effort: a hosted runner's desktop may refuse to draw windows.
         continue-on-error: true

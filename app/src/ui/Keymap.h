@@ -12,7 +12,9 @@ namespace campus
 enum class Command
 {
     // transport
-    playStop, record, stayWhereStopped, goToStart, loopSelection, toggleLoop,
+    playStop, record, toggleMetronome, stayWhereStopped, goToStart, loopSelection, toggleLoop,
+    // options
+    audioSettings,
     // file
     newSong, openSong, saveSong, saveSongAs, importAudio,
     // edit

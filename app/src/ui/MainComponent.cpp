@@ -30,8 +30,21 @@ MainComponent::MainComponent (std::unique_ptr<Transport> t)
 
     state.onChanged = [this] { refresher.triggerAsyncUpdate(); };
     session.onSongReplaced = [this] { songReplaced(); };
+    session.onSongClosing = [this] { transport->setSong (nullptr); };
     session.onTitleChanged = [this] { refreshAll(); };
     session.isRecording = [this] { return transport->isRecording(); };
+    transport->songFolder = [this]
+    {
+        if (auto* f = session.getFolder()) return f->getFolder();
+        return juce::File();
+    };
+    transport->onProblem = [this] (const juce::String& text)
+    {
+        state.transientMessage = text;
+        messageShownAt = 0;
+        state.changed();
+    };
+    transport->onRecordingFinished = [this] { state.changed(); };
     waveforms.onReady = [this] { timeline.getCanvas().repaint(); };
 
     auto& canvas = timeline.getCanvas();
@@ -81,11 +94,22 @@ void MainComponent::songReplaced()
     waveforms.clear();
     clipboard = {};
     state.setDocument (doc);
+    pushCurrentPatterns();
     refreshAll();
+}
+
+void MainComponent::pushCurrentPatterns()
+{
+    // Pattern mode (Spec 6) plays each instrument track's current pattern: the one last picked
+    // in the browser or placed on the track.
+    for (auto& t : session.getDocument().getSong().getTracks())
+        if (t.getType() == TrackType::instrument)
+            transport->setCurrentPattern (t.getId(), state.sourceForTrack (t));
 }
 
 void MainComponent::refreshAll()
 {
+    pushCurrentPatterns();
     topBar.setSongTitle (session.getSongName(), session.getDocument().isDirty());
     topBar.refresh();
     browser.refresh();
@@ -271,8 +295,31 @@ void MainComponent::perform (Command c)
         case Command::record:
             if (transport->isRecording()) { state.togglePlay(); break; }
             state.playStartedAt = transport->getPositionSamples();
+            if (! transport->isPlaying())
+            {
+                // R1: with nothing armed, Record arms the selected audio or vocal track.
+                bool anyArmed = false;
+                for (auto& t : session.getDocument().getSong().getTracks()) anyArmed = anyArmed || t.isArmed();
+                if (! anyArmed)
+                    for (auto& id : state.selectedTracks)
+                    {
+                        auto t = session.getDocument().getSong().findTrack (id);
+                        if (t.getType() == TrackType::audio || t.getType() == TrackType::vocal)
+                        {
+                            SongEditor (session.getDocument()).setArmed (id, true);
+                            break;
+                        }
+                    }
+            }
             transport->record();
-            if (transport->getStatusText().startsWith ("No audio")) say ("Recording needs the audio engine, which is being joined up next. The playhead moves, but nothing is recorded yet.");
+            if (transport->getStatusText().startsWith ("No audio engine")) say ("This window runs without the audio engine, so nothing is recorded.");
+            break;
+        case Command::toggleMetronome:
+            transport->setMetronome (! transport->getMetronome());
+            say (transport->getMetronome() ? "Metronome on (plays in playback and recording)." : "Metronome off.");
+            break;
+        case Command::audioSettings:
+            if (onShowAudioSettings) onShowAudioSettings();
             break;
         case Command::stayWhereStopped:
             state.stayWhereStopped = ! state.stayWhereStopped;
@@ -478,6 +525,7 @@ void MainComponent::saveAs (std::function<void()> then)
             if (f == juce::File()) return;
             auto r = session.saveAs (f.getParentDirectory(), f.getFileNameWithoutExtension());
             if (r.failed()) { showMessage ("Couldn't save", r.getErrorMessage()); return; }
+            transport->songFolderChanged();
             refreshAll();
             if (then) then();
         });
@@ -591,7 +639,7 @@ void MainComponent::importFiles (const juce::StringArray& files, juce::String la
 
 // ---- Menus -------------------------------------------------------------------------------------
 
-juce::StringArray MainComponent::getMenuBarNames() { return { "File", "Edit", "View", "Track" }; }
+juce::StringArray MainComponent::getMenuBarNames() { return { "File", "Edit", "View", "Track", "Options" }; }
 
 juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
 {
@@ -643,6 +691,10 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
             m.addSeparator();
             item (Command::groupTracks, ! state.selectedTracks.isEmpty());
             item (Command::muteTrack, ! state.selectedTracks.isEmpty());
+            break;
+        case 4:
+            item (Command::toggleMetronome, true, transport->getMetronome());
+            item (Command::audioSettings, onShowAudioSettings != nullptr);
             break;
         default: break;
     }
