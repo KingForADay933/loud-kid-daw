@@ -29,6 +29,8 @@ Turning a step off in the grid removes every note that starts in that step, as o
 
 ## Layout
 
+Example song in C minor (new songs start in C major, Spec 6):
+
 ```
  [Draw|Erase]  Snap [1/16 v]  New note [1/4 v]  Key: C minor  [Keep in key: on]     [Undo] [Oct up] [Oct down]
  ------------------------------------------------------------------------------------------------------------
