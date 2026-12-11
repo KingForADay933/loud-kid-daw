@@ -1,0 +1,79 @@
+# Shared setup for the Windows jobs in .github/workflows/windows.yml:
+#   1. the 64-bit (x64) MSVC compiler on PATH, checked, so nothing builds as 32-bit
+#   2. JUCE, restored from the Actions cache (downloaded once per JUCE version)
+# Afterwards JUCE_DIR holds the JUCE folder; pass it to CMake as FETCHCONTENT_SOURCE_DIR_JUCE.
+name: Set up the Windows build
+description: x64 MSVC developer environment plus a cached JUCE checkout
+inputs:
+  juce-tag:
+    description: JUCE release tag. Must match GIT_TAG in the CMakeLists files (checked).
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Use the x64 MSVC compiler
+      shell: pwsh
+      run: |
+        $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+        $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+        if (-not $vs) { throw 'No Visual Studio with the C++ tools on this runner.' }
+        Write-Host "Visual Studio: $vs"
+        $vcvars = Join-Path $vs 'VC\Auxiliary\Build\vcvars64.bat'
+        $before = @{}
+        Get-ChildItem env: | ForEach-Object { $before[$_.Name] = $_.Value }
+        # Run vcvars64 in cmd and copy every variable it changed into the later steps.
+        cmd /s /c "`"$vcvars`" >nul && set" | ForEach-Object {
+          if ($_ -match '^([^=]+)=(.*)$' -and $before[$matches[1]] -ne $matches[2]) {
+            "$($matches[1])=$($matches[2])" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          }
+        }
+
+    - name: Check the compiler is 64-bit
+      shell: bash
+      run: |
+        banner=$(cl 2>&1 | head -n 1)
+        echo "$banner"
+        case "$banner" in
+          *x64*) ;;
+          *) echo "::error::cl.exe is not the x64 compiler. Campus builds 64-bit only."; exit 1 ;;
+        esac
+        command -v ninja && ninja --version
+        cmake --version | head -n 1
+
+    - name: Check the JUCE version matches the CMake files
+      shell: bash
+      env:
+        JUCE_TAG: ${{ inputs.juce-tag }}
+      run: |
+        # Every JUCE FetchContent_Declare pins a numeric GIT_TAG; they must all be the cached one.
+        tags=$(grep -rhoE --include=CMakeLists.txt --exclude-dir=_ci --exclude-dir=build --exclude-dir=.git 'GIT_TAG[[:space:]]+[0-9]+\.[0-9]+\.[0-9]+' . | awk '{print $2}' | sort -u)
+        echo "JUCE tags in CMake files: ${tags:-none}"
+        for t in $tags; do
+          if [ "$t" != "$JUCE_TAG" ]; then
+            echo "::error::A CMakeLists.txt asks for JUCE $t but CI caches $JUCE_TAG. Update JUCE_TAG in .github/workflows/windows.yml."
+            exit 1
+          fi
+        done
+
+    - name: Restore JUCE from the cache
+      id: juce-cache
+      uses: actions/cache@v6
+      with:
+        path: ${{ runner.temp }}/JUCE-${{ inputs.juce-tag }}
+        key: juce-${{ inputs.juce-tag }}-${{ runner.os }}-v1
+
+    - name: Download JUCE (cache miss)
+      if: steps.juce-cache.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        JUCE_TAG: ${{ inputs.juce-tag }}
+        DEST: ${{ runner.temp }}/JUCE-${{ inputs.juce-tag }}
+      run: |
+        git clone --quiet --depth 1 --branch "$JUCE_TAG" https://github.com/juce-framework/JUCE.git "$DEST"
+        rm -rf "$DEST/.git"
+
+    - name: Point CMake at JUCE
+      shell: bash
+      env:
+        DEST: ${{ runner.temp }}/JUCE-${{ inputs.juce-tag }}
+      run: echo "JUCE_DIR=$(cygpath -m "$DEST")" >> "$GITHUB_ENV"
