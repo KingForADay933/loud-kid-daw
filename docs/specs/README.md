@@ -32,3 +32,22 @@ Phase 1 is the smallest app in which one person makes a beat, tracks and comps a
 Each spec ends with open questions. Each question has a default, which the build uses unless the owner changes it.
 
 Phase 0 ends when the engine spike passes Spec 3's table on the owner's PC. Phase 1 code starts after that gate and after the owner approves Specs 6 to 13.
+
+## Phase 2 (beta)
+
+Phase 2 makes Campus the place a vocal gets finished, not only recorded. Its gate: testers tune their vocals without another app (Spec 14 gives the test). These specs build on Specs 1 to 13. They add to the session file (each says what, and `formatVersion` goes up), and change two earlier choices on purpose: pitch edits hang off the **take** on Vocal tracks, not the clip as Spec 1 first said, and take colours follow the pass across tracks (Spec 8 coloured lanes one track at a time).
+
+| Spec | Covers |
+| --- | --- |
+| [14. Inline VPitch](14-inline-vpitch.md) | Offline pitch analysis of takes, the Pitch editor, per-note correction, real-time playback with VPitch's own DSP, the gate test |
+| [15. Piano roll in key](15-piano-roll-in-key.md) | Chord stamp (triads and 7ths, every inversion, named), ghost notes, fold to scale, more scales |
+| [16. Recording a MIDI keyboard](16-midi-recording.md) | Recording into patterns in Pattern and Song mode, which row notes land on, timing, overdub and undo |
+| [17. Clip gain and clip FX](17-clip-gain-and-fx.md) | The Pro Tools-style gain line, clip FX chains, and what follows the take versus the timeline |
+| [18. Automation lanes](18-automation-lanes.md) | What can be automated, drawing, Pro Tools write modes, automation following edits, the engine side |
+| [19. Capture buffer and pass colours](19-capture-buffer-and-pass-colours.md) | Getting back audio and MIDI played without pressing record; one colour per pass across tracks |
+| [20. Sound browser](20-sound-browser.md) | User folders, tags, search and filters, preview, sound-alike and swapping sounds on the grid, the library index |
+| [21. Render in place](21-render-in-place.md) | Rendering patterns, tuned vocals and tracks to audio, where the result goes, Unrender |
+
+Open questions in the Phase 2 specs are numbered 1 to 59 across all eight, so a reply can say "12: change to ...".
+
+Phase 2 code starts after the Phase 1 gate and after the owner approves Specs 14 to 21. Spec 14 needs a small `loud-kid-audio` change first (VPitch's DSP as a source list, offline analysis, a driven PSOLA mode).
