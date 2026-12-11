@@ -15,7 +15,8 @@ A singer goes from "I want to record" to a finished comp without touching routin
 | Mic input | The interface's inputs, mono or a stereo pair | Input 1, mono |
 | Headphones | Shown only when the interface has a second output pair: which pair feeds the singer | The second pair |
 | Direct monitor | "My interface's direct monitor is on" tick box | Unticked |
-| Vocal chain | VStrip presets, plus "Off" | VStrip's default chain |
+| VStrip preset | VStrip presets, plus "Off" (owner chose this label, 11 Dec 2026) | VStrip's default chain |
+| Buffer size | The driver's buffer sizes (64, 128, 256...). Changes the audio device setting for the whole app, not only this track (owner: lives in the panel, 11 Dec 2026) | The current setting |
 | Track name | Text | "Vocal 1", then "Vocal 2"... |
 | Arm now | Tick box | Ticked |
 
@@ -30,7 +31,7 @@ What **Create** makes:
 
 **Second booth.** Pressing the button again with a booth already set up offers "Add another vocal track on this booth" (for doubles and ad-libs). It reuses the input, headphones and chain, and names the track "Vocal 2". It does not make a second cue bus.
 
-**Latency readout.** The panel shows the round-trip latency the singer will hear (driver in and out plus the monitor path, Spec 3). Above 12 ms it suggests a smaller buffer, with a button that opens the audio settings.
+**Latency readout.** The panel shows the round-trip latency the singer will hear (driver in and out plus the monitor path, Spec 3). It updates as Buffer size changes. Above 12 ms it suggests a smaller buffer, pointing at the Buffer size field.
 
 ## Recording controls
 
