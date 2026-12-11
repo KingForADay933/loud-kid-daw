@@ -1,0 +1,170 @@
+// LKA Campus engine: the compiled playback graph (Spec 3, "Playback graph"). AGPLv3.
+#pragma once
+#include "Processor.h"
+#include "Streaming.h"
+
+namespace campus::engine
+{
+struct EngineStats;
+
+/** An insert or instrument as the engine holds it: the shared processor plus the controls that
+    move without a rebuild. Lives in the engine's processor pool, keyed by insert id. */
+struct InsertSlot
+{
+    std::shared_ptr<Processor> processor;   // nullptr = pass-through
+    std::atomic<bool> bypass { false };
+    juce::String type;
+};
+
+/** Per-track state that outlives any one graph. The message thread writes the controls; the
+    audio thread owns the rest. Delay lines for compensation live here too, so a rebuild during
+    playback does not lose the audio already inside them. */
+struct TrackState
+{
+    explicit TrackState (juce::String trackId) : id (std::move (trackId)) { ++live; }
+    ~TrackState() { --live; }
+
+    const juce::String id;
+
+    // Controls (message thread -> audio thread), Spec 3 "Not every change rebuilds".
+    std::atomic<float> fader { 1.0f }, pan { 0.0f };
+    std::atomic<bool> mute { false }, soloMuted { false };
+
+    // Meters (audio thread -> UI): peak since the UI last read them.
+    std::atomic<float> peakL { 0.0f }, peakR { 0.0f };
+
+    // Live MIDI from a keyboard (message thread -> audio thread): status | data1 << 8 | data2 << 16.
+    SpscQueue<juce::uint32> liveMidi { 512 };
+
+    // Builder thread only: compensation delay lines, keyed by edge ("main", "send:<id>", "byp:<insert id>").
+    std::map<juce::String, std::shared_ptr<DelayLine>> delays;
+
+    // Audio thread only
+    float fade = 0.0f;                        // appear/disappear fade, 5 ms (Spec 3)
+    float gainL = 0.0f, gainR = 0.0f;         // smoothed fader/pan/mute gains
+    bool gainsValid = false;
+    const TrackStream* lastStream = nullptr;  // to crossfade when a track's audio changes
+    int streamFade = 0;                       // samples left of that crossfade
+    juce::MidiBuffer midi;
+    struct ActiveNote { juce::int64 off; int channel, note; };
+    std::array<ActiveNote, 256> active {};
+    int numActive = 0;
+    std::atomic<bool> fadedOut { false };     // a removed track has gone silent
+
+    static inline std::atomic<int> live { 0 };
+};
+
+/** One track, resolved for the graph builder: the snapshot's description plus the shared objects
+    it plays through. Made on the message thread. */
+struct ResolvedTrack
+{
+    TrackInfo info;
+    std::shared_ptr<TrackState> state;
+    std::shared_ptr<TrackStream> stream;          // audio and vocal tracks with regions
+    std::shared_ptr<TrackStream> previousStream;  // crossfaded out over 5 ms after a content change
+    std::shared_ptr<InsertSlot> instrument;
+    std::vector<std::shared_ptr<InsertSlot>> inserts; // in info.inserts order
+    std::vector<std::shared_ptr<std::atomic<float>>> sendLevels; // in info.sends order, linear
+    bool removing = false;                        // a deleted track fading out (Spec 3)
+};
+
+struct GraphInput
+{
+    std::shared_ptr<const SessionSnapshot> snapshot;
+    std::vector<ResolvedTrack> tracks;            // snapshot order, then removed tracks
+    juce::int64 positionHint = 0;                 // where playback is now, for priming new streams
+};
+
+/** What the audio thread tells the graph about this block besides the timeline range. */
+struct BlockInfo
+{
+    juce::int64 pos = 0;
+    int numSamples = 0;
+    bool playing = false;
+    bool punchedIn = false;           // a recording pass is writing a take range (Spec 4 monitor table)
+    bool discontinuity = false;       // locate, loop wrap or stop just happened: release held notes
+    bool metronome = false;
+    float metronomeGain = 0.5f;
+    const float* const* inputs = nullptr;
+    int numInputs = 0;
+};
+
+/** The compiled playback graph: a flat, pre-sorted node list with every buffer allocated
+    (Spec 3). Built on the graph builder thread, played on the audio thread, freed on the
+    message thread. */
+class CompiledGraph
+{
+public:
+    CompiledGraph (GraphInput input, int maxBlock, int numOutputs, uint32_t configSerial, uint64_t serial);
+    ~CompiledGraph() { --live; }
+
+    /** Renders one contiguous stretch of the timeline into the physical outputs (cleared first). */
+    void process (const BlockInfo&, float* const* outputs, int numOutputs, EngineStats&) noexcept;
+    /** Every stream ready to play from pos (for a clean start of the transport). */
+    bool isPrimedAt (juce::int64 pos) noexcept;
+
+    /** L_mix (Spec 4): latency from a track's source to the outputs, the same on every path. */
+    int mixLatency() const noexcept { return physLatency; }
+    uint32_t configSerial() const noexcept { return config; }
+    uint64_t serialNumber() const noexcept { return serial; }
+    const SessionSnapshot& snapshot() const noexcept { return *input.snapshot; }
+    const GraphInput& getInput() const noexcept { return input; }
+    /** True while any removed track is still fading out. */
+    bool hasRemovals() const noexcept { return removals; }
+
+    static inline std::atomic<int> live { 0 };
+    static constexpr int monitorLatencyLimit = 64; // Spec 3: inserts above this are skipped while monitoring
+
+private:
+    struct Edge
+    {
+        int target = -1;              // node index, or -1 for physical outputs
+        int physFirst = -1, physCount = 2;
+        DelayLine* delay = nullptr;
+        int delaySamples = 0;
+        std::atomic<float>* level = nullptr;   // sends; nullptr = the main output
+        float fixedLevel = 1.0f;
+        bool preFader = false, sidechain = false, toCue = false;
+    };
+    struct Ins
+    {
+        Processor* processor = nullptr;
+        std::atomic<bool>* bypass = nullptr;
+        DelayLine* bypassDelay = nullptr;
+        int latency = 0;
+    };
+    struct Node
+    {
+        TrackState* state = nullptr;
+        const TrackInfo* info = nullptr;
+        TrackStream* stream = nullptr;
+        TrackStream* previousStream = nullptr;
+        Processor* instrument = nullptr;
+        std::vector<Ins> inserts;
+        std::vector<Edge> edges;
+        float* in[2] {};              // input / work buffer (buses accumulate here)
+        float* side[2] {};            // sidechain input, or nullptr
+        int finalPhysFirst = 0, finalPhysCount = 2;  // where its signal ends up (monitor path)
+        int cueFinalPhysFirst = -1;
+        int inLatency = 0, outLatency = 0;
+        bool removing = false;
+        bool liveCapable = false;
+    };
+
+    void renderSource (Node&, const BlockInfo&, EngineStats&, bool live) noexcept;
+    void scheduleNotes (Node&, const BlockInfo&) noexcept;
+    void addMetronome (const BlockInfo&, float* const* outs, int numOuts) noexcept;
+
+    GraphInput input;                  // keeps every shared object alive while this graph exists
+    std::vector<Node> nodes;           // processing order
+    std::vector<float> bufferPool;
+    juce::AudioBuffer<float> temp, temp2, outBuffer, monitorBuffer;
+    int physLatency = 0;
+    int masterPhysFirst = 0, cuePhysFirst = -1;
+    float fadeStep = 0.0f;
+    int streamFadeLength = 240;
+    bool removals = false;
+    uint32_t config;
+    uint64_t serial;
+};
+} // namespace campus::engine

@@ -1,0 +1,474 @@
+// LKA Campus engine: model -> snapshot. AGPLv3.
+#include "Snapshot.h"
+#include <juce_audio_basics/juce_audio_basics.h>
+#include <cmath>
+
+namespace campus::engine
+{
+int SessionSnapshot::indexOf (const juce::String& trackId) const
+{
+    for (size_t i = 0; i < tracks.size(); ++i)
+        if (tracks[i].id == trackId)
+            return (int) i;
+    return -1;
+}
+
+std::pair<int, int> parseInput (const juce::String& s)
+{
+    if (! s.startsWithIgnoreCase ("in")) return { -1, 0 };
+    const auto rest = s.substring (2);
+    const int first = rest.upToFirstOccurrenceOf ("+", false, false).getIntValue();
+    if (first < 1) return { -1, 0 };
+    if (rest.contains ("+"))
+    {
+        const int second = rest.fromFirstOccurrenceOf ("+", false, false).getIntValue();
+        return { first - 1, second == first + 1 ? 2 : 1 };
+    }
+    return { first - 1, 1 };
+}
+
+std::pair<int, int> parseOutput (const juce::String& s)
+{
+    if (! s.startsWithIgnoreCase ("out")) return { -1, 0 };
+    const auto rest = s.substring (3);
+    const int first = rest.upToFirstOccurrenceOf ("+", false, false).getIntValue();
+    if (first < 1) return { -1, 0 };
+    return { first - 1, rest.contains ("+") ? 2 : 1 };
+}
+
+int padNote (const juce::String& pad)
+{
+    if (pad.length() < 2) return -1;
+    const auto bank = juce::CharacterFunctions::toUpperCase (pad[0]) - 'A';
+    const int n = pad.substring (1).getIntValue();
+    if (bank < 0 || bank > 3 || n < 1 || n > 16) return -1;
+    return 36 + bank * 16 + (n - 1);
+}
+
+float fadeGain (float x, float curve) noexcept
+{
+    x = juce::jlimit (0.0f, 1.0f, x);
+    const float linear = x;
+    if (curve >= 0.0f)
+    {
+        const float fast = std::sin (x * juce::MathConstants<float>::halfPi); // equal power
+        return linear + curve * (fast - linear);
+    }
+    const float slow = x * x;
+    return linear + (-curve) * (slow - linear);
+}
+
+namespace
+{
+float dbToGain (double db)
+{
+    return db <= -150.0 ? 0.0f : (float) juce::Decibels::decibelsToGain (db, -150.0);
+}
+
+int fileIndexFor (SessionSnapshot& snap, std::map<juce::String, int>& byId, const Song& song,
+                  const juce::File& folder, const juce::String& audioId)
+{
+    if (auto it = byId.find (audioId); it != byId.end())
+        return it->second;
+    auto af = song.findAudioFile (audioId);
+    if (! af.isValid())
+        return -1;
+    FileRef ref;
+    ref.file = folder.getChildFile (af.getFile());
+    ref.channels = af.getChannels();
+    ref.length = af.getLength();
+    ref.missing = af.isMissing() || ! ref.file.existsAsFile();
+    snap.files.push_back (ref);
+    const int idx = (int) snap.files.size() - 1;
+    byId[audioId] = idx;
+    return idx;
+}
+
+InsertInfo insertInfo (const Insert& in)
+{
+    InsertInfo i;
+    i.id = in.getId();
+    i.type = in.getType();
+    i.slot = in.getSlot();
+    i.bypass = in.isBypassed();
+    i.params = in.getParams();
+    i.extra = in.getExtra();
+    return i;
+}
+
+/** The MIDI channel a chromatic pad listens on, from Talent Show's saved `extra` (Spec 7);
+    channel 2 when the instrument does not say. */
+int chromaticChannel (const std::optional<InsertInfo>& instrument, const juce::String& pad)
+{
+    if (instrument.has_value())
+    {
+        const auto pads = instrument->extra.getProperty ("pads", {});
+        const auto p = pads.getProperty (pad, {});
+        const int ch = (int) p.getProperty ("midiChannel", 0);
+        if (ch >= 2 && ch <= 16)
+            return ch;
+    }
+    return 2;
+}
+
+/** Pattern notes in ticks, relative to the pattern's start, with swing applied (Spec 6:
+    swing delays every second step; 100 % lands it on the triplet). */
+struct TickNote { juce::int64 tick, length; int channel, note, velocity; bool slide; };
+
+std::vector<TickNote> patternNotes (const Pattern& pattern, const Track& track, const std::optional<InsertInfo>& instrument)
+{
+    std::map<juce::String, Row> rows;
+    for (auto& r : track.getRows())
+        rows[r.getId()] = r;
+
+    const auto step = juce::jmax<juce::int64> (1, pattern.getStepTicks());
+    const double swing = juce::jlimit (0.0, 100.0, pattern.getSwing()) / 100.0;
+    std::vector<TickNote> out;
+    for (auto& n : pattern.getNotes())
+    {
+        auto it = rows.find (n.getRow());
+        if (it == rows.end()) continue;
+        const auto& row = it->second;
+        TickNote t {};
+        t.tick = n.getTick();
+        t.length = juce::jmax<juce::int64> (1, n.getLengthTicks());
+        t.velocity = juce::jlimit (1, 127, n.getVelocity() > 0 ? n.getVelocity() : 100);
+        t.slide = n.getSlide();
+        if (row.getKind() == RowKind::hit)
+        {
+            const int pn = padNote (row.getTarget());
+            t.channel = 1;
+            t.note = pn >= 0 ? pn : juce::jlimit (0, 127, row.getRoot());
+        }
+        else
+        {
+            t.channel = chromaticChannel (instrument, row.getTarget());
+            t.note = juce::jlimit (0, 127, n.hasNote() ? n.getNote() : row.getRoot());
+        }
+        // Swing: a note that starts inside an odd step moves later by up to a third of a step.
+        if (swing > 0.0 && ((t.tick / step) % 2) == 1)
+            t.tick += (juce::int64) std::llround (swing * (double) step / 3.0);
+        out.push_back (t);
+    }
+    return out;
+}
+
+/** Lays a pattern into [clipStart, clipStart + length) starting `offset` ticks into the pattern,
+    repeating it as often as it fits (Spec 6: a longer clip repeats the pattern). */
+void placePattern (std::vector<NoteEvent>& out, const std::vector<TickNote>& notes, juce::int64 patternLength,
+                   juce::int64 clipStartTick, juce::int64 clipLengthTicks, juce::int64 offsetTicks, const TempoMap& map)
+{
+    if (patternLength <= 0 || clipLengthTicks <= 0) return;
+    const auto from = offsetTicks, to = offsetTicks + clipLengthTicks;
+    const auto firstCycle = juce::jmax<juce::int64> (0, from / patternLength - 1);
+    const auto lastCycle = to / patternLength + 1;
+    for (auto c = firstCycle; c <= lastCycle; ++c)
+        for (auto& n : notes)
+        {
+            const auto t = c * patternLength + n.tick;
+            if (t < from || t >= to) continue;
+            const auto startTick = clipStartTick + (t - from);
+            const auto endTick = juce::jmin (clipStartTick + clipLengthTicks, startTick + n.length);
+            NoteEvent e;
+            e.time = map.ticksToSamples (startTick);
+            e.length = juce::jmax<juce::int64> (1, map.ticksToSamples (endTick) - e.time);
+            e.channel = n.channel;
+            e.note = n.note;
+            e.velocity = n.velocity;
+            out.push_back (e);
+            if (n.slide)
+                out.back().velocity = -n.velocity; // marked; resolved after sorting
+        }
+}
+
+/** Slide notes (Spec 6 note rows) hold until just after the next note on the same channel starts,
+    so a mono chromatic pad glides into it (Spec 7). */
+void finishNotes (std::vector<NoteEvent>& notes)
+{
+    std::stable_sort (notes.begin(), notes.end(), [] (auto& a, auto& b) { return a.time < b.time; });
+    for (size_t i = 0; i < notes.size(); ++i)
+    {
+        if (notes[i].velocity >= 0) continue;
+        notes[i].velocity = -notes[i].velocity;
+        for (size_t j = i + 1; j < notes.size(); ++j)
+            if (notes[j].channel == notes[i].channel && notes[j].time > notes[i].time)
+            {
+                notes[i].length = juce::jmax (notes[i].length, notes[j].time - notes[i].time + 1);
+                break;
+            }
+    }
+}
+
+/** Comp segments -> regions, with an equal-power crossfade at every boundary between two
+    segments (Spec 8). Each side reaches half the fade into the other, using the take file's
+    handles where it has them. */
+void compRegions (std::vector<Region>& out, const Track& track, SessionSnapshot& snap, std::map<juce::String, int>& files,
+                  const Song& song, const juce::File& folder, juce::int64 xfade)
+{
+    std::map<juce::String, Take> takes;
+    for (auto& t : track.getTakes())
+        takes[t.getId()] = t;
+
+    const auto comp = track.getComp();
+    const auto half = xfade / 2;
+    for (size_t i = 0; i < comp.size(); ++i)
+    {
+        const auto& seg = comp[i];
+        if (seg.take.isEmpty()) continue;
+        auto it = takes.find (seg.take);
+        if (it == takes.end()) continue;
+        const auto& take = it->second;
+        const int fi = fileIndexFor (snap, files, song, folder, take.getAudioId());
+        if (fi < 0) continue;
+
+        Region r;
+        r.file = fi;
+        r.start = seg.start;
+        r.length = seg.length;
+        r.fileOffset = take.getOffset() + (seg.start - take.getStart());
+
+        const auto fileLength = snap.files[(size_t) fi].length;
+        const bool prevSounds = i > 0 && comp[i - 1].end() == seg.start;
+        const bool nextSounds = i + 1 < comp.size() && comp[i + 1].start == seg.end();
+        if (prevSounds && half > 0)
+        {
+            const auto ext = juce::jmin (half, r.fileOffset); // handle available before
+            r.start -= ext; r.fileOffset -= ext; r.length += ext;
+            r.fadeIn = { ext + juce::jmin (half, seg.length / 2), 1.0f };
+        }
+        if (nextSounds && half > 0)
+        {
+            const auto avail = fileLength > 0 ? fileLength - (r.fileOffset + r.length) : half;
+            const auto ext = juce::jlimit<juce::int64> (0, half, avail);
+            r.length += ext;
+            r.fadeOut = { ext + juce::jmin (half, seg.length / 2), 1.0f };
+        }
+        if (r.length > 0)
+            out.push_back (r);
+    }
+}
+
+/** Audio clips on lanes -> regions. Clips overlapping on the same lane crossfade, equal power, as
+    long as the overlap, unless a manual fade is drawn there (Spec 9, X2). */
+void clipRegions (std::vector<Region>& out, const Track& track, SessionSnapshot& snap, std::map<juce::String, int>& files,
+                  const Song& song, const juce::File& folder, const TempoMap& map)
+{
+    for (auto& lane : track.getLanes())
+    {
+        struct Placed { Region r; bool manualIn, manualOut; };
+        std::vector<Placed> placed;
+        for (auto& clip : lane.getClips())
+        {
+            if (clip.getKind() != ClipKind::audio || clip.isMuted()) continue;
+            const int fi = fileIndexFor (snap, files, song, folder, clip.getSource());
+            if (fi < 0) continue;
+            Placed p {};
+            p.r.file = fi;
+            p.r.start = clip.getStartSamples (map);
+            p.r.length = clip.getLength();
+            p.r.fileOffset = clip.getOffset();
+            p.r.gain = dbToGain (clip.getGainDb());
+            auto fi_ = clip.getFadeIn(), fo = clip.getFadeOut();
+            if (fi_.isValid() && fi_.getLength() > 0)
+                p.r.fadeIn = { fi_.getLength(), (float) fi_.getCurve() };
+            if (fo.isValid() && fo.getLength() > 0)
+                p.r.fadeOut = { fo.getLength(), (float) fo.getCurve() };
+            p.manualIn = fi_.isValid() && fi_.isManual() && fi_.getLength() > 0;
+            p.manualOut = fo.isValid() && fo.isManual() && fo.getLength() > 0;
+            if (p.r.length > 0)
+                placed.push_back (p);
+        }
+        std::sort (placed.begin(), placed.end(), [] (auto& a, auto& b) { return a.r.start < b.r.start; });
+        for (size_t i = 0; i + 1 < placed.size(); ++i)
+        {
+            auto& a = placed[i];
+            auto& b = placed[i + 1];
+            const auto overlap = a.r.end() - b.r.start;
+            if (overlap <= 0) continue;
+            if (! a.manualOut) a.r.fadeOut = { juce::jmin (overlap, a.r.length), 1.0f };
+            if (! b.manualIn)  b.r.fadeIn  = { juce::jmin (overlap, b.r.length), 1.0f };
+        }
+        for (auto& p : placed)
+            out.push_back (p.r);
+    }
+}
+} // namespace
+
+SessionSnapshot makeSnapshot (const Song& song, const juce::File& folder, const SnapshotOptions& options)
+{
+    SessionSnapshot snap;
+    snap.sampleRate = song.getSampleRate() > 0 ? song.getSampleRate() : 48000;
+    snap.tempo = song.getTempoMap();
+    snap.bpm = snap.tempo.getBpm();
+    snap.beatsPerBar = (int) (snap.tempo.ticksPerBar() / ticksPerQuarter);
+    snap.samplesPerBeat = snap.tempo.ticksToSamples (ticksPerQuarter);
+    snap.playMode = song.getPlayMode();
+
+    const auto loop = song.state.getChildWithName (NodeType::Loop);
+    snap.loopEnabled = (bool) loop[P::enabled];
+    snap.loopStart = snap.tempo.ticksToSamples ((juce::int64) loop[P::start]);
+    snap.loopEnd = snap.tempo.ticksToSamples ((juce::int64) loop[P::end]);
+    if (snap.loopEnd <= snap.loopStart)
+        snap.loopEnabled = false;
+
+    std::map<juce::String, int> files;
+    const auto tracks = song.getTracks();
+    const auto xfade = (juce::int64) std::llround (options.compCrossfadeMs * 0.001 * snap.sampleRate);
+
+    // First pass: index every track so outputs and sends can point at indices.
+    for (auto& t : tracks)
+    {
+        TrackInfo info;
+        info.id = t.getId();
+        info.name = t.getName();
+        snap.tracks.push_back (info);
+    }
+
+    juce::int64 patternLoopTicks = 0;
+    std::map<size_t, juce::int64> patternCycles; // track index -> one pattern cycle, samples
+    for (size_t ti = 0; ti < tracks.size(); ++ti)
+    {
+        const auto& t = tracks[ti];
+        auto& info = snap.tracks[ti];
+        info.type = t.getType();
+        info.busKind = t.getBusKind();
+        info.mute = t.isMuted();
+        info.solo = t.isSoloed();
+        info.soloSafe = info.type == TrackType::master || info.busKind == BusKind::mix || info.busKind == BusKind::cue;
+
+        const auto strip = t.getStrip();
+        info.fader = dbToGain (strip.getFaderDb());
+        info.pan = (float) juce::jlimit (-1.0, 1.0, strip.getPan());
+
+        const auto out = t.getOutput();
+        const int target = snap.indexOf (out);
+        if (target >= 0 && target != (int) ti)
+            info.output.track = target;
+        else if (auto [first, count] = parseOutput (out); first >= 0)
+        {
+            info.output.firstChannel = first;
+            info.output.numChannels = count;
+        }
+        else if (info.type == TrackType::master)
+            info.output.firstChannel = 0;
+
+        for (auto& in : strip.getInserts())
+            info.inserts.push_back (insertInfo (in));
+        std::sort (info.inserts.begin(), info.inserts.end(), [] (auto& a, auto& b) { return a.slot < b.slot; });
+        if (auto inst = t.getInstrument(); inst.isValid())
+            info.instrument = insertInfo (inst);
+
+        for (auto& s : strip.getSends())
+        {
+            SendInfo si;
+            si.id = s.getId();
+            si.target = snap.indexOf (s.getTarget());
+            si.level = dbToGain (s.getLevelDb());
+            si.preFader = s.isPreFader();
+            si.sidechainOnly = s.isSidechainOnly();
+            if (si.target >= 0 && si.target != (int) ti)
+                info.sends.push_back (si);
+        }
+
+        info.armed = t.isArmed();
+        const auto mon = t.state[P::monitor].toString();
+        info.monitor = mon == "on" ? Monitor::on : mon == "off" ? Monitor::off : Monitor::autoMode;
+        std::tie (info.inputFirst, info.inputChannels) = parseInput (t.state[P::input].toString());
+
+        // Content
+        if (info.type == TrackType::vocal)
+            compRegions (info.regions, t, snap, files, song, folder, xfade);
+        if (info.type == TrackType::audio || info.type == TrackType::vocal)
+            clipRegions (info.regions, t, snap, files, song, folder, snap.tempo);
+        std::sort (info.regions.begin(), info.regions.end(), [] (auto& a, auto& b) { return a.start < b.start; });
+
+        if (info.type == TrackType::instrument)
+        {
+            if (snap.playMode == PlayMode::pattern)
+            {
+                juce::String current;
+                if (auto it = options.currentPatterns.find (info.id); it != options.currentPatterns.end())
+                    current = it->second;
+                Pattern pattern;
+                for (auto& p : song.getPatterns())
+                    if (p.getTrackId() == info.id && (current.isEmpty() || p.getId() == current))
+                    {
+                        pattern = p;
+                        break;
+                    }
+                if (pattern.isValid())
+                {
+                    // One cycle from 0; repeated to the pattern loop once its length is known.
+                    const auto len = pattern.getLengthTicks();
+                    patternLoopTicks = juce::jmax (patternLoopTicks, len);
+                    placePattern (info.notes, patternNotes (pattern, t, info.instrument), len, 0, len, 0, snap.tempo);
+                    patternCycles[ti] = snap.tempo.ticksToSamples (len);
+                }
+            }
+            else
+            {
+                std::map<juce::String, std::vector<TickNote>> cache;
+                for (auto& lane : t.getLanes())
+                    for (auto& clip : lane.getClips())
+                    {
+                        if (clip.getKind() != ClipKind::pattern || clip.isMuted()) continue;
+                        auto pattern = song.findPattern (clip.getSource());
+                        if (! pattern.isValid()) continue;
+                        auto& notes = cache[pattern.getId()];
+                        if (notes.empty())
+                            notes = patternNotes (pattern, t, info.instrument);
+                        const auto startTick = clip.getLock() == LockMode::beat ? clip.getStart()
+                                                                                : snap.tempo.samplesToTicks (clip.getStart());
+                        placePattern (info.notes, notes, pattern.getLengthTicks(), startTick, clip.getLength(),
+                                      clip.getOffset(), snap.tempo);
+                    }
+                finishNotes (info.notes);
+            }
+        }
+
+        // Pan law (Spec 10): constant power for mono tracks, balance for stereo.
+        bool mono = info.inputFirst >= 0 && info.inputChannels == 1;
+        if (! info.regions.empty())
+        {
+            mono = true;
+            for (auto& r : info.regions)
+                mono = mono && snap.files[(size_t) r.file].channels == 1;
+        }
+        info.monoPanLaw = ! info.isBus() && info.type != TrackType::instrument && mono;
+
+        for (auto& r : info.regions)
+            snap.contentEnd = juce::jmax (snap.contentEnd, r.end());
+        for (auto& n : info.notes)
+            snap.contentEnd = juce::jmax (snap.contentEnd, n.time + n.length);
+    }
+
+    if (snap.playMode == PlayMode::pattern)
+    {
+        // Pattern mode loops the longest current pattern; shorter ones repeat inside it (Spec 6).
+        snap.patternLoopLength = snap.tempo.ticksToSamples (juce::jmax<juce::int64> (patternLoopTicks, snap.tempo.ticksPerBar()));
+        for (auto& [ti, cycle] : patternCycles)
+        {
+            auto& info = snap.tracks[ti];
+            if (cycle <= 0) continue;
+            const auto one = info.notes;
+            for (juce::int64 k = 1; k * cycle < snap.patternLoopLength; ++k)
+                for (auto n : one)
+                {
+                    n.time += k * cycle;
+                    if (n.time < snap.patternLoopLength)
+                        info.notes.push_back (n);
+                }
+            finishNotes (info.notes);
+            for (auto& n : info.notes) // a note never rings past the loop point
+                n.length = juce::jmax<juce::int64> (1, juce::jmin (n.length, snap.patternLoopLength - n.time));
+        }
+        for (auto& info : snap.tracks) // Pattern mode plays patterns only, never the timeline's audio
+            info.regions.clear();
+        snap.contentEnd = snap.patternLoopLength;
+        snap.loopEnabled = true;
+        snap.loopStart = 0;
+        snap.loopEnd = snap.patternLoopLength;
+    }
+    return snap;
+}
+} // namespace campus::engine
