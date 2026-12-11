@@ -1,0 +1,960 @@
+// LKA Campus engine: the audio-thread core, the graph builder and the engine facade. AGPLv3.
+#include "Engine.h"
+#include "RtCheck.h"
+#include <cmath>
+#include <set>
+
+namespace campus::engine
+{
+namespace
+{
+float levelToGain (const juce::var& v)
+{
+    if (v.isString()) return 0.0f; // "-inf" (Spec 2 writes -inf as a string)
+    const double db = (double) v;
+    return db <= -150.0 || std::isinf (db) ? 0.0f : (float) juce::Decibels::decibelsToGain (db, -150.0);
+}
+} // namespace
+
+//==============================================================================
+EngineCore::EngineCore() = default;
+
+EngineCore::~EngineCore()
+{
+    dropCurrentGraph();
+    if (auto* p = pending.exchange (nullptr))
+        delete p;
+    collectGarbage();
+}
+
+void EngineCore::prepare (double sampleRate, int maxBlockSize, int numInputs, int numOutputs)
+{
+    dropCurrentGraph();
+    rate.store (sampleRate);
+    maxBlock.store (maxBlockSize);
+    inputs.store (numInputs);
+    outputs.store (numOutputs);
+    configSerial.fetch_add (1);
+    rec.prepare (sampleRate, numInputs);
+    playing.store (false);
+    starting.store (false);
+    punchedIn.store (false);
+    writingPass.store (false);
+    punchInAt = punchOutAt = stopAt = -1;
+    beginPreroll = -1;
+    pendingDiscontinuity = true;
+}
+
+void EngineCore::dropCurrentGraph()
+{
+    if (current != nullptr)
+    {
+        const juce::ScopedLock sl (deferredLock);
+        deferred.push_back (current);
+        current = nullptr;
+    }
+    stats.mixLatency.store (0);
+}
+
+void EngineCore::publish (std::unique_ptr<CompiledGraph> graph)
+{
+    if (auto* old = pending.exchange (graph.release()))
+    {
+        // Superseded before the audio thread saw it: free it later on the message thread.
+        const juce::ScopedLock sl (deferredLock);
+        deferred.push_back (old);
+    }
+}
+
+void EngineCore::collectGarbage()
+{
+    CompiledGraph* g = nullptr;
+    while (retired.pop (g))
+        delete g;
+
+    std::vector<CompiledGraph*> toFree;
+    {
+        const juce::ScopedLock sl (deferredLock);
+        toFree.swap (deferred);
+    }
+    for (auto* d : toFree)
+        delete d;
+}
+
+void EngineCore::stopNow (juce::int64 pos, bool discard) noexcept
+{
+    if (punchedIn.load())
+    {
+        rec.mark (PassMark::Kind::punchOut, pos);
+        punchedIn.store (false);
+    }
+    if (rec.isWriting())
+        rec.endAudio (discard);
+    writingPass.store (false);
+    playing.store (false);
+    starting.store (false);
+    punchInAt = punchOutAt = stopAt = -1;
+    if (beginPreroll >= 0)
+    {
+        // Stopped before it started: the pass never wrote, so close it as empty.
+        rec.beginAudio (pos, 0);
+        rec.endAudio (discard);
+        beginPreroll = -1;
+    }
+}
+
+void EngineCore::startPendingPass (juce::int64 pos) noexcept
+{
+    if (beginPreroll < 0) return;
+    rec.beginAudio (pos, beginPreroll);
+    writingPass.store (rec.isWriting());
+    if (beginPunch && rec.isWriting())
+    {
+        rec.mark (PassMark::Kind::punchIn, pos);
+        punchedIn.store (true);
+    }
+    beginPreroll = -1;
+    beginPunch = false;
+}
+
+void EngineCore::applyCommand (const TransportCommand& c, juce::int64& pos, bool& discontinuity) noexcept
+{
+    switch (c.type)
+    {
+        case TransportCommand::Type::play:
+            if (! playing.load() && ! starting.load())
+            {
+                starting.store (true);
+                startWaited = 0;
+            }
+            break;
+        case TransportCommand::Type::stop:
+            stopNow (pos, false);
+            discontinuity = true;
+            break;
+        case TransportCommand::Type::discardPass:
+            stopNow (pos, true);
+            discontinuity = true;
+            break;
+        case TransportCommand::Type::locate:
+            if (rec.isWriting() && playing.load())
+                rec.mark (PassMark::Kind::jump, juce::jmax<juce::int64> (0, c.a));
+            pos = juce::jmax<juce::int64> (0, c.a);
+            discontinuity = true;
+            break;
+        case TransportCommand::Type::beginPass:
+            // The file starts when the transport does, so its frames map straight onto the timeline.
+            beginPreroll = (int) c.a;
+            beginPunch = c.b != 0;
+            if (playing.load())
+                startPendingPass (pos);
+            break;
+        case TransportCommand::Type::punchIn:
+            if (rec.isWriting() && ! punchedIn.load())
+            {
+                rec.mark (PassMark::Kind::punchIn, pos);
+                punchedIn.store (true);
+            }
+            break;
+        case TransportCommand::Type::punchOut:
+            if (punchedIn.load())
+            {
+                rec.mark (PassMark::Kind::punchOut, pos);
+                punchedIn.store (false);
+            }
+            break;
+        case TransportCommand::Type::schedule:
+            punchInAt = c.a;
+            punchOutAt = c.b;
+            stopAt = c.c;
+            break;
+    }
+}
+
+void EngineCore::process (const float* const* in, int numIn, float* const* out, int numOut, int n) noexcept
+{
+    rt::AudioThreadScope audioScope;
+    juce::ScopedNoDenormals noDenormals;
+    const auto startTicks = juce::Time::getHighResolutionTicks(); // measurement only
+
+    // Pick up a new graph between blocks; hand the old one back (Spec 3 step 4).
+    if (auto* fresh = pending.exchange (nullptr))
+    {
+        if (fresh->configSerial() != configSerial.load())
+        {
+            stats.staleGraphsRejected.fetch_add (1);
+            if (! retired.push (fresh)) stats.retireQueueFull.fetch_add (1);
+        }
+        else
+        {
+            if (current != nullptr && ! retired.push (current))
+                stats.retireQueueFull.fetch_add (1); // leak rather than free here
+            current = fresh;
+            stats.graphSwaps.fetch_add (1);
+            stats.mixLatency.store (current->mixLatency());
+        }
+    }
+
+    juce::int64 pos = position.load();
+    bool disc = pendingDiscontinuity;
+    pendingDiscontinuity = false;
+    TransportCommand cmd;
+    while (commands.pop (cmd))
+        applyCommand (cmd, pos, disc);
+
+    // The loop the disk reader follows comes from the graph's snapshot (song loop, or the pattern loop).
+    bool loopOn = false;
+    juce::int64 loopStart = 0, loopEnd = 0;
+    if (current != nullptr)
+    {
+        const auto& snap = current->snapshot();
+        loopOn = snap.loopEnabled && snap.loopEnd > snap.loopStart;
+        loopStart = snap.loopStart;
+        loopEnd = snap.loopEnd;
+    }
+
+    // Starting: wait (briefly) until every clip stream has audio ready from here (Spec 3).
+    bool play = playing.load();
+    if (starting.load())
+    {
+        const bool ready = current == nullptr || current->isPrimedAt (pos);
+        const bool timedOut = (double) startWaited * n >= startTimeoutMs.load() * 0.001 * juce::jmax (1.0, rate.load());
+        if (ready || timedOut)
+        {
+            starting.store (false);
+            playing.store (true);
+            play = true;
+            disc = true;
+            startPendingPass (pos);
+        }
+        else
+        {
+            ++startWaited;
+            stats.startWaitBlocks.fetch_add (1);
+        }
+    }
+
+    const int block = juce::jmax (1, maxBlock.load());
+    for (int done = 0; done < n;)
+    {
+        int len = juce::jmin (block, n - done);
+        if (play)
+        {
+            // Events at this exact sample (Spec 4: punches and the selection's end are sample-exact).
+            if (punchInAt >= 0 && pos == punchInAt)
+            {
+                if (rec.isWriting() && ! punchedIn.load())
+                {
+                    rec.mark (PassMark::Kind::punchIn, pos);
+                    punchedIn.store (true);
+                }
+                punchInAt = -1;
+            }
+            if (punchOutAt >= 0 && pos == punchOutAt)
+            {
+                if (punchedIn.load())
+                {
+                    rec.mark (PassMark::Kind::punchOut, pos);
+                    punchedIn.store (false);
+                }
+                punchOutAt = -1;
+            }
+            if (stopAt >= 0 && pos == stopAt)
+            {
+                stopNow (pos, false);
+                play = false;
+                disc = true;
+            }
+        }
+        if (play)
+        {
+            auto limit = [&] (juce::int64 at) { if (at > pos && at - pos < len) len = (int) (at - pos); };
+            limit (punchInAt);
+            limit (punchOutAt);
+            limit (stopAt);
+            if (loopOn) limit (loopEnd);
+        }
+
+        std::array<const float*, Recorder::maxInputChannels> inSub {};
+        const int numInSub = juce::jmin (numIn, Recorder::maxInputChannels);
+        for (int i = 0; i < numInSub; ++i)
+            inSub[(size_t) i] = in[i] != nullptr ? in[i] + done : nullptr;
+        std::array<float*, 64> outSub {};
+        const int numOutSub = juce::jmin (numOut, (int) outSub.size());
+        for (int c = 0; c < numOutSub; ++c)
+            outSub[(size_t) c] = out[c] != nullptr ? out[c] + done : nullptr;
+
+        rec.capture (inSub.data(), numInSub, len);
+        if (play && rec.isWriting())
+            rec.write (inSub.data(), numInSub, len);
+
+        if (current != nullptr)
+        {
+            BlockInfo b;
+            b.pos = pos;
+            b.numSamples = len;
+            b.playing = play;
+            b.punchedIn = punchedIn.load();
+            b.discontinuity = disc;
+            b.metronome = metronome.load();
+            b.metronomeGain = metronomeGain.load();
+            b.inputs = inSub.data();
+            b.numInputs = numInSub;
+            current->process (b, outSub.data(), numOutSub, stats);
+        }
+        else
+        {
+            for (int c = 0; c < numOutSub; ++c)
+                if (outSub[(size_t) c] != nullptr)
+                    juce::FloatVectorOperations::clear (outSub[(size_t) c], len);
+        }
+        disc = false;
+
+        if (play)
+        {
+            pos += len;
+            if (loopOn && pos == loopEnd)
+            {
+                pos = loopStart;
+                disc = true;
+                if (rec.isWriting())
+                    rec.mark (PassMark::Kind::jump, pos);
+            }
+        }
+        done += len;
+    }
+    for (int c = 64; c < numOut; ++c)
+        if (out[c] != nullptr)
+            juce::FloatVectorOperations::clear (out[c], n);
+    position.store (pos);
+    pendingDiscontinuity = disc;
+
+    const double r = rate.load();
+    const auto elapsed = juce::Time::highResolutionTicksToSeconds (juce::Time::getHighResolutionTicks() - startTicks);
+    const float load = r > 0 ? (float) (elapsed / (n / r)) : 0.0f;
+    stats.loadNow.store (load);
+    if (load > stats.loadMax.load()) stats.loadMax.store (load);
+    if (load >= 1.0f) stats.lateCallbacks.fetch_add (1);
+    stats.callbacks.fetch_add (1);
+    stats.framesProcessed.fetch_add ((uint64_t) n);
+}
+
+//==============================================================================
+void GraphBuilder::submit (GraphInput input)
+{
+    if (! isThreadRunning())
+    {
+        build (std::move (input), true);
+        return;
+    }
+    {
+        const juce::ScopedLock sl (lock);
+        latest = std::move (input);
+        hasPending.store (true);
+    }
+    wake.signal();
+}
+
+void GraphBuilder::buildNow (GraphInput input)
+{
+    build (std::move (input), true);
+}
+
+void GraphBuilder::build (GraphInput input, bool waitForDisk)
+{
+    const juce::ScopedLock sl (buildLock); // compiling touches the tracks' shared delay lines
+    if (engine.getMaxBlock() <= 0) return;
+    if (waitForDisk)
+    {
+        // New streams fill from the play position before the graph that plays them goes live,
+        // so an edit during playback never leaves a hole.
+        std::vector<std::shared_ptr<TrackStream>> fresh;
+        for (auto& t : input.tracks)
+            if (t.stream != nullptr && t.stream->framesReady() < t.stream->primeTarget())
+                fresh.push_back (t.stream);
+        if (! fresh.empty())
+            disk.waitUntilPrimed (fresh, 500);
+    }
+    auto g = std::make_unique<CompiledGraph> (std::move (input), engine.getMaxBlock(), juce::jmax (2, engine.getNumOutputs()),
+                                              engine.getConfigSerial(), built.load() + 1);
+    engine.publish (std::move (g));
+    built.fetch_add (1);
+}
+
+void GraphBuilder::run()
+{
+    while (! threadShouldExit())
+    {
+        wake.wait (100);
+        if (! hasPending.load()) continue;
+        building.store (true);
+        std::optional<GraphInput> input;
+        {
+            const juce::ScopedLock sl (lock);
+            input.swap (latest);
+            hasPending.store (false);
+        }
+        if (input.has_value())
+            build (std::move (*input), true);
+        building.store (false);
+    }
+}
+
+//==============================================================================
+Engine::Engine (ProcessorFactory f) : factory (std::move (f)) {}
+
+Engine::~Engine()
+{
+    detach();
+    stopThreads();
+    engineCore.dropCurrentGraph();
+    engineCore.collectGarbage();
+}
+
+void Engine::startThreads()
+{
+    disk.start();
+    builder.start();
+    engineCore.recorder().startWriterThread();
+}
+
+void Engine::stopThreads()
+{
+    builder.stop();
+    disk.stop();
+}
+
+void Engine::prepare (double sampleRate, int maxBlock, int numInputs, int numOutputs)
+{
+    engineCore.prepare (sampleRate, maxBlock, numInputs, numOutputs);
+    deviceConfigured();
+}
+
+void Engine::deviceConfigured()
+{
+    for (auto& [id, slot] : slots)
+        if (slot->processor != nullptr)
+            slot->processor->prepare (engineCore.getSampleRate(), engineCore.getMaxBlock());
+    streams.clear(); // ring sizes follow the device rate
+    lastTracks.clear();
+    if (doc != nullptr)
+        rebuildNow();
+}
+
+void Engine::deviceStopped (const juce::String& deviceName)
+{
+    const bool wasRecording = engineCore.isWriting();
+    engineCore.stopWithoutDevice();
+    if (wasRecording && onProblem)
+        onProblem ("Recording stopped: " + (deviceName.isNotEmpty() ? deviceName : juce::String ("the audio interface"))
+                   + " stopped or was unplugged. The take up to that point is kept.");
+}
+
+void Engine::attach (SongDocument& d, const juce::File& songFolder)
+{
+    detach();
+    doc = &d;
+    folder = std::make_unique<SongFolder> (songFolder);
+    chainedStructure = d.onStructureChanged;
+    chainedParameter = d.onParameterChanged;
+    d.onStructureChanged = [this]
+    {
+        if (chainedStructure) chainedStructure();
+        songChanged();
+    };
+    d.onParameterChanged = [this] (const juce::ValueTree& node, const juce::Identifier& p)
+    {
+        if (chainedParameter) chainedParameter (node, p);
+        parameterChanged (node, p);
+    };
+    streams.clear();
+    lastTracks.clear();
+    soloFlags.clear();
+    options.currentPatterns.clear();
+    if (engineCore.getMaxBlock() > 0)
+        rebuildNow();
+}
+
+void Engine::detach()
+{
+    if (doc == nullptr) return;
+    doc->onStructureChanged = chainedStructure;
+    doc->onParameterChanged = chainedParameter;
+    chainedStructure = nullptr;
+    chainedParameter = nullptr;
+    doc = nullptr;
+}
+
+void Engine::setCurrentPattern (const juce::String& trackId, const juce::String& patternId)
+{
+    options.currentPatterns[trackId] = patternId;
+    songChanged();
+}
+
+void Engine::songChanged()
+{
+    if (! dirty)
+        dirtySince = juce::Time::getMillisecondCounter();
+    dirty = true;
+}
+
+std::shared_ptr<InsertSlot> Engine::slotFor (const InsertInfo& info)
+{
+    auto& s = slots[info.id];
+    if (s == nullptr || s->type != info.type)
+    {
+        s = std::make_shared<InsertSlot>();
+        s->type = info.type;
+        s->processor = factory ? factory (info) : nullptr;
+        if (s->processor != nullptr && engineCore.getMaxBlock() > 0)
+            s->processor->prepare (engineCore.getSampleRate(), engineCore.getMaxBlock());
+    }
+    s->bypass.store (info.bypass);
+    return s;
+}
+
+GraphInput Engine::resolve (std::shared_ptr<const SessionSnapshot> snap)
+{
+    const auto previous = snapshot;
+    GraphInput in;
+    in.snapshot = snap;
+    in.positionHint = engineCore.getPosition();
+    files = std::make_shared<const std::vector<FileRef>> (snap->files);
+    const double rate = engineCore.getSampleRate() > 0 ? engineCore.getSampleRate() : snap->sampleRate;
+
+    // The disk reader follows this graph's loop from now on, so new streams prefetch across it.
+    auto& loop = engineCore.diskLoop();
+    loop.start.store (snap->loopStart);
+    loop.end.store (snap->loopEnd);
+    loop.enabled.store (snap->loopEnabled && snap->loopEnd > snap->loopStart);
+
+    std::set<juce::String> trackIds, insertIds, sendIds;
+    for (auto& info : snap->tracks)
+    {
+        ResolvedTrack rt;
+        rt.info = info;
+        trackIds.insert (info.id);
+
+        auto& st = trackStates[info.id];
+        if (st == nullptr)
+        {
+            st = std::make_shared<TrackState> (info.id);
+            st->midi.ensureSize (4096);
+        }
+        st->fader.store (info.fader);
+        st->pan.store (info.pan);
+        st->mute.store (info.mute);
+        soloFlags[info.id] = info.solo;
+        rt.state = st;
+
+        if (info.instrument.has_value())
+        {
+            rt.instrument = slotFor (*info.instrument);
+            insertIds.insert (info.instrument->id);
+        }
+        for (auto& ins : info.inserts)
+        {
+            rt.inserts.push_back (slotFor (ins));
+            insertIds.insert (ins.id);
+        }
+        for (auto& snd : info.sends)
+        {
+            auto& lvl = sendLevels[snd.id];
+            if (lvl == nullptr) lvl = std::make_shared<std::atomic<float>> (snd.level);
+            lvl->store (snd.level);
+            rt.sendLevels.push_back (lvl);
+            sendIds.insert (snd.id);
+        }
+
+        if (info.type == TrackType::audio || info.type == TrackType::vocal)
+        {
+            auto existing = streams.count (info.id) ? streams[info.id] : nullptr;
+            // A track with nothing to play needs no stream, except for one graph after its last
+            // clip went, so the old audio can crossfade out instead of cutting.
+            const bool wasEmpty = existing == nullptr || existing->getRegions().empty();
+            if (info.regions.empty() && wasEmpty)
+                streams.erase (info.id);
+            else if (existing != nullptr && existing->sameContent (info.regions, *files))
+                rt.stream = existing;
+            else
+            {
+                auto s = std::make_shared<TrackStream> (info.regions, files, rate);
+                s->setInitialPosition (in.positionHint);
+                disk.add (s);
+                rt.stream = s;
+                rt.previousStream = existing; // crossfaded out over 5 ms
+                streams[info.id] = s;
+            }
+        }
+        in.tracks.push_back (std::move (rt));
+    }
+
+    // Tracks that were deleted keep playing for one more graph while they fade out (Spec 3).
+    const int masterIndex = [&] { for (size_t i = 0; i < snap->tracks.size(); ++i) if (snap->tracks[i].type == TrackType::master) return (int) i; return -1; }();
+    for (auto& old : lastTracks)
+    {
+        if (trackIds.count (old.info.id) || old.state->fadedOut.load()) continue;
+        ResolvedTrack ghost = old;
+        ghost.removing = true;
+        ghost.previousStream = nullptr;
+        ghost.info.sends.clear();
+        ghost.sendLevels.clear();
+        juce::String targetId;
+        if (previous != nullptr && old.info.output.track >= 0 && old.info.output.track < (int) previous->tracks.size())
+            targetId = previous->tracks[(size_t) old.info.output.track].id;
+        ghost.info.output = {};
+        ghost.info.output.track = snap->indexOf (targetId);
+        if (ghost.info.output.track < 0)
+        {
+            if (masterIndex >= 0) ghost.info.output = snap->tracks[(size_t) masterIndex].output;
+            else ghost.info.output.firstChannel = 0;
+        }
+        trackIds.insert (old.info.id);
+        in.tracks.push_back (std::move (ghost));
+    }
+
+    // Forget what nothing uses any more (the graphs that still use them keep them alive).
+    for (auto it = trackStates.begin(); it != trackStates.end();)
+        it = trackIds.count (it->first) ? std::next (it) : trackStates.erase (it);
+    for (auto it = slots.begin(); it != slots.end();)
+        it = insertIds.count (it->first) ? std::next (it) : slots.erase (it);
+    for (auto it = sendLevels.begin(); it != sendLevels.end();)
+        it = sendIds.count (it->first) ? std::next (it) : sendLevels.erase (it);
+    for (auto it = streams.begin(); it != streams.end();)
+        it = snap->indexOf (it->first) >= 0 ? std::next (it) : streams.erase (it);
+    for (auto it = soloFlags.begin(); it != soloFlags.end();)
+        it = snap->indexOf (it->first) >= 0 ? std::next (it) : soloFlags.erase (it);
+
+    lastLatencies.clear();
+    for (auto& [id, slot] : slots)
+        lastLatencies[id] = slot->processor != nullptr ? slot->processor->latencySamples() : 0;
+
+    snapshot = snap;
+    lastTracks = in.tracks;
+    updateSoloMutes();
+    return in;
+}
+
+void Engine::updateSoloMutes()
+{
+    if (snapshot == nullptr) return;
+    const auto& tracks = snapshot->tracks;
+    const int n = (int) tracks.size();
+    std::vector<std::vector<int>> down ((size_t) n), up ((size_t) n);
+    for (int i = 0; i < n; ++i)
+    {
+        auto link = [&] (int t) { if (t >= 0 && t < n && t != i) { down[(size_t) i].push_back (t); up[(size_t) t].push_back (i); } };
+        link (tracks[(size_t) i].output.track);
+        for (auto& s : tracks[(size_t) i].sends) link (s.target);
+    }
+    std::vector<bool> soloed ((size_t) n, false), audible ((size_t) n, false);
+    bool any = false;
+    for (int i = 0; i < n; ++i)
+    {
+        soloed[(size_t) i] = soloFlags[tracks[(size_t) i].id] && ! tracks[(size_t) i].soloSafe;
+        any = any || soloed[(size_t) i];
+    }
+    // Solo in place (Spec 10): a soloed track, everything it feeds and everything feeding it plays.
+    auto walk = [&] (int start, const std::vector<std::vector<int>>& g)
+    {
+        std::vector<int> stack { start };
+        while (! stack.empty())
+        {
+            const int i = stack.back();
+            stack.pop_back();
+            for (int t : g[(size_t) i])
+                if (! audible[(size_t) t]) { audible[(size_t) t] = true; stack.push_back (t); }
+        }
+    };
+    for (int i = 0; i < n; ++i)
+        if (soloed[(size_t) i])
+        {
+            audible[(size_t) i] = true;
+            walk (i, down);
+            walk (i, up);
+        }
+    for (int i = 0; i < n; ++i)
+        if (auto it = trackStates.find (tracks[(size_t) i].id); it != trackStates.end())
+            it->second->soloMuted.store (any && ! audible[(size_t) i] && ! tracks[(size_t) i].soloSafe);
+}
+
+void Engine::rebuildNow()
+{
+    if (doc == nullptr || engineCore.getMaxBlock() <= 0) return;
+    dirty = false;
+    auto snap = std::make_shared<const SessionSnapshot> (makeSnapshot (doc->getSong(), folder->getFolder(), options));
+    builder.buildNow (resolve (snap));
+}
+
+void Engine::parameterChanged (const juce::ValueTree& node, const juce::Identifier& p)
+{
+    if (node.hasType (NodeType::Strip))
+    {
+        const auto id = node.getParent()[P::id].toString();
+        if (auto it = trackStates.find (id); it != trackStates.end())
+        {
+            if (p == P::fader) it->second->fader.store (levelToGain (node[P::fader]));
+            if (p == P::pan)   it->second->pan.store ((float) juce::jlimit (-1.0, 1.0, (double) node[P::pan]));
+        }
+    }
+    else if (node.hasType (NodeType::Send))
+    {
+        if (auto it = sendLevels.find (node[P::id].toString()); it != sendLevels.end())
+            it->second->store (levelToGain (node[P::level]));
+    }
+    else if (node.hasType (NodeType::Track))
+    {
+        const auto id = node[P::id].toString();
+        if (p == P::mute)
+            if (auto it = trackStates.find (id); it != trackStates.end())
+                it->second->mute.store ((bool) node[P::mute]);
+        if (p == P::solo)
+        {
+            soloFlags[id] = (bool) node[P::solo];
+            updateSoloMutes();
+        }
+    }
+    else if (node.hasType (NodeType::Insert) || node.hasType (NodeType::Instrument))
+    {
+        if (auto it = slots.find (node[P::id].toString()); it != slots.end())
+        {
+            if (p == P::bypass)
+                it->second->bypass.store ((bool) node[P::bypass]);
+            if (p == P::params && it->second->processor != nullptr)
+                if (auto* obj = node[P::params].getDynamicObject())
+                    for (auto& prop : obj->getProperties())
+                        it->second->processor->setParameter (prop.name.toString(), (double) prop.value);
+        }
+    }
+}
+
+void Engine::checkLatencyChanges()
+{
+    for (auto& [id, slot] : slots)
+    {
+        const int now = slot->processor != nullptr ? slot->processor->latencySamples() : 0;
+        auto it = lastLatencies.find (id);
+        if (it == lastLatencies.end() || it->second != now)
+        {
+            songChanged(); // Spec 3: a latency change rebuilds the graph
+            return;
+        }
+    }
+}
+
+void Engine::service()
+{
+    engineCore.collectGarbage();
+    const auto now = juce::Time::getMillisecondCounter();
+
+    if (now - lastLatencyCheck >= 250)
+    {
+        lastLatencyCheck = now;
+        checkLatencyChanges();
+    }
+
+    // Removed tracks that have faded out leave the graph.
+    bool ghostsGone = false;
+    for (auto& t : lastTracks)
+        ghostsGone = ghostsGone || (t.removing && t.state->fadedOut.load());
+    if (ghostsGone)
+        songChanged();
+
+    if (dirty && doc != nullptr && engineCore.getMaxBlock() > 0 && now - dirtySince >= 20)
+    {
+        dirty = false;
+        auto snap = std::make_shared<const SessionSnapshot> (makeSnapshot (doc->getSong(), folder->getFolder(), options));
+        builder.submit (resolve (snap));
+    }
+
+    auto& rec = engineCore.recorder();
+    if (rec.hasFailed() && engineCore.isWriting())
+    {
+        stop();
+        if (onProblem) onProblem ("The disk is full or cannot be written. Recording stopped; everything up to now is kept.");
+    }
+    if (! rec.writerRunning())
+        rec.serviceWriterNow();
+    if (auto pass = rec.takeFinished())
+    {
+        CommitResult result;
+        if (doc != nullptr && folder != nullptr)
+            result = commitPass (*doc, *folder, *pass);
+        if (onPassFinished) onPassFinished (*pass, result);
+    }
+}
+
+//==============================================================================
+void Engine::play()
+{
+    if (isPlaying()) return;
+    // QuickPunch without a mode (Spec 4, R2): with a track armed, playback writes a pass file from
+    // the start, so a punch has handles back to here. With no punch it is deleted at stop.
+    if (! engineCore.recorder().isPassOpen())
+        openPass (false, 0, false);
+    engineCore.post ({ TransportCommand::Type::play });
+}
+
+void Engine::stop()
+{
+    engineCore.post ({ TransportCommand::Type::stop });
+}
+
+void Engine::discardPass()
+{
+    engineCore.post ({ TransportCommand::Type::discardPass });
+}
+
+void Engine::locate (juce::int64 samples)
+{
+    samples = juce::jmax<juce::int64> (0, samples);
+    engineCore.forcePosition (samples);
+    engineCore.post ({ TransportCommand::Type::locate, samples });
+}
+
+void Engine::locateTicks (juce::int64 ticks)
+{
+    if (snapshot != nullptr)
+        locate (snapshot->tempo.ticksToSamples (ticks));
+}
+
+juce::int64 Engine::getAudiblePosition() const noexcept
+{
+    const auto pos = engineCore.getPosition();
+    if (! engineCore.isPlaying()) return pos;
+    return juce::jmax<juce::int64> (0, pos - engineCore.stats.mixLatency.load() - latOut);
+}
+
+juce::int64 Engine::placementShift() const
+{
+    return (juce::int64) engineCore.stats.mixLatency.load() + latOut + latIn + latCal;
+}
+
+double Engine::liveLatencyMs() const
+{
+    const double r = engineCore.getSampleRate();
+    return r > 0 ? (latIn + latOut) * 1000.0 / r : 0.0;
+}
+
+bool Engine::sampleRateMismatch() const
+{
+    return snapshot != nullptr && engineCore.getSampleRate() > 0
+        && std::abs (snapshot->sampleRate - engineCore.getSampleRate()) > 0.5;
+}
+
+juce::Result Engine::openPass (bool punchNow, int preroll, bool loopRec)
+{
+    if (doc == nullptr || folder == nullptr || snapshot == nullptr)
+        return juce::Result::fail ("No song is open");
+    if (doc->isReadOnly())
+        return juce::Result::fail ("This song was made by a newer Campus and opens read-only");
+
+    std::vector<const TrackInfo*> armed;
+    for (auto& t : snapshot->tracks)
+        if (t.armed && t.inputFirst >= 0 && t.inputChannels > 0 && (t.type == TrackType::vocal || t.type == TrackType::audio))
+            armed.push_back (&t);
+    if (armed.empty())
+        return juce::Result::fail ("Arm a track to record");
+
+    SongEditor editor (*doc);
+    passId = editor.allocatePass (&passNumber);
+    std::vector<PassTrack> tracks;
+    for (auto* t : armed)
+    {
+        PassTrack pt;
+        pt.trackId = t->id;
+        pt.trackName = t->name;
+        pt.inputFirst = t->inputFirst;
+        pt.numChannels = t->inputChannels;
+        pt.file = folder->newTakeFile (t->name, passNumber, 1);
+        pt.file.create(); // claims the name, so two tracks with one name never share a file
+        tracks.push_back (pt);
+    }
+    auto r = engineCore.recorder().openPass (tracks, passId, passNumber, placementShift(), loopRec);
+    if (r.failed())
+    {
+        for (auto& t : tracks)
+            if (t.file.getSize() == 0) t.file.deleteFile();
+        return r;
+    }
+    engineCore.post ({ TransportCommand::Type::beginPass, preroll, punchNow ? 1 : 0 });
+    return juce::Result::ok();
+}
+
+juce::Result Engine::record (std::optional<RecordRange> selection)
+{
+    if (snapshot == nullptr) return juce::Result::fail ("No song is open");
+    const double rate = snapshot->sampleRate;
+    const int twoSeconds = (int) (2.0 * rate);
+
+    if (isPlaying())
+    {
+        if (engineCore.recorder().isPassOpen())
+        {
+            engineCore.post ({ engineCore.isPunchedIn() ? TransportCommand::Type::punchOut : TransportCommand::Type::punchIn });
+            return juce::Result::ok();
+        }
+        // Armed after play started: the pass starts now, with 2 s of handle from the capture history.
+        return openPass (true, juce::jmin (twoSeconds, engineCore.recorder().historyAvailable()), false);
+    }
+
+    const auto bar = snapshot->tempo.ticksToSamples (snapshot->tempo.ticksPerBar());
+    const auto pre = (juce::int64) std::llround (prerollBars * (double) bar);
+    const auto post = (juce::int64) std::llround (postrollBars * (double) bar);
+
+    if (selection.has_value() && selection->end > selection->start)
+    {
+        // Selection record (Spec 4): pre-roll, punch over the range, post-roll, stop.
+        const auto start = juce::jmax<juce::int64> (0, selection->start - pre);
+        if (auto r = openPass (false, 0, false); r.failed()) return r;
+        locate (start);
+        engineCore.post ({ TransportCommand::Type::schedule, selection->start, selection->end, selection->end + post });
+        engineCore.post ({ TransportCommand::Type::play });
+        return juce::Result::ok();
+    }
+    if (loopRecord && snapshot->loopEnabled && snapshot->playMode == PlayMode::song)
+    {
+        // Loop record: one continuous file, one take per cycle (Spec 4).
+        const auto start = juce::jmax<juce::int64> (0, snapshot->loopStart - pre);
+        if (auto r = openPass (false, 0, true); r.failed()) return r;
+        locate (start);
+        engineCore.post ({ TransportCommand::Type::schedule, snapshot->loopStart, -1, -1 });
+        engineCore.post ({ TransportCommand::Type::play });
+        return juce::Result::ok();
+    }
+    // Record from here, with 2 s of handle before the press (Spec 4 default).
+    if (auto r = openPass (true, juce::jmin (twoSeconds, engineCore.recorder().historyAvailable()), false); r.failed())
+        return r;
+    engineCore.post ({ TransportCommand::Type::play });
+    return juce::Result::ok();
+}
+
+double Engine::recordMinutesLeft() const
+{
+    if (folder == nullptr || snapshot == nullptr) return 0.0;
+    int channels = 0;
+    for (auto& t : snapshot->tracks)
+        if (t.armed && t.inputFirst >= 0) channels += t.inputChannels;
+    if (channels == 0) return 1.0e9;
+    const double bytesPerSecond = snapshot->sampleRate * 4.0 * channels;
+    return (double) folder->getFolder().getBytesFreeOnVolume() / bytesPerSecond / 60.0;
+}
+
+void Engine::sendLiveMidi (const juce::String& trackId, const juce::MidiMessage& m)
+{
+    auto it = trackStates.find (trackId);
+    if (it == trackStates.end() || m.getRawDataSize() > 3) return;
+    const auto* d = m.getRawData();
+    juce::uint32 packed = d[0];
+    if (m.getRawDataSize() > 1) packed |= (juce::uint32) d[1] << 8;
+    if (m.getRawDataSize() > 2) packed |= (juce::uint32) d[2] << 16;
+    it->second->liveMidi.push (packed);
+}
+
+Engine::Meter Engine::readMeter (const juce::String& trackId)
+{
+    auto it = trackStates.find (trackId);
+    if (it == trackStates.end()) return {};
+    return { it->second->peakL.exchange (0.0f), it->second->peakR.exchange (0.0f) };
+}
+} // namespace campus::engine

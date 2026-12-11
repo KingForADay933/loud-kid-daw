@@ -1,0 +1,45 @@
+// LKA Campus engine: inserts and instruments as the engine sees them (Spec 3, Spec 10). AGPLv3.
+#pragma once
+#include "Snapshot.h"
+#include <juce_audio_basics/juce_audio_basics.h>
+
+namespace campus::engine
+{
+/** What a processor gets on each block besides its audio. */
+struct ProcessContext
+{
+    juce::MidiBuffer* midi = nullptr;          // instruments: notes for this block (sample offsets)
+    const float* const* sidechain = nullptr;   // stereo sidechain input (Spec 10), or nullptr
+    bool playing = false;
+    juce::int64 position = 0;                  // timeline sample of the block's first frame
+};
+
+/** An insert or instrument. It lives outside any one playback graph and is shared by the old and
+    new graph across a swap, so its delay lines, envelopes and tails carry on (Spec 3, "No clicks
+    on swap"). The engine creates it on the message thread through the ProcessorFactory, calls
+    prepare() before it joins a graph, and frees it on the message thread.
+
+    Built-ins (VStrip, Assembly, Honor Roll, Talent Show) and VST3 hosting (Spec 11) implement
+    this in later pieces; the engine itself needs nothing from them but this interface. */
+class Processor
+{
+public:
+    virtual ~Processor() = default;
+
+    /** Message thread, never while a graph that uses it is playing. */
+    virtual void prepare (double sampleRate, int maxBlock) = 0;
+    /** Audio thread. Stereo, in place. Must follow Spec 3's audio-thread rules. */
+    virtual void process (float* const* channels, int numChannels, int numSamples, const ProcessContext&) noexcept = 0;
+    /** Samples of delay this processor adds. The engine compensates every other path for it and
+        rebuilds the graph when it changes (Spec 3). */
+    virtual int latencySamples() const noexcept { return 0; }
+    /** Message thread: a built-in parameter moved (Spec 1 params map), no rebuild. */
+    virtual void setParameter (const juce::String& /*paramId*/, double /*value*/) {}
+    /** Audio thread, on stop and locate: silence held notes and reset what must not carry over. */
+    virtual void allNotesOff() noexcept {}
+};
+
+/** Makes the processor for an insert or instrument, or nullptr when it cannot (an unknown type, a
+    missing VST3). A missing processor passes audio through and adds no latency. Message thread. */
+using ProcessorFactory = std::function<std::shared_ptr<Processor> (const InsertInfo&)>;
+} // namespace campus::engine

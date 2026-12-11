@@ -1,8 +1,8 @@
 # Windows build checks for LKA Campus. Setup and what each job does: docs/ci.md.
 #
-#   engine     builds the engine (CampusEngineTests and the spike app) as x64 Release from
-#              CMakePresets.json, then runs CampusEngineTests. Skipped while the branch has
-#              no CMakePresets.json (main, until the engine spike merges).
+#   engine     builds the spike (CampusEngineTests and the spike app), the session model tests and
+#              the engine library (CampusEngineLibTests, CampusEngineDeviceCheck) as x64 Release
+#              from CMakePresets.json, then runs the three test programs.
 #   lkc-smoke  builds tools/lkc-smoke against the pinned loud-kid-audio commit and runs it.
 #              Needs the LKA_DEPLOY_KEY secret, because loud-kid-audio is private.
 #
@@ -76,11 +76,17 @@ jobs:
       - name: Build CampusModelTests
         run: cmake --build --preset model-tests
 
+      - name: Build CampusEngineLibTests and CampusEngineDeviceCheck
+        run: cmake --build --preset engine-tests
+
       - name: Run CampusEngineTests
         run: ctest --test-dir build/spike -C Release --verbose --no-tests=error
 
       - name: Run CampusModelTests
         run: ctest --test-dir build/model -C Release --verbose --no-tests=error
+
+      - name: Run CampusEngineLibTests
+        run: ctest --test-dir build/engine -C Release --verbose --no-tests=error
 
   lkc-smoke:
     name: LoudKidCore smoke test (x64 Release)
