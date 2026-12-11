@@ -1,0 +1,105 @@
+// LKA Campus arrangement lanes: clips, tools, the smart cursor and every drag (Spec 9). AGPLv3.
+#pragma once
+#include "CampusLook.h"
+#include "TimelineState.h"
+#include "WaveformCache.h"
+
+namespace campus
+{
+class LaneCanvas final : public juce::Component,
+                         public juce::DragAndDropTarget,
+                         public juce::FileDragAndDropTarget
+{
+public:
+    LaneCanvas (TimelineState&, WaveformCache&);
+
+    /** Finds an audio-pool item's file (the song folder knows where). */
+    std::function<juce::File (const AudioFile&)> resolveAudio;
+    /** Files dropped from the desktop onto a lane. */
+    std::function<void (const juce::StringArray& files, const juce::String& laneId, juce::int64 tick)> onFilesDropped;
+    /** Double-click on a pattern clip (opens the step grid once it exists). */
+    std::function<void (const juce::String& patternId)> onOpenPattern;
+
+    void paint (juce::Graphics&) override;
+    void mouseMove (const juce::MouseEvent&) override;
+    void mouseExit (const juce::MouseEvent&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    void mouseDoubleClick (const juce::MouseEvent&) override;
+    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
+
+    bool isInterestedInDragSource (const SourceDetails&) override;
+    void itemDragMove (const SourceDetails&) override;
+    void itemDragExit (const SourceDetails&) override;
+    void itemDropped (const SourceDetails&) override;
+    bool isInterestedInFileDrag (const juce::StringArray&) override;
+    void filesDropped (const juce::StringArray&, int x, int y) override;
+
+    /** Shift+right-click (or right-click in tools where it does not delete): the clip menu. */
+    void showClipMenu (const juce::String& clipId);
+
+private:
+    enum class Drag { none, move, copy, trimStart, trimEnd, fadeIn, fadeOut, fadeCurveIn, fadeCurveOut,
+                      range, box, slice, slip, paint, muteSweep, eraseSweep, audition, pan, zoomBox };
+
+    struct Hit
+    {
+        int row = -1;
+        juce::ValueTree clip;
+        juce::Rectangle<float> rect;
+        bool isValid() const { return clip.isValid(); }
+    };
+
+    /** How a clip looks while it is being dragged. */
+    struct Preview { juce::int64 start = 0, end = 0; int row = -1; double fadeIn = -1, fadeOut = -1, curveIn = 2, curveOut = 2; };
+
+    std::vector<TimelineRow> rows() const { return state.layoutRows(); }
+    int rowIndexAtY (const std::vector<TimelineRow>&, float y) const;
+    juce::Rectangle<float> clipRect (const TimelineRow&, juce::int64 start, juce::int64 end) const;
+    Hit hitTestClip (juce::Point<float>) const;
+    bool hitsCurveDot (const Hit&, juce::Point<float>, bool& isFadeIn) const;
+    juce::int64 tickAt (float x) const { return (juce::int64) std::llround (state.view.xToTick (x)); }
+
+    void beginMoveDrag (const Hit&, bool copy);
+    void updateMoveDrag (const juce::MouseEvent&);
+    void finishMoveDrag();
+    void paintAt (const juce::MouseEvent&);
+    void sweepAt (juce::Point<float>);
+    void finishSlice();
+    void updateBoxSelection();
+    void updateCursorAndHelp (juce::Point<float>, const juce::ModifierKeys&);
+    juce::String placeOnEmpty (const TimelineRow&, juce::int64 tick);
+
+    void drawClip (juce::Graphics&, const Clip&, const TimelineRow&, juce::Rectangle<float>, const Preview*, bool ghost);
+    void drawPatternMiniature (juce::Graphics&, const Clip&, const Track&, juce::Rectangle<float>, juce::int64 start, juce::int64 end);
+    void drawWaveform (juce::Graphics&, const Clip&, juce::Rectangle<float>, juce::int64 start, juce::int64 end, juce::Colour);
+    void drawFades (juce::Graphics&, const Clip&, juce::Rectangle<float>, const Preview*);
+    void drawComp (juce::Graphics&, const Track&, const TimelineRow&);
+
+    TimelineState& state;
+    WaveformCache& waveforms;
+
+    Drag drag = Drag::none;
+    juce::Point<float> downPos, lastPos;
+    juce::int64 downTick = 0;
+    int downRow = -1;
+    bool dragMoved = false;
+    juce::String anchorClipId;
+    juce::int64 anchorStart = 0;
+    juce::int64 dragDelta = 0;
+    int rowDelta = 0;
+    std::map<juce::String, Preview> previews;     // clip id -> where it would go
+    std::set<juce::String> swept;                 // mute and delete sweeps touch each clip once
+    bool sweepMuteTo = true;
+    juce::String paintSource, paintLane;
+    juce::int64 paintAnchor = 0, paintLength = 0;
+    double curveAtDown = 0;
+    std::set<juce::String> selectionAtDown;
+    juce::Rectangle<float> dragRect;
+    juce::int64 dropTick = -1;
+    int dropRow = -1;
+    juce::String hoverClipId;
+    std::array<juce::MouseCursor, 9> toolCursors;
+};
+} // namespace campus

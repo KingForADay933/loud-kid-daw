@@ -1,0 +1,670 @@
+// LKA Campus main component. AGPLv3.
+#include "MainComponent.h"
+
+namespace campus
+{
+namespace
+{
+enum MenuIds
+{
+    fileMenuBase = 100, editMenuBase = 200, viewMenuBase = 300, trackMenuBase = 400,
+    followPage = 900, followSmooth, addInstrument, addAudio, addVocal, addBus, addFxBus
+};
+
+juce::String withKey (Command c) { return bindingFor (c).keyText.upToFirstOccurrenceOf (",", false, false).upToFirstOccurrenceOf (" (", false, false); }
+} // namespace
+
+MainComponent::MainComponent (std::unique_ptr<Transport> t)
+    : transport (std::move (t)), state (session.getDocument(), *transport),
+      topBar (state), browser (state), timeline (state, waveforms)
+{
+    refresher.fn = [this] { refreshAll(); };
+    juce::LookAndFeel::setDefaultLookAndFeel (&look.laf);
+    setLookAndFeel (&look.laf);
+    setWantsKeyboardFocus (true);
+    setOpaque (true);
+
+    addAndMakeVisible (topBar);
+    addAndMakeVisible (browser);
+    addAndMakeVisible (timeline);
+
+    state.onChanged = [this] { refresher.triggerAsyncUpdate(); };
+    session.onSongReplaced = [this] { songReplaced(); };
+    session.onTitleChanged = [this] { refreshAll(); };
+    session.isRecording = [this] { return transport->isRecording(); };
+    waveforms.onReady = [this] { timeline.getCanvas().repaint(); };
+
+    auto& canvas = timeline.getCanvas();
+    canvas.resolveAudio = [this] (const AudioFile& a)
+    {
+        if (auto* f = session.getFolder()) return f->resolve (a.getFile());
+        return juce::File();
+    };
+    canvas.onFilesDropped = [this] (const juce::StringArray& files, juce::String lane, juce::int64 tick) { importFiles (files, lane, tick); };
+    canvas.onOpenPattern = [this] (const juce::String&)
+    {
+        state.transientMessage = "The step grid opens here in the bottom panel; it is the next piece being built.";
+        state.changed();
+    };
+    browser.onImportAudio = [this] { importWithChooser(); };
+    topBar.onAddVocalBooth = [this]
+    {
+        int n = 1;
+        for (auto& tr : session.getDocument().getSong().getTracks())
+            if (tr.getType() == TrackType::vocal) ++n;
+        auto id = SongEditor (session.getDocument()).addVocalBooth ("Vocal " + juce::String (n), {}, false, false);
+        state.selectedTracks = { id };
+        state.transientMessage = "Vocal track added with VStrip. The booth panel (input, headphones, preset) comes with recording.";
+        state.changed();
+    };
+
+    songReplaced();
+    startTimerHz (60);
+    setSize (1440, 880);
+}
+
+MainComponent::~MainComponent()
+{
+    stopTimer();
+    transport->setSong (nullptr);
+    session.getDocument().onStructureChanged = nullptr;
+    session.getDocument().onParameterChanged = nullptr;
+    setLookAndFeel (nullptr);
+    juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
+}
+
+void MainComponent::songReplaced()
+{
+    auto& doc = session.getDocument();
+    doc.onStructureChanged = [this] { refresher.triggerAsyncUpdate(); };
+    doc.onParameterChanged = [this] (const juce::ValueTree&, const juce::Identifier&) { refresher.triggerAsyncUpdate(); };
+    waveforms.clear();
+    clipboard = {};
+    state.setDocument (doc);
+    refreshAll();
+}
+
+void MainComponent::refreshAll()
+{
+    topBar.setSongTitle (session.getSongName(), session.getDocument().isDirty());
+    topBar.refresh();
+    browser.refresh();
+    timeline.refresh();
+    if (onTitleChanged)
+        onTitleChanged (session.getSongName() + (session.getDocument().isDirty() ? " *" : "") + " - Campus");
+    menuItemsChanged();
+    repaint (0, getHeight() - helpHeight, getWidth(), helpHeight);
+}
+
+
+// ---- Layout and painting -----------------------------------------------------------------------
+
+void MainComponent::paint (juce::Graphics& g)
+{
+    g.fillAll (Pal::bg());
+    if (! state.helpStripOn) return;
+    auto r = getLocalBounds().removeFromBottom (helpHeight);
+    g.setColour (Pal::surface());
+    g.fillRect (r);
+    g.setColour (Pal::outline());
+    g.fillRect (r.removeFromTop (1));
+    const bool isMessage = state.transientMessage.isNotEmpty();
+    g.setColour (isMessage ? Pal::yellow() : Pal::muted());
+    g.setFont (lkc::Fonts::body (12.0f, isMessage));
+    g.drawText (isMessage ? state.transientMessage : lastHelp, r.reduced (12, 0), juce::Justification::centredLeft, true);
+}
+
+void MainComponent::resized()
+{
+    auto r = getLocalBounds();
+    if (state.helpStripOn) r.removeFromBottom (helpHeight);
+    topBar.setBounds (r.removeFromTop (topHeight));
+    browser.setVisible (browserOpen);
+    if (browserOpen) browser.setBounds (r.removeFromLeft (browserWidth));
+    timeline.setBounds (r);
+}
+
+juce::String MainComponent::helpText() const
+{
+    auto* c = juce::Desktop::getInstance().getMainMouseSource().getComponentUnderMouse();
+    while (c != nullptr && c != this)
+    {
+        if (c->getProperties().contains ("help")) return c->getProperties()["help"].toString();
+        c = c->getParentComponent();
+    }
+    return "Campus. Space plays, Ctrl+Space records. Tools: P B C S T D E Y W. F1 hides this strip.";
+}
+
+// ---- Timer: playhead, follow, help strip -------------------------------------------------------
+
+void MainComponent::timerCallback()
+{
+    if (transport->isPlaying())
+    {
+        followPlayhead();
+        topBar.refresh();
+        timeline.refresh();
+    }
+    if (state.helpStripOn)
+    {
+        const auto h = helpText();
+        if (state.transientMessage.isNotEmpty() && messageShownAt == 0) messageShownAt = juce::Time::getMillisecondCounter();
+        if (messageShownAt != 0 && juce::Time::getMillisecondCounter() - messageShownAt > 6000)
+        {
+            state.transientMessage.clear();
+            messageShownAt = 0;
+            repaint (0, getHeight() - helpHeight, getWidth(), helpHeight);
+        }
+        if (h != lastHelp)
+        {
+            lastHelp = h;
+            repaint (0, getHeight() - helpHeight, getWidth(), helpHeight);
+        }
+    }
+}
+
+void MainComponent::followPlayhead()
+{
+    if (state.followPaused) return;
+    auto& view = state.view;
+    const auto x = view.tickToX ((double) state.playheadTick());
+    if (state.follow == FollowMode::smooth)
+        view.setScrollTick ((double) state.playheadTick() - (view.getWidth() * 0.5) / view.getPixelsPerTick());
+    else if (x > view.getWidth() - 4 || x < 0)
+        view.setScrollTick ((double) state.playheadTick() - (view.getWidth() * 0.02) / view.getPixelsPerTick());
+}
+
+// ---- Keys --------------------------------------------------------------------------------------
+
+bool MainComponent::keyPressed (const juce::KeyPress& key)
+{
+    // Numpad period, number, period: go to marker (Pro Tools memory locations).
+    if (key.getKeyCode() == juce::KeyPress::numberPadDecimalPoint)
+    {
+        if (markerEntry && markerDigits.isNotEmpty())
+        {
+            const int number = markerDigits.getIntValue();
+            for (auto mk : session.getDocument().getTree().getChildWithName (P::markers))
+                if ((int) mk[P::number] == number) state.setPlayheadTick (mk[P::tick]);
+            markerEntry = false;
+        }
+        else
+        {
+            markerEntry = true;
+        }
+        markerDigits.clear();
+        return true;
+    }
+    if (markerEntry)
+    {
+        const int code = key.getKeyCode();
+        if (code >= juce::KeyPress::numberPad0 && code <= juce::KeyPress::numberPad9)
+        {
+            markerDigits << (code - juce::KeyPress::numberPad0);
+            return true;
+        }
+        markerEntry = false;
+    }
+
+    // FL letters pick tools: tap to switch, hold to borrow.
+    const auto mods = key.getModifiers();
+    if (! mods.isCommandDown() && ! mods.isAltDown() && ! mods.isShiftDown())
+        if (auto tool = toolForKey (key.getKeyCode()))
+        {
+            state.tools.keyDown (*tool, juce::Time::getMillisecondCounter());
+            state.changed();
+            return true;
+        }
+
+    if (auto cmd = commandForKey (key))
+    {
+        perform (*cmd);
+        return true;
+    }
+    return false;
+}
+
+bool MainComponent::keyStateChanged (bool isKeyDown)
+{
+    if (! isKeyDown && state.tools.isHolding())
+    {
+        const auto held = state.tools.getActive();
+        if (! juce::KeyPress::isKeyCurrentlyDown (keyFor (held)) && ! juce::KeyPress::isKeyCurrentlyDown (juce::CharacterFunctions::toLowerCase ((juce::juce_wchar) keyFor (held))))
+        {
+            state.tools.keyUp (held, juce::Time::getMillisecondCounter());
+            state.changed();
+        }
+    }
+    return false;
+}
+
+// ---- Commands ----------------------------------------------------------------------------------
+
+void MainComponent::zoomTo (juce::int64 start, juce::int64 end)
+{
+    if (end <= start) return;
+    state.pushZoom();
+    state.view.showRange (start, end);
+    state.followPaused = true;
+    state.changed();
+}
+
+void MainComponent::perform (Command c)
+{
+    auto& doc = session.getDocument();
+    auto& edits = state.getEdits();
+    SongEditor editor (doc);
+    const auto map = state.map();
+    const auto sel = state.selectedClipArray();
+    const auto playhead = state.playheadTick();
+    auto allTracks = [&]
+    {
+        juce::StringArray ids;
+        for (auto& r : state.layoutRows()) if (! r.isGroup) ids.add (r.track.getId());
+        return ids;
+    };
+    auto say = [&] (const juce::String& s) { state.transientMessage = s; messageShownAt = 0; };
+
+    switch (c)
+    {
+        case Command::playStop: state.togglePlay(); break;
+        case Command::record:
+            if (transport->isRecording()) { state.togglePlay(); break; }
+            state.playStartedAt = transport->getPositionSamples();
+            transport->record();
+            if (transport->getStatusText().startsWith ("No audio")) say ("Recording needs the audio engine, which is being joined up next. The playhead moves, but nothing is recorded yet.");
+            break;
+        case Command::stayWhereStopped:
+            state.stayWhereStopped = ! state.stayWhereStopped;
+            say (state.stayWhereStopped ? "Stay where stopped: on. Space stops where it is." : "Stay where stopped: off. Space returns to where playback started.");
+            break;
+        case Command::goToStart: state.setPlayheadTick (0); state.view.setScrollTick (0); break;
+        case Command::loopSelection:
+        {
+            juce::int64 s = state.range.start, e = state.range.end;
+            if (state.range.isEmpty() && ! sel.isEmpty())
+            {
+                s = std::numeric_limits<juce::int64>::max(); e = 0;
+                for (auto& id : sel)
+                    if (Clip cl (edits.findClip (id)); cl.isValid()) { auto sp = spanOf (cl, map); s = juce::jmin (s, sp.start); e = juce::jmax (e, sp.end); }
+            }
+            if (e > s) editor.setLoop (s, e, true);
+            else say ("Select a range (Ctrl-drag) or some clips first, then L loops them.");
+            break;
+        }
+        case Command::toggleLoop:
+        {
+            auto loop = doc.getTree().getChildWithName (NodeType::Loop);
+            editor.setLoop (loop.isValid() ? (juce::int64) loop[P::start] : 0,
+                            loop.isValid() ? (juce::int64) loop[P::end] : map.ticksPerBar() * 4,
+                            ! (loop.isValid() && (bool) loop[P::enabled]));
+            break;
+        }
+        case Command::newSong: checkUnsavedThen ([this] { session.newSong(); }); break;
+        case Command::openSong: checkUnsavedThen ([this] { openWithChooser(); }); break;
+        case Command::saveSong: save(); break;
+        case Command::saveSongAs: saveAs(); break;
+        case Command::importAudio: importWithChooser(); break;
+        case Command::undo: if (! doc.undoLast()) say ("Nothing to undo."); state.selectedClips.clear(); break;
+        case Command::redo: if (! doc.redoLast()) say ("Nothing to redo."); break;
+        case Command::split:
+            if (! state.range.isEmpty()) edits.splitRange (state.range);
+            else if (! sel.isEmpty()) edits.splitClipsAt (sel, playhead);
+            else edits.splitTracksAt (state.selectedTracks.isEmpty() ? allTracks() : state.selectedTracks, playhead);
+            break;
+        case Command::heal:
+        {
+            auto ids = sel;
+            if (! state.range.isEmpty()) for (auto& cl : edits.clipsOverlapping (state.range)) ids.addIfNotAlreadyThere (cl.getId());
+            if (edits.heal (ids) == 0) say ("Heal joins pieces of one split clip that still line up. Select both pieces first.");
+            break;
+        }
+        case Command::deleteSelection:
+            if (! state.range.isEmpty()) edits.deleteRange (state.range);
+            else if (! sel.isEmpty()) { edits.deleteClips (sel); state.selectedClips.clear(); }
+            break;
+        case Command::duplicate:
+            if (! state.range.isEmpty())
+            {
+                edits.duplicateRange (state.range);
+                const auto len = state.range.length();
+                state.range.start += len;
+                state.range.end += len;
+            }
+            else if (! sel.isEmpty())
+            {
+                auto made = edits.duplicate (sel);
+                state.selectedClips.clear();
+                for (auto& id : made) state.selectedClips.insert (id);
+            }
+            break;
+        case Command::copy:
+        case Command::cut:
+        {
+            auto ids = sel;
+            if (ids.isEmpty() && ! state.range.isEmpty())
+            {
+                // A range copies the clips inside it (split at its ends first only for Cut).
+                if (c == Command::cut) edits.splitRange (state.range);
+                for (auto& cl : edits.clipsOverlapping (state.range)) ids.add (cl.getId());
+            }
+            clipboard = edits.copyToClipboard (ids);
+            if (c == Command::cut)
+            {
+                if (! state.range.isEmpty() && sel.isEmpty()) edits.deleteRange (state.range);
+                else edits.deleteClips (ids);
+                state.selectedClips.clear();
+            }
+            break;
+        }
+        case Command::paste:
+        {
+            if (clipboard.isEmpty()) { say ("Nothing to paste yet. Copy clips with Ctrl+C."); break; }
+            auto made = edits.paste (clipboard, state.focusTrack(), playhead);
+            state.selectedClips.clear();
+            for (auto& id : made) state.selectedClips.insert (id);
+            break;
+        }
+        case Command::muteClips:
+            if (! sel.isEmpty()) edits.setMuted (sel, ! Clip (edits.findClip (sel[0])).isMuted());
+            break;
+        case Command::muteTrack:
+            for (auto& id : state.selectedTracks)
+                editor.setMute (id, ! doc.getSong().findTrack (id).isMuted());
+            break;
+        case Command::nudgeLeft:  edits.nudge (sel, -state.gridTicks()); break;
+        case Command::nudgeRight: edits.nudge (sel, state.gridTicks()); break;
+        case Command::crossfade:
+            if (state.range.isEmpty() || edits.crossfadeRange (state.range) == 0)
+                say ("Crossfade (F): Ctrl-drag a range across the joint where two audio clips touch. Overlapping clips crossfade on their own.");
+            break;
+        case Command::insertTime:
+        {
+            const auto len = state.range.isEmpty() ? map.ticksPerBar() : state.range.length();
+            const auto at = state.range.isEmpty() ? playhead : state.range.start;
+            edits.insertTime (at, len);
+            say ("Inserted " + juce::String ((double) len / (double) map.ticksPerBar(), 2) + " bars at " + formatBarsBeats (at, map) + ".");
+            break;
+        }
+        case Command::deleteTime:
+            if (state.range.isEmpty()) say ("Delete time: Ctrl-drag the range to remove from the song first.");
+            else { edits.deleteTime (state.range.start, state.range.end); state.range = {}; }
+            break;
+        case Command::addMarker: editor.addMarker (playhead); break;
+        case Command::groupTracks:
+        {
+            if (state.selectedTracks.isEmpty()) { say ("Select the tracks to group first (click their headers, Ctrl-click adds)."); break; }
+            int n = 1;
+            for (auto& tr : doc.getSong().getTracks()) if (tr.getType() == TrackType::group) ++n;
+            auto id = editor.groupTracks (state.selectedTracks, "Group " + juce::String (n));
+            if (id.isNotEmpty()) state.selectedTracks = { id };
+            break;
+        }
+        case Command::selectAll:
+            state.selectedClips.clear();
+            for (auto& r : state.layoutRows())
+                if (! r.isGroup)
+                    for (auto& cl : Lane (doc.getSong().findById (r.laneId)).getClips()) state.selectedClips.insert (cl.getId());
+            break;
+        case Command::zoomIn:  state.pushZoom(); state.view.zoomAround (1.5, state.view.tickToX ((double) playhead)); state.followPaused = true; break;
+        case Command::zoomOut: state.pushZoom(); state.view.zoomAround (1.0 / 1.5, state.view.tickToX ((double) playhead)); state.followPaused = true; break;
+        case Command::zoom1:
+        case Command::zoom2:
+        case Command::zoom3:
+            state.pushZoom();
+            state.view.showBars (quickZoomBars[c == Command::zoom1 ? 0 : c == Command::zoom2 ? 1 : 2], map.ticksPerBar(), playhead);
+            break;
+        case Command::zoomSong: zoomTo (0, edits.songEndTick()); break;
+        case Command::zoomSelection:
+            if (! state.range.isEmpty()) zoomTo (state.range.start, state.range.end);
+            else if (! sel.isEmpty())
+            {
+                juce::int64 s = std::numeric_limits<juce::int64>::max(), e = 0;
+                for (auto& id : sel)
+                    if (Clip cl (edits.findClip (id)); cl.isValid()) { auto sp = spanOf (cl, map); s = juce::jmin (s, sp.start); e = juce::jmax (e, sp.end); }
+                zoomTo (s, e);
+            }
+            break;
+        case Command::toggleBrowser: browserOpen = ! browserOpen; resized(); break;
+        case Command::toggleHelp: state.helpStripOn = ! state.helpStripOn; resized(); repaint(); break;
+        case Command::toggleSnap: state.snap.enabled = ! state.snap.enabled; break;
+    }
+    state.changed();
+}
+
+// ---- Files -------------------------------------------------------------------------------------
+
+void MainComponent::showMessage (const juce::String& title, const juce::String& text)
+{
+    juce::AlertWindow::showAsync (juce::MessageBoxOptions().withIconType (juce::MessageBoxIconType::NoIcon)
+                                      .withTitle (title).withMessage (text).withButton ("OK", 1).withAssociatedComponent (this),
+                                  nullptr);
+}
+
+void MainComponent::checkUnsavedThen (std::function<void()> then)
+{
+    if (! session.getDocument().isDirty()) { then(); return; }
+    juce::AlertWindow::showAsync (juce::MessageBoxOptions().withIconType (juce::MessageBoxIconType::QuestionIcon)
+                                      .withTitle ("Save changes to " + session.getSongName() + "?")
+                                      .withMessage ("Your changes are lost if you don't save them.")
+                                      .withButton ("Save", 1).withButton ("Don't save", 2).withButton ("Cancel", 0)
+                                      .withAssociatedComponent (this),
+        [this, then] (int result)
+        {
+            if (result == 1) save (then);
+            else if (result == 2) then();
+        });
+}
+
+void MainComponent::save (std::function<void()> then)
+{
+    if (! session.hasFolder()) { saveAs (then); return; }
+    auto r = session.save();
+    if (r.failed()) { showMessage ("Couldn't save", r.getErrorMessage()); return; }
+    refreshAll();
+    if (then) then();
+}
+
+void MainComponent::saveAs (std::function<void()> then)
+{
+    auto songs = SongFolder::defaultSongsDirectory();
+    songs.createDirectory();
+    chooser = std::make_unique<juce::FileChooser> ("Save the song as (Campus makes a folder with this name)",
+                                                   songs.getChildFile (session.getSongName()), "*.campus");
+    chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles,
+        [this, then] (const juce::FileChooser& fc)
+        {
+            const auto f = fc.getResult();
+            if (f == juce::File()) return;
+            auto r = session.saveAs (f.getParentDirectory(), f.getFileNameWithoutExtension());
+            if (r.failed()) { showMessage ("Couldn't save", r.getErrorMessage()); return; }
+            refreshAll();
+            if (then) then();
+        });
+}
+
+void MainComponent::openWithChooser()
+{
+    auto songs = SongFolder::defaultSongsDirectory();
+    chooser = std::make_unique<juce::FileChooser> ("Open a song", songs.exists() ? songs : juce::File::getSpecialLocation (juce::File::userDocumentsDirectory), "*.campus");
+    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                          [this] (const juce::FileChooser& fc) { if (fc.getResult().existsAsFile()) openFile (fc.getResult()); });
+}
+
+void MainComponent::openFile (const juce::File& file)
+{
+    SongFolder folder (file.getParentDirectory());
+    auto load = [this, file]
+    {
+        auto r = session.open (file);
+        if (r.result.failed()) { showMessage ("Couldn't open " + file.getFileName(), r.result.getErrorMessage()); return; }
+        juce::StringArray notes;
+        if (r.readOnly) notes.add ("This song was saved by a newer Campus, so it opens read-only.");
+        if (! r.missingAudio.isEmpty()) notes.add (juce::String (r.missingAudio.size()) + " audio file(s) are missing; their clips show as missing.");
+        notes.addArray (r.warnings);
+        if (! notes.isEmpty()) showMessage ("Opened " + session.getSongName(), notes.joinIntoString ("\n"));
+    };
+    // Crash recovery (Spec 2): offer the newest autosave when the song did not close cleanly.
+    auto choices = folder.wasLeftOpen() ? folder.getRecoveryChoices() : std::vector<SongFolder::RecoveryChoice>();
+    if (choices.size() < 2) { load(); return; }
+    const auto autosave = choices.back();
+    juce::AlertWindow::showAsync (juce::MessageBoxOptions().withIconType (juce::MessageBoxIconType::QuestionIcon)
+                                      .withTitle (file.getFileNameWithoutExtension() + " did not close cleanly")
+                                      .withMessage ("Open the last save, or the newest autosave from " + autosave.time.toString (true, true, false) + "?")
+                                      .withButton ("Last save", 1).withButton ("Newest autosave", 2).withButton ("Cancel", 0)
+                                      .withAssociatedComponent (this),
+        [this, load, autosave, file] (int result)
+        {
+            if (result == 1) load();
+            if (result == 2)
+            {
+                auto r = SongFolder::loadFile (autosave.file);
+                if (r.result.failed() || r.doc == nullptr) { showMessage ("Couldn't open the autosave", r.result.getErrorMessage()); return; }
+                r.doc->markDirty(); // it still has to be saved over the song
+                session.adopt (std::move (r.doc), SongFolder (file.getParentDirectory()));
+            }
+        });
+}
+
+void MainComponent::importWithChooser()
+{
+    chooser = std::make_unique<juce::FileChooser> ("Import audio", juce::File::getSpecialLocation (juce::File::userMusicDirectory), "*.wav;*.aif;*.aiff;*.flac");
+    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::canSelectMultipleItems,
+        [this] (const juce::FileChooser& fc)
+        {
+            juce::StringArray files;
+            for (auto& f : fc.getResults()) files.add (f.getFullPathName());
+            if (! files.isEmpty()) importFiles (files, {}, state.playheadTick());
+        });
+}
+
+void MainComponent::importFiles (const juce::StringArray& files, juce::String laneId, juce::int64 tick)
+{
+    if (! session.hasFolder())
+    {
+        juce::AlertWindow::showAsync (juce::MessageBoxOptions().withIconType (juce::MessageBoxIconType::InfoIcon)
+                                          .withTitle ("Save the song first")
+                                          .withMessage ("Imported audio is copied into the song's folder, so the song needs a folder first.")
+                                          .withButton ("Save as...", 1).withButton ("Cancel", 0).withAssociatedComponent (this),
+            [this, files, laneId, tick] (int r) { if (r == 1) saveAs ([this, files, laneId, tick] { importFiles (files, laneId, tick); }); });
+        return;
+    }
+    auto& doc = session.getDocument();
+    ScopedCommand cmd (doc, "Import audio");
+    if (laneId.isEmpty())
+    {
+        // The selected audio or vocal track, else a new audio track.
+        for (auto& id : state.selectedTracks)
+        {
+            auto t = doc.getSong().findTrack (id);
+            if ((t.getType() == TrackType::audio || t.getType() == TrackType::vocal) && ! t.getLanes().empty())
+            {
+                laneId = t.getLanes().front().getId();
+                break;
+            }
+        }
+        if (laneId.isEmpty())
+        {
+            int n = 1;
+            for (auto& t : doc.getSong().getTracks()) if (t.getType() == TrackType::audio) ++n;
+            auto id = SongEditor (doc).addTrack (TrackType::audio, juce::File (files[0]).getFileNameWithoutExtension());
+            laneId = state.getEdits().firstLaneOf (id);
+            juce::ignoreUnused (n);
+        }
+    }
+    juce::StringArray failed;
+    auto at = tick;
+    auto lane = doc.getSong().findById (laneId);
+    const auto trackId = lane.getParent().getParent()[P::id].toString();
+    for (auto& path : files)
+    {
+        juce::String audioId;
+        auto r = session.importAudio (juce::File (path), audioId);
+        if (r.failed()) { failed.add (r.getErrorMessage()); continue; }
+        auto clip = state.getEdits().placeClip (laneId, audioId, at);
+        state.noteSourceUsed (trackId, audioId);
+        if (auto c = state.getEdits().findClip (clip); c.isValid()) at = spanOf (Clip (c), state.map()).end;
+    }
+    if (! failed.isEmpty()) showMessage ("Some files weren't imported", failed.joinIntoString ("\n"));
+    state.changed();
+}
+
+// ---- Menus -------------------------------------------------------------------------------------
+
+juce::StringArray MainComponent::getMenuBarNames() { return { "File", "Edit", "View", "Track" }; }
+
+juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
+{
+    juce::PopupMenu m;
+    auto item = [&] (Command c, bool enabled = true, bool ticked = false)
+    {
+        juce::PopupMenu::Item it (bindingFor (c).name);
+        it.itemID = 1000 + (int) c;
+        it.isEnabled = enabled;
+        it.isTicked = ticked;
+        it.shortcutKeyDescription = withKey (c);
+        m.addItem (it);
+    };
+    const bool hasRange = ! state.range.isEmpty(), hasClips = ! state.selectedClips.empty();
+    auto& doc = session.getDocument();
+    switch (index)
+    {
+        case 0:
+            item (Command::newSong); item (Command::openSong); m.addSeparator();
+            item (Command::saveSong); item (Command::saveSongAs); m.addSeparator();
+            item (Command::importAudio); m.addSeparator();
+            m.addItem (99, "Quit");
+            break;
+        case 1:
+            item (Command::undo, doc.getUndoManager().canUndo()); item (Command::redo, doc.getUndoManager().canRedo()); m.addSeparator();
+            item (Command::cut, hasClips || hasRange); item (Command::copy, hasClips || hasRange); item (Command::paste, ! clipboard.isEmpty());
+            item (Command::duplicate, hasClips || hasRange); item (Command::deleteSelection, hasClips || hasRange); m.addSeparator();
+            item (Command::split); item (Command::heal, hasClips || hasRange); item (Command::crossfade, hasRange);
+            item (Command::muteClips, hasClips); item (Command::nudgeLeft, hasClips); item (Command::nudgeRight, hasClips); m.addSeparator();
+            item (Command::insertTime); item (Command::deleteTime, hasRange); m.addSeparator();
+            item (Command::addMarker); item (Command::loopSelection, hasClips || hasRange); item (Command::selectAll);
+            break;
+        case 2:
+            item (Command::zoomIn); item (Command::zoomOut); item (Command::zoom1); item (Command::zoom2); item (Command::zoom3);
+            item (Command::zoomSong); item (Command::zoomSelection, hasClips || hasRange); m.addSeparator();
+            m.addItem (followPage, "Follow: Page", true, state.follow == FollowMode::page);
+            m.addItem (followSmooth, "Follow: Smooth", true, state.follow == FollowMode::smooth);
+            item (Command::stayWhereStopped, true, state.stayWhereStopped); m.addSeparator();
+            item (Command::toggleSnap, true, state.snap.enabled);
+            item (Command::toggleBrowser, true, browserOpen);
+            item (Command::toggleHelp, true, state.helpStripOn);
+            break;
+        case 3:
+            m.addItem (addInstrument, "Add instrument track");
+            m.addItem (addAudio, "Add audio track");
+            m.addItem (addVocal, "Add vocal booth");
+            m.addItem (addBus, "Add bus");
+            m.addItem (addFxBus, "Add FX bus");
+            m.addSeparator();
+            item (Command::groupTracks, ! state.selectedTracks.isEmpty());
+            item (Command::muteTrack, ! state.selectedTracks.isEmpty());
+            break;
+        default: break;
+    }
+    return m;
+}
+
+void MainComponent::menuItemSelected (int id, int)
+{
+    if (id >= 1000) { perform ((Command) (id - 1000)); return; }
+    SongEditor ed (session.getDocument());
+    switch (id)
+    {
+        case 99: juce::JUCEApplication::getInstance()->systemRequestedQuit(); break;
+        case followPage: state.follow = FollowMode::page; break;
+        case followSmooth: state.follow = FollowMode::smooth; break;
+        case addInstrument: ed.addTrack (TrackType::instrument, "Instrument"); break;
+        case addAudio: ed.addTrack (TrackType::audio, "Audio"); break;
+        case addVocal: topBar.onAddVocalBooth(); break;
+        case addBus: ed.addTrack (TrackType::bus, "Bus", BusKind::plain); break;
+        case addFxBus: ed.addTrack (TrackType::bus, "FX bus", BusKind::fx); break;
+        default: break;
+    }
+    state.changed();
+}
+} // namespace campus

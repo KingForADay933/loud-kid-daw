@@ -5,6 +5,9 @@
 #              no CMakePresets.json (main, until the engine spike merges).
 #   lkc-smoke  builds tools/lkc-smoke against the pinned loud-kid-audio commit and runs it.
 #              Needs the LKA_DEPLOY_KEY secret, because loud-kid-audio is private.
+#   app        builds the Campus app against the pinned loud-kid-audio commit (Loud Kid look),
+#              runs CampusTimelineTests, and saves screenshots of the window as an artifact.
+#              Also needs LKA_DEPLOY_KEY.
 #
 # Nothing here needs audio hardware.
 name: Windows build
@@ -65,7 +68,8 @@ jobs:
 
       - name: Configure (windows preset)
         shell: bash
-        run: cmake --preset windows -DFETCHCONTENT_SOURCE_DIR_JUCE="$JUCE_DIR"
+        # The app needs loud-kid-audio; it is built in its own job, which has the key.
+        run: cmake --preset windows -DFETCHCONTENT_SOURCE_DIR_JUCE="$JUCE_DIR" -DCAMPUS_APP=OFF
 
       - name: Build CampusEngineTests
         run: cmake --build --preset tests
@@ -81,6 +85,87 @@ jobs:
 
       - name: Run CampusModelTests
         run: ctest --test-dir build/model -C Release --verbose --no-tests=error
+
+  app:
+    name: Campus app and timeline tests (x64 Release)
+    needs: detect
+    if: needs.detect.outputs.engine == 'true'
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Check the loud-kid-audio key is set
+        shell: bash
+        env:
+          KEY: ${{ secrets.LKA_DEPLOY_KEY }}
+        run: |
+          if [ -z "$KEY" ]; then
+            echo "::error title=LKA_DEPLOY_KEY secret is missing::loud-kid-audio is private, so CI needs a read-only deploy key to download it. Setup steps: docs/ci.md."
+            exit 1
+          fi
+
+      - name: Read the pinned loud-kid-audio commit
+        id: pin
+        shell: bash
+        run: |
+          sha=$(sed -nE 's/^set\(CAMPUS_LKA_COMMIT "([0-9a-f]{40})"\).*/\1/p' cmake/LoudKidAudio.cmake)
+          if [ -z "$sha" ]; then
+            echo "::error::Couldn't read CAMPUS_LKA_COMMIT from cmake/LoudKidAudio.cmake."
+            exit 1
+          fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+      - name: Download loud-kid-audio at the pinned commit
+        uses: actions/checkout@v7
+        with:
+          repository: KingForADay933/loud-kid-audio
+          ref: ${{ steps.pin.outputs.sha }}
+          ssh-key: ${{ secrets.LKA_DEPLOY_KEY }}
+          persist-credentials: false
+          path: _ci/loud-kid-audio
+
+      - uses: ./.github/actions/setup-windows
+        with:
+          juce-tag: ${{ env.JUCE_TAG }}
+
+      - name: Configure (windows preset)
+        shell: bash
+        run: >
+          cmake --preset windows -DFETCHCONTENT_SOURCE_DIR_JUCE="$JUCE_DIR"
+          -DFETCHCONTENT_SOURCE_DIR_LOUD_KID_AUDIO="$(cygpath -m "$GITHUB_WORKSPACE/_ci/loud-kid-audio")"
+          -DCAMPUS_SPIKE_APP=OFF -DCAMPUS_SPIKE_TESTS=OFF -DCAMPUS_MODEL_TESTS=OFF
+
+      - name: Build CampusTimelineTests
+        run: cmake --build --preset app-tests
+
+      - name: Run CampusTimelineTests
+        run: ctest --test-dir build/app -C Release --verbose --no-tests=error
+
+      - name: Build the Campus app
+        run: cmake --build --preset app
+
+      - name: Screenshots of the window
+        # Best effort: a hosted runner's desktop may refuse to draw windows.
+        continue-on-error: true
+        shell: bash
+        run: |
+          exe=build/app/Campus_artefacts/Release/Campus.exe
+          mkdir -p screenshots
+          for scene in 1 2 3 4; do
+            timeout 120 "$exe" --screenshot "screenshots/campus-scene-$scene.png" --scene $scene --size 1600x900 || echo "scene $scene failed"
+          done
+          ls -la screenshots
+
+      - name: Upload the screenshots
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: campus-screenshots
+          path: screenshots/
+          if-no-files-found: ignore
 
   lkc-smoke:
     name: LoudKidCore smoke test (x64 Release)

@@ -1,0 +1,59 @@
+// LKA Campus: the open song, its folder, saving, opening and autosave (Spec 2). AGPLv3.
+#pragma once
+#include "SongFolder.h"
+#include "NewSong.h"
+#include "Editor.h"
+
+namespace campus
+{
+/** Owns the one open song. The window asks it to make a new song, open, save and import; it
+    autosaves every 2 minutes while there are changes (Spec 2) and keeps the crash marker. */
+class SongSession : private juce::Timer
+{
+public:
+    SongSession();
+    ~SongSession() override;
+
+    SongDocument& getDocument() { return *doc; }
+    bool hasFolder() const { return folder.has_value(); }
+    const SongFolder* getFolder() const { return folder ? &*folder : nullptr; }
+    /** "Late Night", or "Untitled" for a song that was never saved. */
+    juce::String getSongName() const;
+
+    /** Called after New and Open replace the document (the old one is gone by then). */
+    std::function<void()> onSongReplaced;
+    /** Autosave never runs while recording (Spec 2). */
+    std::function<bool()> isRecording;
+    /** Called after a save, an autosave or anything that changes the title. */
+    std::function<void()> onTitleChanged;
+
+    void newSong();
+    /** Replaces the song with a loaded one. Missing audio and warnings are reported, not fatal. */
+    SongFolder::LoadResult open (const juce::File& sessionFile);
+    /** Adopts an already-made document (demo song, recovery). */
+    void adopt (std::unique_ptr<SongDocument>, std::optional<SongFolder>);
+
+    /** Fails if the song has no folder yet (the window asks for one with Save As). */
+    juce::Result save();
+    /** First save of a new song, or Save As (copies the audio along, Spec 2). */
+    juce::Result saveAs (const juce::File& parentFolder, const juce::String& songName);
+
+    /** Copies a WAV into Audio/ and adds it to the pool. Needs a saved song. Returns the pool id. */
+    juce::Result importAudio (const juce::File& source, juce::String& audioIdOut);
+
+    static juce::String savedBy() { return juce::String ("Campus ") + CAMPUS_VERSION; }
+
+    /** Clears the crash marker; called when the window closes normally. */
+    void closeCleanly();
+
+private:
+    void timerCallback() override;
+    void replace (std::unique_ptr<SongDocument>, std::optional<SongFolder>);
+
+    std::unique_ptr<SongDocument> doc;
+    std::optional<SongFolder> folder;
+    AutosavePolicy autosave;
+    juce::Time lastAutosave;
+    juce::uint64 changeCountAtAutosave = 0;
+};
+} // namespace campus
