@@ -110,7 +110,7 @@ Nothing new in the song's data: notes stay in the pattern pool exactly as Spec 6
 
 Each has a default the build uses unless the owner changes it.
 
-- [ ] **Keep in key on by default.** Default: on for every song.
+- [x] **Keep in key on by default.** On for every song (owner, 11 Dec 2026).
 - [x] **Where it opens.** A tab in the bottom panel with a Maximise button; undocking later (owner, 11 Dec 2026).
 - [ ] **Chords in the grid.** Default: a grid step with several notes shows the top note and a "+N" badge, and the note picker edits only that top note.
 - [ ] **Default new-note length.** Default: 1/4, then whatever was last drawn.
