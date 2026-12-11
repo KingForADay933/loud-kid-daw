@@ -1,0 +1,123 @@
+// LKA Campus session model: the saved shape of every object (Spec 2, with Specs 1, 6, 8, 9, 10). AGPLv3.
+//
+// Changing anything here changes the file format: bump currentFormatVersion, add a migration
+// step (Migration.cpp) and a fixture file for the old version (model/tests/fixtures).
+#include "Schema.h"
+#include <map>
+
+namespace campus
+{
+bool P::isRuntimeOnly (const juce::Identifier& p)
+{
+    return p == missing || p == vst3State;
+}
+
+namespace
+{
+using K = FieldKind;
+namespace N = NodeType;
+
+std::map<juce::String, std::vector<Field>> buildTable()
+{
+    std::map<juce::String, std::vector<Field>> t;
+
+    t[N::Song.toString()] = {
+        { P::id, K::string },
+        { P::name, K::string },
+        { P::sampleRate, K::integer },
+        { P::tempo, K::list, N::TempoPoint },
+        { P::timeSignature, K::list, N::TimeSig },
+        { P::key, K::child, N::Key },
+        { P::loop, K::child, N::Loop },
+        { P::markers, K::list, N::Marker },
+        { P::patternLink, K::boolean },
+        { P::playMode, K::string },
+        { P::passCount, K::integer },
+        { P::audioPool, K::list, N::AudioFile },
+        { P::patterns, K::list, N::Pattern },
+        { P::tracks, K::list, N::Track },
+    };
+    t[N::TempoPoint.toString()] = { { P::bar, K::integer }, { P::bpm, K::number } };
+    t[N::TimeSig.toString()] = { { P::bar, K::integer }, { P::numerator, K::integer }, { P::denominator, K::integer } };
+    t[N::Key.toString()] = { { P::root, K::string }, { P::scale, K::string } };
+    t[N::Loop.toString()] = { { P::enabled, K::boolean }, { P::start, K::integer }, { P::end, K::integer } };
+    t[N::Marker.toString()] = { { P::id, K::string }, { P::number, K::integer }, { P::name, K::string }, { P::tick, K::integer } };
+
+    t[N::AudioFile.toString()] = {
+        { P::id, K::string }, { P::file, K::string }, { P::hash, K::string },
+        { P::sampleRate, K::integer }, { P::channels, K::integer }, { P::length, K::integer },
+    };
+
+    t[N::Pattern.toString()] = {
+        { P::id, K::string }, { P::name, K::string }, { P::track, K::string }, { P::color, K::string },
+        { P::lengthTicks, K::integer }, { P::stepTicks, K::integer }, { P::swing, K::number },
+        { P::notes, K::list, N::Note },
+    };
+    t[N::Note.toString()] = {
+        { P::row, K::string }, { P::tick, K::integer }, { P::lengthTicks, K::integer },
+        { P::velocity, K::integer }, { P::note, K::integer }, { P::slide, K::boolean },
+    };
+
+    t[N::Track.toString()] = {
+        { P::id, K::string }, { P::type, K::string }, { P::name, K::string }, { P::color, K::string },
+        { P::group, K::string }, { P::busKind, K::string }, { P::sendsPreFader, K::boolean },
+        { P::input, K::string }, { P::output, K::string },
+        { P::armed, K::boolean }, { P::monitor, K::string }, { P::mute, K::boolean }, { P::solo, K::boolean },
+        { P::instrument, K::child, N::Instrument },
+        { P::rows, K::list, N::Row },
+        { P::lanes, K::list, N::Lane },
+        { P::takes, K::list, N::Take },
+        { P::comp, K::list, N::CompSegment },
+        { P::strip, K::child, N::Strip },
+    };
+    t[N::Row.toString()] = {
+        { P::id, K::string }, { P::name, K::string }, { P::kind, K::string }, { P::target, K::string },
+        { P::root, K::integer }, { P::color, K::string }, { P::mute, K::boolean }, { P::solo, K::boolean },
+    };
+    t[N::Lane.toString()] = { { P::id, K::string }, { P::clips, K::list, N::Clip } };
+    t[N::Clip.toString()] = {
+        { P::id, K::string }, { P::kind, K::string }, { P::lock, K::string },
+        { P::start, K::integer }, { P::length, K::integer }, { P::source, K::string }, { P::offset, K::integer },
+        { P::name, K::string }, { P::color, K::string }, { P::gain, K::level }, { P::muted, K::boolean },
+        { P::fadeIn, K::child, N::FadeIn }, { P::fadeOut, K::child, N::FadeOut },
+    };
+    const std::vector<Field> fade { { P::length, K::integer }, { P::curve, K::number },
+                                    { P::crossover, K::number }, { P::manual, K::boolean } };
+    t[N::FadeIn.toString()] = fade;
+    t[N::FadeOut.toString()] = fade;
+
+    t[N::Take.toString()] = {
+        { P::id, K::string }, { P::audio, K::string }, { P::pass, K::string },
+        { P::start, K::integer }, { P::offset, K::integer }, { P::length, K::integer },
+        { P::rating, K::integer }, { P::color, K::string }, { P::created, K::string },
+    };
+    t[N::CompSegment.toString()] = { { P::start, K::integer }, { P::length, K::integer }, { P::take, K::string } };
+
+    t[N::Strip.toString()] = {
+        { P::fader, K::level }, { P::pan, K::pan },
+        { P::inserts, K::list, N::Insert }, { P::sends, K::list, N::Send },
+    };
+    const std::vector<Field> insert {
+        { P::id, K::string }, { P::slot, K::integer }, { P::type, K::string },
+        { P::bypass, K::boolean }, { P::enabled, K::boolean },
+        { P::classId, K::string }, { P::vendor, K::string }, { P::name, K::string }, { P::version, K::string },
+        { P::stateFile, K::string },
+        { P::stateVersion, K::integer }, { P::params, K::object }, { P::extra, K::object },
+    };
+    t[N::Insert.toString()] = insert;
+    t[N::Instrument.toString()] = insert;
+    t[N::Send.toString()] = {
+        { P::id, K::string }, { P::target, K::string }, { P::level, K::level },
+        { P::preFader, K::boolean }, { P::sidechainOnly, K::boolean },
+    };
+    return t;
+}
+} // namespace
+
+const std::vector<Field>* fieldsFor (const juce::Identifier& nodeType)
+{
+    static const auto table = buildTable();
+    auto it = table.find (nodeType.toString());
+    return it == table.end() ? nullptr : &it->second;
+}
+} // namespace campus
