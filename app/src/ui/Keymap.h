@@ -1,0 +1,38 @@
+// LKA Campus keymap (Spec 9, "Edit commands and keys", "Navigation"; Spec 8 recording keys). AGPLv3.
+//
+// Two layers (owner, 11 Dec 2026): FL Studio single letters for tools and navigation; Pro Tools
+// (Windows) Ctrl, Alt, number-pad and recording keys. One table, so the menus, the help strip
+// and the future keymap page in Settings all read the same thing.
+#pragma once
+#include <juce_gui_basics/juce_gui_basics.h>
+#include <optional>
+
+namespace campus
+{
+enum class Command
+{
+    // transport
+    playStop, record, stayWhereStopped, goToStart, loopSelection, toggleLoop,
+    // file
+    newSong, openSong, saveSong, saveSongAs, importAudio,
+    // edit
+    undo, redo, split, heal, deleteSelection, duplicate, copy, cut, paste, muteClips, muteTrack,
+    nudgeLeft, nudgeRight, crossfade, insertTime, deleteTime, addMarker, groupTracks, selectAll,
+    // view
+    zoomIn, zoomOut, zoom1, zoom2, zoom3, zoomSong, zoomSelection, toggleBrowser, toggleHelp, toggleSnap,
+};
+
+struct KeyBinding
+{
+    Command command;
+    juce::String name;
+    juce::String keyText;   // as shown to the user, e.g. "Ctrl+E"
+    juce::String from;      // "FL Studio", "Pro Tools", "Campus"
+    std::vector<juce::KeyPress> keys;
+};
+
+const std::vector<KeyBinding>& keymap();
+const KeyBinding& bindingFor (Command);
+/** The command a key press runs, if any. Tool letters are not here; see Tools.h. */
+std::optional<Command> commandForKey (const juce::KeyPress&);
+} // namespace campus

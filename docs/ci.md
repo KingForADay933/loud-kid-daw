@@ -5,6 +5,7 @@ Every pull request, and every push to `main`, is built and tested on a GitHub-ho
 | Check | What it does |
 |---|---|
 | **Engine tests (x64 Release)** | `cmake --preset windows`, then the `tests`, `spike`, `model-tests` and `engine-tests` build presets, then runs `CampusEngineTests` (spike), `CampusModelTests` and `CampusEngineLibTests` (the engine library). `CampusEngineDeviceCheck` is built so the device code always compiles, but not run (CI has no audio interface). |
+| **Campus app and timeline tests (x64 Release)** | Downloads `loud-kid-audio` at the pinned commit (the app uses its Loud Kid look and fonts), builds and runs `CampusTimelineTests`, builds the `Campus` app, then saves four screenshots of the window as the `campus-screenshots` artifact on the run's Summary page (best effort: the screenshot step never fails the check). Needs the same `LKA_DEPLOY_KEY` secret as the smoke test. |
 | **LoudKidCore smoke test (x64 Release)** | Downloads `loud-kid-audio` at the commit pinned in `cmake/LoudKidAudio.cmake`, builds `tools/lkc-smoke`, and checks it prints `LKC SMOKE PASSED`. |
 
 Both use Visual Studio 2026 on the `windows-2025-vs2026` runner image, set up the 64-bit (x64) compiler, and fail straight away if `cl.exe` is not the x64 one. JUCE is downloaded once per JUCE version and kept in the Actions cache; `JUCE_TAG` in the workflow must match `GIT_TAG` in the CMakeLists files, and the setup step fails if it doesn't.

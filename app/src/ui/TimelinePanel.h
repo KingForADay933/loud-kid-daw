@@ -1,0 +1,106 @@
+// LKA Campus timeline panel: tool bar, ruler, track headers, lanes and overview strip (Spec 9). AGPLv3.
+#pragma once
+#include "LaneCanvas.h"
+
+namespace campus
+{
+/** Tool picker (FL letters), snap size and follow mode. */
+class TimelineToolbar final : public juce::Component
+{
+public:
+    explicit TimelineToolbar (TimelineState&);
+    void refresh();
+    void paint (juce::Graphics&) override;
+    void resized() override;
+
+private:
+    TimelineState& state;
+    juce::OwnedArray<ChipButton> toolButtons;
+    ChipButton snapSize { "Snap" }, pageButton { "Page" }, smoothButton { "Smooth" };
+};
+
+/** Bars and beats; loop range in the top half, markers in the bottom half; click moves the playhead. */
+class Ruler final : public juce::Component
+{
+public:
+    explicit Ruler (TimelineState&);
+    void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    void mouseMove (const juce::MouseEvent&) override;
+
+private:
+    TimelineState& state;
+    enum class Mode { none, playhead, loop, loopStart, loopEnd } mode = Mode::none;
+    juce::int64 anchor = 0;
+};
+
+/** Track headers: swatch, name, arm / mute / solo, height dividers, group folding, add track. */
+class TrackHeaders final : public juce::Component
+{
+public:
+    explicit TrackHeaders (TimelineState&);
+    void paint (juce::Graphics&) override;
+    void mouseMove (const juce::MouseEvent&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    void mouseDoubleClick (const juce::MouseEvent&) override;
+    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
+
+    void showAddTrackMenu();
+    static constexpr int addRowHeight = 36;
+
+private:
+    struct Buttons { juce::Rectangle<int> arm, mute, solo, fold; };
+    Buttons buttonsFor (const TimelineRow&, int y) const;
+    juce::Rectangle<int> addButtonArea() const;
+    void renameTrack (const TimelineRow&, int y);
+
+    TimelineState& state;
+    juce::String resizing;
+    int resizeStartHeight = 0, resizeStartY = 0;
+    bool resizeAll = false;
+    std::unique_ptr<juce::TextEditor> nameEditor;
+};
+
+/** The song in miniature, as the horizontal scrollbar: drag the ends to zoom, the middle to scroll. */
+class OverviewStrip final : public juce::Component
+{
+public:
+    explicit OverviewStrip (TimelineState&);
+    void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+
+private:
+    juce::int64 songSpan() const;
+    TimelineState& state;
+    enum class Mode { none, scroll, left, right } mode = Mode::none;
+    double startTick = 0, endTick = 0;
+};
+
+class TimelinePanel final : public juce::Component, private juce::ScrollBar::Listener
+{
+public:
+    TimelinePanel (TimelineState&, WaveformCache&);
+    void refresh();
+    void resized() override;
+    void paint (juce::Graphics&) override;
+
+    LaneCanvas& getCanvas() { return canvas; }
+    TrackHeaders& getHeaders() { return headers; }
+    static constexpr int headerWidth = 200, rulerHeight = 30, toolbarHeight = 40, overviewHeight = 22;
+
+private:
+    void scrollBarMoved (juce::ScrollBar*, double) override;
+    TimelineState& state;
+    TimelineToolbar toolbar;
+    Ruler ruler;
+    TrackHeaders headers;
+    LaneCanvas canvas;
+    OverviewStrip overview;
+    juce::ScrollBar vScroll { true };
+};
+} // namespace campus
