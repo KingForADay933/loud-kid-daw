@@ -20,7 +20,7 @@ TopBar::TopBar (TimelineState& s) : state (s)
 
     help (stopButton, "Stop. Space stops too, and returns to where playback started (N stays where stopped).");
     help (playButton, "Play from the playhead. Space");
-    help (recordButton, "Record. Ctrl+Space (the audio engine is not joined up yet, so nothing is recorded).");
+    help (recordButton, "Record. Ctrl+Space, F12 or numpad 3. Records the armed tracks (or the selected one) into the song's folder.");
     help (loopButton, "Loop the loop range in the ruler's top half. L loops the selection. Ctrl+L");
     help (patternButton, "Pattern mode: Space plays the open pattern (with the step grid, coming next).");
     help (songButton, "Song mode: Space plays the timeline.");

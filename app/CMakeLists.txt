@@ -4,8 +4,10 @@
 #   Campus               the app (needs LoudKidCore for the Loud Kid look and fonts)
 #   CampusTimelineTests  headless tests for CampusTimeline (no LoudKidCore needed)
 #
-# Playback goes through campus::Transport (src/transport/Transport.h). Until the engine
-# library is joined up, the app uses StubTransport, which is silent.
+# Playback goes through campus::Transport (src/transport/Transport.h). The app plays it with
+# EngineTransport (src/audio: the engine/ library and the audio device). Talent Show is compiled
+# in from loud-kid-audio as the built-in instrument, and the starter kit (resources/starter-kit,
+# CC0) is copied next to the app as "StarterKit".
 
 add_library(CampusTimeline INTERFACE)
 target_sources(CampusTimeline INTERFACE
@@ -58,19 +60,46 @@ if(CAMPUS_APP)
         src/ui/TimelinePanel.cpp
         src/ui/LaneCanvas.cpp
         src/ui/MainComponent.cpp
-        src/ui/DemoSong.cpp)
-    target_include_directories(Campus PRIVATE src/ui)
+        src/ui/DemoSong.cpp
+        src/audio/StarterKit.cpp
+        src/audio/BuiltinInstruments.cpp
+        src/audio/EngineTransport.cpp)
+    target_include_directories(Campus PRIVATE src/ui src/audio)
+
+    # Talent Show, compiled in (Spec 7). Its entry point stays out: Campus defines
+    # lkc::productSettingsName() itself and needs no createPluginFilter().
+    set(CAMPUS_TALENTSHOW_DIR "${CAMPUS_LKA_SOURCE_DIR}/plugins/TalentShow")
+    foreach(src ChopMap PadSettings SampleSource PitchShifter SamplerEngine Parameters PluginProcessor WaveformView PluginEditor)
+        target_sources(Campus PRIVATE "${CAMPUS_TALENTSHOW_DIR}/Source/${src}.cpp")
+    endforeach()
+    target_include_directories(Campus PRIVATE
+        "${CAMPUS_TALENTSHOW_DIR}/Source"
+        "${CAMPUS_LKA_SOURCE_DIR}/libs/third_party/signalsmith")
+
+    # The starter kit: copied next to the app after each build; developer builds can also read
+    # it straight from the source tree.
+    set(CAMPUS_KIT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/resources/starter-kit")
+    add_custom_command(TARGET Campus POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_directory "${CAMPUS_KIT_DIR}" "$<TARGET_FILE_DIR:Campus>/StarterKit"
+        VERBATIM)
 
     target_compile_definitions(Campus PRIVATE
         ${CAMPUS_APP_DEFS}
         CAMPUS_VERSION="${PROJECT_VERSION}"
+        CAMPUS_STARTER_KIT_SOURCE="${CAMPUS_KIT_DIR}"
+        TALENTSHOW_VERSION_STRING="0.3.0"
+        JUCE_ASIO=1          # bundled ASIO headers (GPLv3 option), as in the spike and the engine
+        JUCE_WASAPI=1
+        JUCE_DIRECTSOUND=0
         JUCE_APPLICATION_NAME_STRING="$<TARGET_PROPERTY:Campus,JUCE_PRODUCT_NAME>"
         JUCE_APPLICATION_VERSION_STRING="$<TARGET_PROPERTY:Campus,JUCE_VERSION>")
 
     target_link_libraries(Campus
         PRIVATE
             CampusTimeline
+            CampusEngineDevice
             LoudKidCore
+            juce::juce_audio_devices
             juce::juce_audio_basics
             juce::juce_audio_formats
             juce::juce_audio_processors

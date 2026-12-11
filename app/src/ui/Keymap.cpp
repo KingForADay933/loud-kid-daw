@@ -16,6 +16,8 @@ std::vector<KeyBinding> makeKeymap()
     return {
         { Command::playStop,         "Play / stop",              "Space",            "FL Studio / Pro Tools", { key (K::spaceKey) } },
         { Command::record,           "Record",                   "Ctrl+Space, F12, numpad 3", "Pro Tools", { key (K::spaceKey, ctrl), key (K::F12Key), key (K::numberPad3) } },
+        { Command::toggleMetronome,  "Metronome",                "Numpad 7",         "Pro Tools", { key (K::numberPad7) } },
+        { Command::audioSettings,    "Audio settings...",        "",                 "Campus", {} },
         { Command::stayWhereStopped, "Stay where stopped",       "N",                "Campus", { key ('N') } },
         { Command::goToStart,        "Go to song start",         "Home",             "FL Studio", { key (K::homeKey) } },
         { Command::loopSelection,    "Loop selection",           "L",                "Campus", { key ('L') } },

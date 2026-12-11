@@ -1,0 +1,46 @@
+// LKA Campus: the starter kit that Talent Show loads on a new Kit track (Spec 7). AGPLv3.
+//
+// The 26 sounds (CC0) live in app/resources/starter-kit and are copied next to Campus.exe as
+// "StarterKit" when it builds. A Kit track says which sound each pad plays in its instrument's
+// `extra` (Spec 2):
+//
+//   extra = { "kit": "starter",
+//             "pads": { "A1": { "file": "starter:kick-1-trap-punch.wav" },
+//                       "A7": { "file": "starter:808-1-short.wav", "chromatic": true,
+//                               "root": 36, "midiChannel": 2, "voices": "mono" }, ... } }
+//
+// "starter:<name>" means the file in the kit folder, so a song moves between PCs without
+// carrying the kit. Any other "file" is a full path.
+#pragma once
+#include "SongDocument.h"
+
+namespace campus::kit
+{
+struct PadSound
+{
+    const char* pad;         // "A1"
+    const char* file;        // file name in the kit folder
+    bool chromatic = false;  // 808s and keys play notes, not just hits
+    int root = 60;           // the sound's own pitch as a MIDI note
+    int midiChannel = 0;     // chromatic pads: their own MIDI channel (2 to 16)
+    bool poly = false;       // chords (keys) or one note that slides (808)
+};
+
+/** Every kit sound is mastered near 0 dBFS; a kick and an 808 on the same step would clip
+    before the master limiter (Honor Roll, the mixer piece) exists. Pads start this much lower. */
+inline constexpr double padGainDb = -12.0;
+
+/** The first sound for each of pads A1 to A8 (the hybrid defaults from the starter kit review). */
+const std::vector<PadSound>& defaultPads();
+
+/** Where the kit's WAV files are: CAMPUS_STARTER_KIT if set, else "StarterKit" next to the
+    app, else the source tree's copy (developer builds). Empty when none is found. */
+juce::File folder();
+
+/** The file a pad entry names ("starter:<name>" or a full path). */
+juce::File resolve (const juce::String& fileRef);
+
+/** Gives every Talent Show instrument that has no pad sounds yet the starter kit. Not an undo
+    step, and the song does not become "unsaved" because of it. */
+void fillEmptyKits (SongDocument&);
+} // namespace campus::kit

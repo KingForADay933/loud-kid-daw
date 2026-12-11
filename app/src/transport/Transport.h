@@ -1,8 +1,8 @@
 // LKA Campus: what the app window needs from the audio engine. AGPLv3.
 //
-// The window talks to playback only through this interface. Until the real engine library
-// lands, the app uses StubTransport (silent: it moves the playhead on a clock). The engine
-// provides its own implementation; the window code does not change.
+// The window talks to playback only through this interface. The app uses EngineTransport
+// (app/src/audio, the real engine and audio device). StubTransport (silent: it moves the
+// playhead on a clock) is for tests and screenshots.
 //
 // Rules:
 //   - Every call is made on the message thread.
@@ -27,6 +27,10 @@ public:
         The engine listens to the document itself (SongDocument::onStructureChanged /
         onParameterChanged are the window's; use a juce::ValueTree::Listener on getTree()). */
     virtual void setSong (SongDocument* song) = 0;
+    /** The song's folder, asked for when the song is attached (recordings land there). */
+    std::function<juce::File()> songFolder;
+    /** The song got a folder (Save As) or moved. */
+    virtual void songFolderChanged() {}
 
     virtual void play() = 0;
     virtual void stop() = 0;
@@ -42,6 +46,19 @@ public:
     /** Playback tool (Spec 9, Y): hear the song from a point while the mouse is held. */
     virtual void startAudition (juce::int64 fromSample) { setPositionSamples (fromSample); play(); }
     virtual void stopAudition() { stop(); }
+
+    /** Pattern mode (Spec 6): the pattern an instrument track plays when the song is in Pattern. */
+    virtual void setCurrentPattern (const juce::String& /*trackId*/, const juce::String& /*patternId*/) {}
+
+    /** The metronome (Spec 8: one switch, plays in playback and recording when on). */
+    virtual void setMetronome (bool) {}
+    virtual bool getMetronome() const { return false; }
+
+    /** Called on the message thread when recording or playback could not do what was asked, or
+        stopped by itself (disk full, interface unplugged). The text is for the user. */
+    std::function<void (const juce::String&)> onProblem;
+    /** Called on the message thread when a recording pass has landed in the song. */
+    std::function<void()> onRecordingFinished;
 
     /** Shown at the right of the top bar ("9.8 ms round trip", or "No audio engine yet"). */
     virtual juce::String getStatusText() const = 0;

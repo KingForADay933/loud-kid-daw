@@ -22,6 +22,8 @@ public:
 
     /** Called after New and Open replace the document (the old one is gone by then). */
     std::function<void()> onSongReplaced;
+    /** The current song is about to be closed and freed (the engine lets go of it here). */
+    std::function<void()> onSongClosing;
     /** Autosave never runs while recording (Spec 2). */
     std::function<bool()> isRecording;
     /** Called after a save, an autosave or anything that changes the title. */

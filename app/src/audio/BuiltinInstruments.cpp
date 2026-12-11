@@ -1,0 +1,103 @@
+// LKA Campus: the built-in processors. AGPLv3.
+#include "BuiltinInstruments.h"
+#include "Model.h"
+#include "StarterKit.h"
+#include "PluginProcessor.h"   // Talent Show (loud-kid-audio plugins/TalentShow/Source)
+
+namespace campus
+{
+namespace
+{
+/** "A1" -> 0 ... "D16" -> 63, or -1. */
+int padIndex (const juce::String& pad)
+{
+    if (pad.length() < 2) return -1;
+    const int bank = juce::CharacterFunctions::toUpperCase (pad[0]) - 'A';
+    const int n = pad.substring (1).getIntValue();
+    if (bank < 0 || bank > 3 || n < 1 || n > 16) return -1;
+    return bank * 16 + (n - 1);
+}
+
+using namespace talentshow;
+
+class TalentShowInsert final : public engine::Processor
+{
+public:
+    explicit TalentShowInsert (const engine::InsertInfo& info)
+    {
+        const auto pads = info.extra.getProperty ("pads", {});
+        auto* obj = pads.getDynamicObject();
+        if (obj == nullptr) return;
+        for (auto& prop : obj->getProperties())
+        {
+            const int index = padIndex (prop.name.toString());
+            if (index < 0) continue;
+            const auto& p = prop.value;
+            const auto file = kit::resolve (p.getProperty ("file", {}).toString());
+            juce::String error;
+            if (file == juce::File() || ! ts.loadPadFile (index, file, error))
+            {
+                DBG ("Talent Show pad " << prop.name.toString() << ": " << (error.isNotEmpty() ? error : juce::String ("no file")));
+                continue;
+            }
+            ts.editPad (index, [&] (PadSettings& s)
+            {
+                s.gainDb = juce::jlimit (-48.0f, 12.0f, (float) (double) p.getProperty ("gainDb", 0.0));
+                if ((bool) p.getProperty ("chromatic", false))
+                {
+                    s.chromatic = true;
+                    s.rootNote = juce::jlimit (0, 127, (int) p.getProperty ("root", 60));
+                    s.midiChannel = juce::jlimit (2, 16, (int) p.getProperty ("midiChannel", 2));
+                    s.voices = p.getProperty ("voices", "mono").toString() == "poly" ? VoiceMode::poly : VoiceMode::mono;
+                    s.pitchMode = PitchMode::turntable;   // Spec 7: how 808s are pitched
+                }
+            });
+        }
+    }
+
+    void prepare (double sampleRate, int maxBlock) override
+    {
+        ts.setRateAndBufferSizeDetails (sampleRate, maxBlock);
+        ts.prepareToPlay (sampleRate, maxBlock);
+        buffer.setSize (juce::jmax (2, ts.getTotalNumOutputChannels()), maxBlock, false, true, false);
+        midi.ensureSize (8192);
+    }
+
+    void process (float* const* channels, int numChannels, int numSamples, const engine::ProcessContext& ctx) noexcept override
+    {
+        if (numSamples > buffer.getNumSamples()) return;   // never bigger than prepare() said
+        buffer.setSize (buffer.getNumChannels(), numSamples, false, false, true);
+
+        midi.clear();
+        if (silenceNext.exchange (false))
+            for (int ch = 1; ch <= 16; ++ch)
+                midi.addEvent (juce::MidiMessage::allSoundOff (ch), 0);
+        if (ctx.midi != nullptr)
+            midi.addEvents (*ctx.midi, 0, numSamples, 0);
+
+        ts.processBlock (buffer, midi);
+
+        for (int c = 0; c < juce::jmin (2, numChannels); ++c)
+            juce::FloatVectorOperations::add (channels[c], buffer.getReadPointer (c), numSamples);
+    }
+
+    void allNotesOff() noexcept override { silenceNext = true; }
+
+private:
+    TalentShowProcessor ts;
+    juce::AudioBuffer<float> buffer;
+    juce::MidiBuffer midi;
+    std::atomic<bool> silenceNext { false };
+};
+} // namespace
+
+engine::ProcessorFactory makeBuiltinFactory()
+{
+    return [] (const engine::InsertInfo& info) -> std::shared_ptr<engine::Processor>
+    {
+        if (info.type == InsertType::talentShow)
+            return std::make_shared<TalentShowInsert> (info);
+        return nullptr;   // VStrip, Assembly, Honor Roll: the mixer piece. VST3: Spec 11.
+    };
+}
+} // namespace campus

@@ -2,7 +2,9 @@
 
 Phase 1 piece: the first Campus you can click. The window in the Loud Kid look (Sunset tokens from LoudKidCore's `LkaLook`, as in the round 1 mockups), the arrangement timeline of [Spec 9](../docs/specs/09-arrangement-smart-cursor.md), and new, open, save and autosave on the session model in `model/`.
 
-Playback is not here. The window talks to the audio engine only through `campus::Transport` ([src/transport/Transport.h](src/transport/Transport.h)); until the engine library is joined up, `StubTransport` moves the playhead silently and the top bar says "No audio engine yet".
+The window talks to the audio engine only through `campus::Transport` ([src/transport/Transport.h](src/transport/Transport.h)). The app plays it with `EngineTransport` ([src/audio](src/audio)): the engine in `engine/`, the audio device (ASIO first, then Windows Audio; Options > Audio settings), and Talent Show compiled in as the Kit track's instrument, loaded with the starter kit (CC0, `resources/starter-kit`, copied next to `Campus.exe` as `StarterKit`). Tests and screenshots use the silent `StubTransport`; `--no-audio` does too.
+
+Not playing yet: the built-in effects (VStrip, Assembly and Honor Roll pass audio through until the mixer piece) and VST3 (Spec 11). With no limiter on the master yet, the starter kit's pads start at -12 dB so the demo song stays under 0 dBFS.
 
 ## Run it on Windows
 
@@ -15,6 +17,8 @@ build\app\Campus_artefacts\Release\Campus.exe --demo
 ```
 
 `--demo` writes a sample song ("Late Bus": two beats, a guitar loop with an automatic crossfade, a vocal with a drawn fade, markers and a loop range) to a temp folder and opens it. Without it, Campus opens a new song. Configuring downloads `loud-kid-audio` at the pinned commit with your own git sign-in, as `tools/lkc-smoke` does; `-DCAMPUS_LKA_DIR=<your clone>` uses a local clone instead.
+
+Hear it without an interface: `Campus.exe --bounce late-bus.wav` plays the demo song through the engine offline and writes a WAV (`--seconds N`, default 12; add a `.campus` path to bounce your own song). Keys: Space plays, Ctrl+Space records (with nothing armed it arms the selected audio or vocal track; save the song first), numpad 7 turns the metronome on and off.
 
 Timeline tests (headless, no loud-kid-audio needed):
 
@@ -30,7 +34,8 @@ The last line should read `207 checks, 0 failed`.
 | Folder | What it does |
 | --- | --- |
 | `src/timeline/` | Headless timeline logic: the view (zoom, scroll, quick zoom levels), the snap grid that follows zoom, the tools and smart-tool zones, and every arrangement edit (`TimelineEditor`) with automatic crossfades on overlaps |
-| `src/transport/` | `Transport`, the interface the engine fills, and the silent `StubTransport` |
+| `src/transport/` | `Transport`, the interface the window plays through, and the silent `StubTransport` |
+| `src/audio/` | `EngineTransport` (engine + device + saved device settings), Talent Show as a built-in instrument, the starter kit |
 | `src/ui/` | The app: top bar, sound browser, tool bar, ruler, track headers, lanes, overview strip, help strip, menus, keymap, files |
 | `tests/` | `CampusTimelineTests` |
 
