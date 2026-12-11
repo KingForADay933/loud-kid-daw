@@ -13,7 +13,8 @@ Clickable mockup: [LKA Campus mockups, screen 2](https://claude.ai/artifact/BBwe
 The piano roll edits the notes of **one note row in one pattern**. These are the same notes the step grid shows (Spec 6 stores every step as a note at a tick position, 960 per quarter note, Spec 1), so nothing is converted and both editors always show the same data.
 
 - **Opening it.** Double-click a note row's name in the grid, or press Enter on a selected note row. Double-clicking a pattern clip on an Instrument track opens its pattern in the grid as before (Spec 6); from there the row opens the piano roll.
-- **Where it shows.** A "Piano roll" tab in the bottom panel, beside "Step grid" and "Mixer". A button maximises it to the whole window and back (F11 inside the panel).
+- **Where it shows.** A "Piano roll" tab in the bottom panel under the timeline, beside "Step grid" and "Mixer", so the arrangement stays in view while editing (owner, 11 Dec 2026). A Maximise button gives it the whole window below the transport bar and Restore puts it back (F11 inside the panel). The panel's height is dragged from its top edge and remembered.
+- **Undocking** into its own window, for a second screen, is planned for later (not Phase 1 or 2). The panel is built so its contents can move into a window without changes.
 - **Hit rows** (drums) stay grid-only in Phase 1. Opening a hit row offers "Make this a note row" (Spec 6 already allows the change).
 
 ### Notes the grid cannot show
@@ -93,7 +94,7 @@ The song key lives in the transport bar (Spec 6). The piano roll uses it in one 
 
 Shown in the mockup, not in the alpha:
 
-- Chord stamp (one click draws a triad or 7th in key)
+- Chord stamp: one click draws a chord built from the song key's scale on the clicked note. The owner chose (11 Dec 2026) that it covers **triads and 7th chords**, each in **root position or any inversion** (1st and 2nd for triads, 1st to 3rd for 7ths). The toolbar shows the chord type and inversion, and the chord's name (for example Dm7b5, 1st inversion) appears as it is drawn
 - Ghost notes from other rows or patterns
 - Fold to scale (hide out-of-key rows)
 - Humanize, strum, and scale changes beyond major and natural minor
@@ -109,8 +110,8 @@ Nothing new in the song's data: notes stay in the pattern pool exactly as Spec 6
 
 Each has a default the build uses unless the owner changes it.
 
-- [ ] **Keep in key on by default.** Default: on for every song.
-- [ ] **Where it opens.** Default: a tab in the bottom panel with a maximise button, not its own window.
+- [x] **Keep in key on by default.** On for every song (owner, 11 Dec 2026).
+- [x] **Where it opens.** A tab in the bottom panel with a Maximise button; undocking later (owner, 11 Dec 2026).
 - [ ] **Chords in the grid.** Default: a grid step with several notes shows the top note and a "+N" badge, and the note picker edits only that top note.
 - [ ] **Default new-note length.** Default: 1/4, then whatever was last drawn.
 - [ ] **Audition while drawing.** Default: on, with a preference to turn it off.

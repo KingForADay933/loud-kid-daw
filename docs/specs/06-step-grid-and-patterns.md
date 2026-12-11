@@ -8,7 +8,7 @@ A new song makes sound in ten seconds: the step grid is open on launch with the 
 
 ## The grid
 
-The grid lives in the bottom panel (design plan, main surfaces) and shows one pattern at a time. Each row is one sound; each column is one step.
+The grid lives in the bottom panel under the timeline (design plan, main surfaces), the same way the piano roll does (Spec 13), and shows one pattern at a time. It opens there on a new song, not full-window (owner, 11 Dec 2026); a Maximise button gives it the whole window below the transport bar and Restore puts it back. Each row is one sound; each column is one step.
 
 ```
  Pattern: [Beat 1 v]  [+ New] [Clone]  Length [1 bar v]  Steps [1/16 v]  Swing [ 0 %]  [Link: off]

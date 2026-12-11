@@ -15,7 +15,8 @@ A singer goes from "I want to record" to a finished comp without touching routin
 | Mic input | The interface's inputs, mono or a stereo pair | Input 1, mono |
 | Headphones | Shown only when the interface has a second output pair: which pair feeds the singer | The second pair |
 | Direct monitor | "My interface's direct monitor is on" tick box | Unticked |
-| Vocal chain | VStrip presets, plus "Off" | VStrip's default chain |
+| VStrip preset | VStrip presets, plus "Off" (owner chose this label, 11 Dec 2026) | VStrip's default chain |
+| Buffer size | The driver's buffer sizes (64, 128, 256...). Changes the audio device setting for the whole app, not only this track (owner: lives in the panel, 11 Dec 2026) | The current setting |
 | Track name | Text | "Vocal 1", then "Vocal 2"... |
 | Arm now | Tick box | Ticked |
 
@@ -30,7 +31,7 @@ What **Create** makes:
 
 **Second booth.** Pressing the button again with a booth already set up offers "Add another vocal track on this booth" (for doubles and ad-libs). It reuses the input, headphones and chain, and names the track "Vocal 2". It does not make a second cue bus.
 
-**Latency readout.** The panel shows the round-trip latency the singer will hear (driver in and out plus the monitor path, Spec 3). Above 12 ms it suggests a smaller buffer, with a button that opens the audio settings.
+**Latency readout.** The panel shows the round-trip latency the singer will hear (driver in and out plus the monitor path, Spec 3). It updates as Buffer size changes. Above 12 ms it suggests a smaller buffer, pointing at the Buffer size field.
 
 ## Recording controls
 
@@ -70,12 +71,12 @@ A vocal track shows its comp lane on top and one lane per take under it, open by
 | Lane control | What it does |
 | --- | --- |
 | Take name | "T3" by default; double-click to rename |
-| Rating | 1 to 5 stars; click a star, or press 1 to 5 while the take is selected. Click the same star again to clear |
+| Rating | 1 to 5 stars in the lane header on the left (owner, 11 Dec 2026); click a star, or press 1 to 5 while the take is selected. Click the same star again to clear |
 | Listen | Plays this take instead of the comp until clicked again, so a user can hear a whole pass |
 | Right-click | Rename, colour, delete take (undoable; its ranges in the comp become silence, Spec 1), reveal the file |
 
 - **Newest take on top.** Each new pass adds a lane directly under the comp lane.
-- **Colour.** Each take gets the next colour from the Loud Kid Sunset accents, and comp segments show the colour of the take they play. Matching colours across tracks recorded together is Phase 2 (Spec 1 already stores the pass id).
+- **Colour.** Each take gets the next colour from the Loud Kid Sunset accents, in the order yellow, pink, violet, tangerine (owner kept these defaults, 11 Dec 2026). Any lane's colour can be changed by clicking its colour swatch in the lane header or from the right-click menu, and comp segments show the colour of the take they play. Matching colours across tracks recorded together is Phase 2 (Spec 1 already stores the pass id).
 - **Ratings filter.** "Show" at the bottom of the lanes picks All, 3 and up, 4 and up, or 5 only. It hides lanes from view; it never changes the comp or deletes anything (Spec 1).
 
 ## Swipe comping

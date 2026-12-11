@@ -16,6 +16,7 @@ The timeline is the centre of the one window (design plan, main surfaces): a rul
 | Track header | Name, colour, arm, mute, solo, monitor, input picker (arm, monitor and input together, per the design plan's interaction rules), instrument or insert summary |
 | Lanes | Clips, and for vocal tracks the comp and take lanes (Spec 8). Automation lanes arrive in Phase 2 |
 | Playhead | Follows playback; clicking the ruler moves it |
+| Sound browser | A panel on the left edge, open at launch (owner, 11 Dec 2026), foldable with its edge button. Phase 1 lists the starter kit, this song's audio files and the plug-ins; drag from it onto the grid or the timeline. Search by tag and sound-alike come with the full browser in Phase 2 |
 
 - **Track types** (Spec 1): Audio, Vocal, Instrument, Bus, Master. Bus and Master tracks have no lanes at Phase 1 and show in the mixer only.
 - **Adding tracks.** The "+" under the last track offers Instrument (Talent Show or a VST3 instrument), Audio, Vocal (same as "Add vocal booth", Spec 8) and Bus.

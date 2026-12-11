@@ -27,11 +27,15 @@ flowchart LR
 
 ## The channel strip
 
-The mixer sits in the bottom panel (swapping with the grid) or on a second screen (design plan). Each strip, top to bottom:
+The mixer sits in the bottom panel (swapping with the grid) or on a second screen (design plan).
+
+**Strip width and scrolling** (owner, 11 Dec 2026): strips are narrow (about 120 px, the master a little wider), with long names and plug-in names shortened and shown whole on hover. Track and bus strips scroll sideways; the Mix bus and Master stay pinned on the right, so the master meters are always in view.
+
+Each strip, top to bottom:
 
 | Part | Range and behaviour | Default |
 | --- | --- | --- |
-| Inserts | 8 slots. Click an empty slot for the built-ins and VST3 list (Spec 11). Drag to reorder. Each slot has bypass | Empty, except the defaults below |
+| Inserts | 8 slots, all always shown (owner, 11 Dec 2026). Click an empty slot for the built-ins and VST3 list (Spec 11). Drag to reorder. Each slot has bypass | Empty, except the defaults below |
 | Sends | Any number; 4 shown, the rest scroll. Level -inf to +6 dB, pre or post fader | None (cue send from Spec 8 where made) |
 | Pan | Mono tracks: constant-power pan, -3 dB at centre. Stereo tracks: balance | Centre |
 | Fader | -inf to +6 dB, double-click for 0 dB, Ctrl-drag for fine moves | 0 dB |
@@ -82,7 +86,7 @@ VStrip reports 1.5 ms of latency (72 samples at 48 kHz) even with its optional l
 
 Each has a default the build uses unless the owner changes it.
 
-- [ ] **Insert slots per strip.** Default: 8.
+- [x] **Insert slots per strip.** 8, all shown on every strip (owner, 11 Dec 2026).
 - [ ] **Pan law.** Default: constant power, -3 dB at centre, for mono tracks; balance for stereo tracks.
 - [ ] **Fader range.** Default: -inf to +6 dB.
 - [ ] **LKA chain on new songs.** Default: on, at each product's default settings, with a preference to turn it off.
