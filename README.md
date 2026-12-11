@@ -2,9 +2,11 @@
 
 LKA Campus ("Campus" for short) is the Loud Kid Audio DAW. It is free and open source under AGPLv3, and it pairs fast beat-making with full vocal tracking, comping, mixing and mastering, with the LKA plug-in chain built in.
 
-Status: Phase 0 (foundation). Specs come before code. The four Phase 0 specs are in [docs/specs](docs/specs/README.md) and are waiting for owner review. No code has been written yet.
+Status: Phase 1 (MVP alpha) has started. Phase 0 is done: the specs are approved ([docs/specs](docs/specs/README.md)) and the engine spike passed its gate on ASIO ([results](spike-results/campus-spike-results.md)).
 
-Next in Phase 0, after the specs are approved:
+What is in the repo:
 
-- An engine spike that proves low-latency recording and playback on Windows ([Spec 3](docs/specs/03-engine-threading.md) has the pass criteria).
-- Sharing LoudKidCore with the plug-in repo: [Spec 5](docs/specs/05-shared-code.md), `cmake/LoudKidAudio.cmake` and the `tools/lkc-smoke` check.
+- `model/`: the session model and session file format (Specs 1 and 2), the first Phase 1 piece. See [model/README.md](model/README.md).
+- `spike/`: the Phase 0 engine spike (Specs 3 and 4).
+- `cmake/LoudKidAudio.cmake` and `tools/lkc-smoke`: sharing LoudKidCore with the plug-in repo (Spec 5).
+- `tools/starter-kit`: the scripts that make the starter kit sounds (Spec 7).

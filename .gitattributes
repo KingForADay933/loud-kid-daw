@@ -1,2 +1,5 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+
+# Campus session files are compared byte for byte (model/tests/fixtures): never convert their line endings.
+*.campus -text

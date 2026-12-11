@@ -21,6 +21,7 @@
   "buildPresets": [
     { "name": "spike", "displayName": "Spike app (Release)", "configurePreset": "windows", "configuration": "Release", "targets": [ "CampusSpike" ] },
     { "name": "tests", "displayName": "Engine tests (Release)", "configurePreset": "windows", "configuration": "Release", "targets": [ "CampusEngineTests" ] },
+    { "name": "model-tests", "displayName": "Session model tests (Release)", "configurePreset": "windows", "configuration": "Release", "targets": [ "CampusModelTests" ] },
     { "name": "linux-all", "configurePreset": "linux", "configuration": "Release" }
   ]
 }

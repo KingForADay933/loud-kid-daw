@@ -1,0 +1,227 @@
+// LKA Campus session model: typed read access to the song tree (Spec 1). AGPLv3.
+//
+// Each class wraps one ValueTree node, so code outside the model never handles raw property
+// names. They are read-only views: every change goes through SongEditor (Editor.h), which
+// makes it an undoable command.
+#pragma once
+#include "Comp.h"
+#include "Schema.h"
+#include "TempoMap.h"
+
+namespace campus
+{
+enum class TrackType { audio, vocal, instrument, bus, group, master };
+enum class BusKind   { none, plain, fx, cue, mix };
+enum class LockMode  { beat, time };
+enum class ClipKind  { audio, pattern };
+enum class RowKind   { hit, note };
+enum class PlayMode  { pattern, song };
+
+juce::String toString (TrackType);
+juce::String toString (BusKind);
+juce::String toString (LockMode);
+juce::String toString (ClipKind);
+juce::String toString (RowKind);
+juce::String toString (PlayMode);
+TrackType trackTypeFrom (const juce::String&);
+BusKind   busKindFrom (const juce::String&);
+LockMode  lockModeFrom (const juce::String&);
+ClipKind  clipKindFrom (const juce::String&);
+RowKind   rowKindFrom (const juce::String&);
+PlayMode  playModeFrom (const juce::String&);
+
+/** Loud Kid Sunset accents, in the order takes are coloured (Spec 8). */
+namespace Colours
+{
+    inline const juce::StringArray accents { "#FFD23F", "#FF4F9A", "#9B6BFF", "#FF8A3D" };
+}
+
+/** Insert type names for the built-ins (Spec 2: "lka.<product>"). */
+namespace InsertType
+{
+    inline constexpr const char* vstrip     = "lka.vstrip";
+    inline constexpr const char* assembly   = "lka.assembly";
+    inline constexpr const char* honorRoll  = "lka.honorroll";
+    inline constexpr const char* talentShow = "lka.talentshow";
+    inline constexpr const char* vst3       = "vst3";
+}
+
+inline constexpr int insertSlotsPerStrip = 8; // Spec 10
+
+struct Node
+{
+    juce::ValueTree state;
+    Node() = default;
+    explicit Node (juce::ValueTree t) : state (std::move (t)) {}
+    bool isValid() const { return state.isValid(); }
+    juce::String getId() const { return state[P::id].toString(); }
+    juce::String getName() const { return state[P::name].toString(); }
+    juce::String getColour() const { return state[P::color].toString(); }
+    bool operator== (const Node& o) const { return state == o.state; }
+};
+
+struct AudioFile : Node
+{
+    using Node::Node;
+    juce::String getFile() const { return state[P::file]; }          // relative to the song folder
+    juce::String getHash() const { return state[P::hash]; }
+    int getChannels() const { return state[P::channels]; }
+    juce::int64 getLength() const { return state[P::length]; }       // samples
+    bool isMissing() const { return state[P::missing]; }
+};
+
+struct Note : Node
+{
+    using Node::Node;
+    juce::String getRow() const { return state[P::row]; }
+    juce::int64 getTick() const { return state[P::tick]; }
+    juce::int64 getLengthTicks() const { return state[P::lengthTicks]; }
+    int getVelocity() const { return state[P::velocity]; }
+    bool hasNote() const { return state.hasProperty (P::note); }
+    int getNote() const { return state[P::note]; }
+    bool getSlide() const { return state[P::slide]; }
+};
+
+struct Pattern : Node
+{
+    using Node::Node;
+    juce::String getTrackId() const { return state[P::track]; }
+    juce::int64 getLengthTicks() const { return state[P::lengthTicks]; }
+    juce::int64 getStepTicks() const { return state[P::stepTicks]; }
+    double getSwing() const { return state[P::swing]; }
+    std::vector<Note> getNotes() const;
+};
+
+struct Row : Node
+{
+    using Node::Node;
+    RowKind getKind() const { return rowKindFrom (state[P::kind]); }
+    juce::String getTarget() const { return state[P::target]; }      // Talent Show pad name, e.g. "A1"
+    int getRoot() const { return state[P::root]; }                   // MIDI note
+};
+
+struct Fade : Node
+{
+    using Node::Node;
+    juce::int64 getLength() const { return state[P::length]; }
+    double getCurve() const { return state[P::curve]; }
+    double getCrossover() const { return state[P::crossover]; }
+    bool isManual() const { return state[P::manual]; }
+};
+
+struct Clip : Node
+{
+    using Node::Node;
+    ClipKind getKind() const { return clipKindFrom (state[P::kind]); }
+    LockMode getLock() const { return lockModeFrom (state[P::lock]); }
+    /** Ticks when beat-locked, samples when time-locked. */
+    juce::int64 getStart() const { return state[P::start]; }
+    /** Audio clips: samples. Pattern clips: ticks. */
+    juce::int64 getLength() const { return state[P::length]; }
+    juce::int64 getOffset() const { return state[P::offset]; }
+    /** An audio-pool id or a pattern id. */
+    juce::String getSource() const { return state[P::source]; }
+    double getGainDb() const { return state[P::gain]; }
+    bool isMuted() const { return state[P::muted]; }
+    Fade getFadeIn() const { return Fade (state.getChildWithName (NodeType::FadeIn)); }
+    Fade getFadeOut() const { return Fade (state.getChildWithName (NodeType::FadeOut)); }
+    /** Start in samples, whatever the lock mode. */
+    juce::int64 getStartSamples (const TempoMap&) const;
+};
+
+struct Lane : Node
+{
+    using Node::Node;
+    std::vector<Clip> getClips() const;
+};
+
+struct Take : Node
+{
+    using Node::Node;
+    juce::String getAudioId() const { return state[P::audio]; }
+    juce::String getPassId() const { return state[P::pass]; }
+    juce::int64 getStart() const { return state[P::start]; }        // samples, time-locked
+    juce::int64 getOffset() const { return state[P::offset]; }      // into the audio file
+    juce::int64 getLength() const { return state[P::length]; }
+    int getRating() const { return state[P::rating]; }              // 0 = unrated, 1 to 5
+};
+
+struct Insert : Node
+{
+    using Node::Node;
+    juce::String getType() const { return state[P::type]; }
+    bool isBuiltIn() const { return getType().startsWith ("lka."); }
+    int getSlot() const { return state[P::slot]; }
+    bool isBypassed() const { return state[P::bypass]; }
+    int getStateVersion() const { return state[P::stateVersion]; }
+    /** LoudKidCore parameter id -> value, for built-ins. */
+    juce::var getParams() const { return state[P::params]; }
+    juce::var getExtra() const { return state[P::extra]; }
+};
+
+struct Send : Node
+{
+    using Node::Node;
+    juce::String getTarget() const { return state[P::target]; }
+    double getLevelDb() const { return state[P::level]; }
+    bool isPreFader() const { return state[P::preFader]; }
+    bool isSidechainOnly() const { return state[P::sidechainOnly]; }
+};
+
+struct Strip : Node
+{
+    using Node::Node;
+    double getFaderDb() const { return state[P::fader]; }
+    double getPan() const { return state[P::pan]; }
+    std::vector<Insert> getInserts() const;
+    Insert getInsertInSlot (int slot) const;
+    std::vector<Send> getSends() const;
+};
+
+struct Track : Node
+{
+    using Node::Node;
+    TrackType getType() const { return trackTypeFrom (state[P::type]); }
+    BusKind getBusKind() const { return busKindFrom (state[P::busKind]); }
+    juce::String getGroupId() const { return state[P::group].toString(); }
+    juce::String getOutput() const { return state[P::output].toString(); }
+    bool isMuted() const { return state[P::mute]; }
+    bool isSoloed() const { return state[P::solo]; }
+    bool isArmed() const { return state[P::armed]; }
+    Insert getInstrument() const { return Insert (state.getChildWithName (NodeType::Instrument)); }
+    std::vector<Row> getRows() const;
+    std::vector<Lane> getLanes() const;
+    std::vector<Take> getTakes() const;
+    std::vector<CompSegment> getComp() const;
+    Strip getStrip() const { return Strip (state.getChildWithName (NodeType::Strip)); }
+    bool isBus() const { auto t = getType(); return t == TrackType::bus || t == TrackType::group || t == TrackType::master; }
+};
+
+struct Song : Node
+{
+    using Node::Node;
+    int getSampleRate() const { return state[P::sampleRate]; }
+    double getBpm() const;
+    juce::String getKeyRoot() const;
+    juce::String getKeyScale() const;
+    bool isPatternLinkOn() const { return state[P::patternLink]; }
+    PlayMode getPlayMode() const { return playModeFrom (state[P::playMode]); }
+    TempoMap getTempoMap() const { return TempoMap::fromSong (state); }
+
+    std::vector<Track> getTracks() const;
+    std::vector<Pattern> getPatterns() const;
+    std::vector<AudioFile> getAudioFiles() const;
+    Track getMixBus() const;
+    Track getMaster() const;
+    std::vector<Track> getFxBuses() const;
+
+    Track findTrack (const juce::String& id) const;
+    Pattern findPattern (const juce::String& id) const;
+    AudioFile findAudioFile (const juce::String& id) const;
+    /** Any object with this id anywhere in the song, or an invalid tree. */
+    juce::ValueTree findById (const juce::String& id) const;
+};
+
+/** Every child of a list container, or an empty list when the container is absent. */
+std::vector<juce::ValueTree> listItems (const juce::ValueTree& parent, const juce::Identifier& listKey);
+} // namespace campus
