@@ -170,6 +170,7 @@ static void testFileFormat()
     if (fixture.existsAsFile())
     {
         const auto ft = fixture.loadFileAsString();
+        expect (! ft.containsChar ('\r'), "fixture has Unix line endings (if not, Git converted it: see .gitattributes)");
         auto f = SessionJson::read (ft);
         expect (f.result.wasOk() && f.fileVersion == 1, "fixture v1 loads");
         expect (SessionJson::write (f.song, f.savedBy) == ft, "fixture v1 re-saves byte for byte");
@@ -498,7 +499,7 @@ static void testSongFolder()
     expect (folderFile.findChildFiles (juce::File::findFiles, false, "*").size() == 1, "no temp file left behind");
     juce::MemoryBlock raw;
     session.loadFileAsData (raw);
-    expect (raw.getSize() > 3 && ! (raw[0] == (char) 0xEF && raw[1] == (char) 0xBB), "no byte-order mark");
+    expect (raw.getSize() > 3 && ! ((juce::uint8) raw[0] == 0xEF && (juce::uint8) raw[1] == 0xBB), "no byte-order mark");
 
     auto reverb = trackNamed (doc->getSong(), "Reverb").getStrip().getInsertInSlot (0);
     const auto stateFile = folderFile.getChildFile (reverb.state[P::stateFile].toString());
