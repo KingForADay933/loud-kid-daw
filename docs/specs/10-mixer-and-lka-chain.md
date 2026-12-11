@@ -13,7 +13,7 @@ flowchart LR
     V["Vocal tracks<br/>VStrip"] --> MB
     K["Instrument tracks<br/>(Talent Show, VST3)"] --> MB
     A["Audio tracks"] --> MB
-    FX["User buses<br/>(reverb, delay...)"] --> MB
+    FX["FX buses and groups<br/>(reverb, delay, drum group...)"] --> MB
     MB["Mix bus<br/>Assembly"] --> M["Master<br/>Honor Roll"]
     M --> OUT["Main outputs"]
     V & K & A -. "pre-fader cue sends<br/>(only with a 2nd output pair)" .-> CUE["Cue bus"] --> HP["Headphone outputs"]
@@ -21,9 +21,12 @@ flowchart LR
 
 - **Every new track gets a strip** routed to the mix bus, named and coloured like its track. There is no unrouted state.
 - **The mix bus and master always exist** (Spec 1). The mix bus can be routed around (a track's output set straight to the master) but not deleted.
-- **User buses.** "Add bus" makes a bus routed to the mix bus; any strip can send to it. A bus can feed another bus; the mixer refuses a route that would make a loop.
-- **Kit strips.** A Talent Show kit is one strip until "Split kit to strips" (Spec 7) adds one strip per active group output, grouped under the kit's strip.
-- **Cue bus** only when "Add vocal booth" made one (Spec 8).
+- **Three kinds of bus,** all routed to the mix bus when made. A bus can feed another bus; the mixer refuses a route that would make a loop.
+    - **FX bus** ("Add FX bus"): for shared effects such as a reverb or delay. Making one puts a send knob for it on every strip, existing and future, at -inf dB, labelled with the bus's letter and name (A Reverb, B Delay...). Turning the knob is the whole job (owner adopted Ableton's return tracks, 11 Dec 2026, behavior study S1). Pre or post fader is set on the bus (default post) and can be flipped on one send. Sends between FX buses are off until turned on in the bus's menu, to prevent feedback. New songs start with no FX buses until Campus ships its own reverb and delay.
+    - **Group** (Ctrl+G on selected tracks, Spec 9): a folder track whose strip is the bus its tracks feed (S3).
+    - **Bus** ("Add bus"): a plain bus that strips can be routed to by output or by a send made in the routing view. It adds no knobs anywhere.
+- **Kit strips.** A Talent Show kit is one strip until "Split kit to strips" (Spec 7) adds one strip per active group output, in a Group whose strip is the kit's strip.
+- **Cue bus** only when "Add vocal booth" made one (Spec 8). It is an FX bus whose sends default to pre-fader and whose output is the headphone pair.
 
 ## The channel strip
 
@@ -36,7 +39,7 @@ Each strip, top to bottom:
 | Part | Range and behaviour | Default |
 | --- | --- | --- |
 | Inserts | 8 slots, all always shown (owner, 11 Dec 2026). Click an empty slot for the built-ins and VST3 list (Spec 11). Drag to reorder. Each slot has bypass | Empty, except the defaults below |
-| Sends | Any number; 4 shown, the rest scroll. Level -inf to +6 dB, pre or post fader | None (cue send from Spec 8 where made) |
+| Sends | One knob per FX bus, made automatically, plus any sends made in the routing view; 4 shown, the rest scroll. Level -inf to +6 dB, pre or post fader. The same knobs show in the track header (Spec 9) | One per FX bus, at -inf dB |
 | Pan | Mono tracks: constant-power pan, -3 dB at centre. Stereo tracks: balance | Centre |
 | Fader | -inf to +6 dB, double-click for 0 dB, Ctrl-drag for fine moves | 0 dB |
 | Meter | Peak with 2 s hold, plus RMS. Clip light at 0 dBFS, click to reset | Shown |
@@ -46,6 +49,25 @@ Each strip, top to bottom:
 - Fader, pan, mute, solo and send levels move without rebuilding the graph (Spec 3); adding or moving an insert or send rebuilds it.
 - **Master meters.** The master strip adds LoudKidCore's loudness (momentary, short-term, integrated LUFS) and true-peak meters, fed by Spec 3's meter taps. They read the signal after Honor Roll, so they show what export will produce.
 - **Bypass keeps timing.** A bypassed insert still delays its dry signal by its reported latency, so bypassing Honor Roll does not shift the song against anything, and toggling bypass never rebuilds the graph.
+
+## Routing view
+
+Routing is shown, not hidden in menus: selecting a strip draws its cables (owner adopted FL Studio's mixer routing, 11 Dec 2026, behavior study S2).
+
+| What is drawn | Meaning |
+| --- | --- |
+| Solid cable from the selected strip | Its output and each send, brighter when the level is higher |
+| Dimmer cable into the selected strip | A strip that feeds it |
+| Dashed cable | A sidechain feed |
+| Small arrow on another strip | The selected strip may send there. Strips that would make a loop show no arrow |
+
+- **Click an arrow** to add a send to that strip at 0 dB. **Ctrl-click** it to make that strip the output instead. **Right-click** it for "Sidechain to this".
+- **Hovering a send knob** lights its cable, in the mixer or in a track header.
+- With the mixer closed, the selected track's cables show as thin lines beside the track headers.
+
+### Sidechain
+
+A sidechain send carries audio to a plug-in's sidechain input without being heard on that bus. "Sidechain to this" makes a send marked sidechain-only and offers the target strip's inserts that have a sidechain input: built-ins that support one, and VST3 plug-ins with a sidechain bus (Spec 11). The source still plays through its own output. A plug-in's sidechain picker lists every strip, so it can also be set from the plug-in side.
 
 ## Finished by default
 
@@ -94,3 +116,7 @@ Each has a default the build uses unless the owner changes it.
 - [ ] **Built-in editors.** Default: the plug-ins' own editors, unchanged, in Campus windows.
 - [ ] **Symbol-clash fix.** Default: move `productSettingsName()` and `createPluginFilter()` into a `PluginEntry.cpp` per plug-in, as its own plug-in-repo PR with render proof, before the first Campus build that links them.
 - [ ] **VStrip live switch.** Default: VStrip skips its limiter's lookahead while monitoring inside Campus, so the singer hears VStrip with 0 added latency.
+- [x] **Sends.** An FX bus puts a send knob on every strip automatically; the cue bus is an FX bus defaulting to pre-fader (owner, 11 Dec 2026).
+- [x] **Routing view.** Selecting a strip draws its cables; arrows make sends; right-click makes a sidechain (owner, 11 Dec 2026).
+- [x] **Groups.** Ctrl+G makes a group track that is also a bus (owner, 11 Dec 2026).
+- [ ] **FX buses in new songs.** Default: none until Campus has its own reverb and delay, then two (Reverb and Delay).

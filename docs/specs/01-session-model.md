@@ -16,7 +16,7 @@ Three rules hold everywhere:
 
 ## Objects
 
-A song has fourteen object types. Pools at song level (patterns, audio files) hold shared things once; tracks point into them by id.
+A song has fifteen object types. Pools at song level (patterns, audio files) hold shared things once; tracks point into them by id.
 
 | Object | Parent | Holds | First phase |
 | --- | --- | --- | --- |
@@ -24,18 +24,19 @@ A song has fourteen object types. Pools at song level (patterns, audio files) ho
 | Tempo map | Song | Ordered tempo points (bar position, BPM). One point at MVP | 1 |
 | Song key | Song | Root note and scale. Read by the step grid, piano roll and VPitch | 1 |
 | Audio file | Song's audio pool | File name in the song folder, content hash, sample rate, channels, length in samples | 1 |
-| Pattern | Song's pattern pool | Name, length in steps or bars, rows (sound + steps) and notes, colour | 1 |
-| Track | Song | Type (Audio, Vocal, Instrument, Bus, Master), name, colour, input, output, arm, monitor, mute, solo, lanes, mixer strip | 1 |
+| Pattern | Song's pattern pool | Name, owner track id, length in bars, notes per row, colour. Its clips stay on its owner track (Spec 6) | 1 |
+| Track | Song | Type (Audio, Vocal, Instrument, Bus, Group, Master), name, colour, parent group id, input, output, arm, monitor, mute, solo, lanes, mixer strip | 1 |
 | Lane | Track | Clips in time order. Vocal tracks have one comp lane plus one take lane per pass | 1 |
-| Clip | Lane | Kind (audio or pattern), start, length, source reference, offset into source, gain, fades, lock mode | 1 |
+| Clip | Lane | Kind (audio or pattern), start, length, source reference, offset into source, gain, fades (length, curve, crossover), lock mode | 1 |
 | Take | Vocal track | One recorded pass: audio-file id, pass id, rating 1 to 5, colour, created time | 1 |
 | Comp | Vocal track's comp lane | Ordered segments, each a time range pointing at one take | 1 |
 | Mixer strip | Track | Fader, pan, insert slots, sends, meter taps | 1 |
 | Insert slot | Mixer strip | Processor type (LKA built-in or VST3), its state, bypass, enabled | 1 |
-| Send | Mixer strip | Target bus id, level, pre or post fader. Cue sends are sends marked as cue | 1 |
-| Automation lane | Track | Parameter id (LoudKidCore prefixed id or VST3 parameter), points, curve shapes | 2 |
+| Send | Mixer strip | Target bus id, level, pre or post fader, sidechain-only flag. Every strip gets one send per FX bus automatically (Spec 10); the cue bus is an FX bus that defaults to pre-fader | 1 |
+| Automation lane | Track | Parameter id (LoudKidCore prefixed id or VST3 parameter), points, curve shapes, automation clips | 2 |
+| Automation clip | Automation lane | Start, length, a shape (points with curves), optional LFO settings, link id when linked (Spec 18) | 2 |
 
-The master track always exists and cannot be deleted. A new song also has one mix bus with Assembly and a master with Honor Roll, per the "finished by default" principle. Pitch and timing maps for inline VPitch hang off the clip in Phase 2 and are left out here on purpose.
+A Group track is a folder and a bus at once: tracks inside it fold under its header and their output runs through its strip (owner adopted Ableton-style groups, 11 Dec 2026, behavior study S3). The master track always exists and cannot be deleted. A new song also has one mix bus with Assembly and a master with Honor Roll, per the "finished by default" principle. Pitch and timing maps for inline VPitch hang off the clip in Phase 2 and are left out here on purpose.
 
 ## Time and identity
 

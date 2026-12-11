@@ -34,9 +34,11 @@ Clip gain (Spec 17) is not automation: it lives on the clip and moves with it.
 | Drag a point | Moves it, snapped in time (Spec 9 snap); Alt for no snap |
 | Alt-click a point | Deletes it |
 | Drag a line between two points up or down | Moves both points together |
-| Alt-drag a line | Bends it into a curve |
+| Drag the curve dot in the middle of a segment up or down | Bends it into a curve. The same dot as on fades (Spec 9) and the clip gain line (Spec 17); owner adopted, 11 Dec 2026, behavior study A2 |
+| Alt-drag with the Draw tool (Spec 9) | Draws freehand, one point per snap step |
 | Select a range (upper half of the lane) then drag inside it | Moves the whole range up or down, adding points at the edges |
-| Right-click a range | Clear, or draw a shape across it: ramp up, ramp down, hold, sine, square, at the snap value |
+| Right-click a range | Clear, make an automation clip, set Repeat as LFO, or draw a shape across it: ramp up, ramp down, hold, stairs, pulse, sine, square, at the snap value |
+| Right-click a segment | Its shape: Linear, Smooth, Hold, Stairs, Pulse, Sine |
 
 - A new lane starts flat at the parameter's current value.
 - Points are beat-locked (Spec 1: ticks, 960 per quarter note), so automation follows tempo with the music.
@@ -59,6 +61,20 @@ Pro Tools' modes, per lane, picked in the lane header or in the track's mixer st
 - **Suspend.** An "Automation" switch in the transport bar turns all automation playback off for the song (Pro Tools' "Suspend"), without changing any lane.
 - **Thinning.** A written pass is thinned to the fewest points within 0.5 dB (or 1 % of range) of what was played.
 
+## Automation clips
+
+A move made once can be reused, as with FL Studio's automation clips (owner adopted, 11 Dec 2026, behavior study A1).
+
+- **Making one.** Select a range on a lane and pick "Make clip" from its right-click menu. The points in the range become an automation clip: a coloured block in the lane with the shape drawn inside it.
+- **Using it.** Clips move with the timeline tools (Spec 9), copy with Ctrl+D or Shift-drag, and follow the pattern link toggle (Spec 1): copies are independent by default and share one shape when the toggle is on, with the link mark. "Make unique" splits a linked copy off.
+- **Where clips and points meet.** Inside a clip, the clip's shape drives the parameter. Outside clips, the lane's points do, exactly as above.
+- **Writing never goes into a clip.** Touch, Latch and Write passes write lane points; over a clip they write nothing and the clip's edge flashes. So a vocal ride and a reusable sweep never fight.
+- **Repeat as LFO.** A clip or range can be set to repeat as an LFO: rate in note values (1/1 to 1/32, triplets and dotted), shape (sine, triangle, square, saw, random steps), depth and phase. The drawn shape stays underneath and returns when LFO is turned off.
+
+## Keep last move
+
+While playing in Read, Campus remembers the last move made on each control even though nothing is written. If it sounded right, **Keep last move** (right-click the control, or Ctrl+Alt+K) writes that move into the lane as one undo step (owner adopted Ableton Live 13's Capture Automation idea, 11 Dec 2026, behavior study A3). Only the latest move per control is kept, and it is forgotten when the song closes. It is the automation side of Spec 19's capture buffer.
+
 ## Automation follows edits
 
 The Edit menu has "Automation follows edits", on by default: moving, copying, duplicating, deleting, Insert time or Delete time on clips (Spec 9) does the same to the automation under them on that track. Turned off, automation stays put while clips move.
@@ -72,7 +88,7 @@ The Edit menu has "Automation follows edits", on by default: moving, copying, du
 
 ## What is saved
 
-Each track gains an `automation` array: one entry per lane with the parameter id, the insert id when it belongs to an insert, the mode, and points as `[tick, value]` pairs with an optional curve amount (Spec 2's whole-number positions; values rounded as Spec 2 rounds levels). The "Automation follows edits" switch and the Suspend switch are saved with the song.
+Each track gains an `automation` array: one entry per lane with the parameter id, the insert id when it belongs to an insert, the mode, and points as `[tick, value]` pairs with an optional curve amount (Spec 2's whole-number positions; values rounded as Spec 2 rounds levels). Each lane also has a `clips` array: start and length in ticks, the shape's points, LFO settings when on, and a `link` id shared by linked copies. The "Automation follows edits" switch and the Suspend switch are saved with the song.
 
 ## Open questions
 
@@ -85,3 +101,5 @@ Numbers run on from Spec 17.
 - [ ] **36. Bus and Master rows.** Default: shown at the bottom of the timeline, folded, so they can hold automation.
 - [ ] **37. Thinning.** Default: within 0.5 dB, or 1 % of the parameter's range.
 - [ ] **38. No automation inside patterns.** Default: automation lives on tracks only in Phase 2, not per pattern.
+- [x] **Automation clips, curve dot, shapes and LFO, Keep last move.** Adopted from the behavior study (owner, 11 Dec 2026).
+- [ ] **Keep last move key.** Default: Ctrl+Alt+K. To check it is free in the owner's Pro Tools layout.

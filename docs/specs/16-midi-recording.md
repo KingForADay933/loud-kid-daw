@@ -12,8 +12,8 @@ Recording into patterns keeps Campus's one rule for beats: notes live in pattern
 
 | Mode | Press record (Ctrl+Space, Spec 8) | Result |
 | --- | --- | --- |
-| Pattern | The current pattern loops from its start after the count-in | Notes go into the current pattern. Each loop cycle adds to what is there (overdub) |
-| Song, armed Instrument track | Records over the timeline like an audio pass: selection, punch or on the fly (Spec 4) | A new pattern clip over the recorded range, holding a new pattern. Passes longer than 8 bars (Spec 6's longest pattern) become consecutive 8-bar patterns, named "Keys rec 1", "Keys rec 2"... |
+| Pattern | Every track's current pattern loops together from its start after the count-in (Spec 6) | Notes go into the armed track's current pattern. Each loop cycle adds to what is there (overdub) |
+| Song, armed Instrument track | Records over the timeline like an audio pass: selection, punch or on the fly (Spec 4) | A new pattern clip over the recorded range, holding a new pattern. The pattern belongs to that track (Spec 6). Passes longer than 16 bars (Spec 6's longest pattern) become consecutive 16-bar patterns, named "Keys rec 1", "Keys rec 2"... |
 
 ### Which row a note lands on
 
@@ -59,7 +59,7 @@ Numbers run on from Spec 15.
 - [ ] **19. One undo step per loop cycle.** Default: yes.
 - [ ] **20. Input quantize.** Default: off; notes are kept exactly as played.
 - [ ] **21. Pattern mode count-in.** Default: always 1 bar, even with the metronome off.
-- [ ] **22. Long Song mode passes.** Default: split into consecutive 8-bar patterns.
+- [ ] **22. Long Song mode passes.** Default: split into consecutive 16-bar patterns.
 - [ ] **23. Sustain pedal.** Default: becomes note lengths; no pedal data kept.
 - [ ] **24. Bend and mod wheel.** Default: played live, not recorded, in Phase 2.
 - [ ] **25. Step input.** Default: not in Phase 2.

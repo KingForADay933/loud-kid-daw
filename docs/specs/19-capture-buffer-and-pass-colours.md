@@ -47,6 +47,10 @@ Comping several tracks together (one swipe choosing the same pass on the lead an
 
 Nothing new for captures: a captured take is a normal take and audio file. A take's `colour` key (Spec 2) moves to the pass: the song gains a `passes` list of `{ id, number, colour }`, and a take keeps its own `colour` only when it was recoloured with Alt. The capture preferences are per-user, not song data. `formatVersion` goes up by one.
 
+## Automation
+
+Control moves made while playing in Read are kept the same way, one per control, and written with Keep last move (Spec 18).
+
 ## Open questions
 
 Numbers run on from Spec 18.

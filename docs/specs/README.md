@@ -18,12 +18,14 @@ Also: [name check](../name-check.md) for "Campus".
 
 Phase 1 is the smallest app in which one person makes a beat, tracks and comps a vocal over it, and exports a mastered song. Its gate is one full song made in Campus alone. These specs build on Specs 1 to 5 and change nothing in them, except two small additions noted in their own text: an `Exports/` folder in the song folder (Spec 12) and a "live" switch for VStrip (Spec 10).
 
+On 11 Dec 2026 the owner chose which behaviors Campus takes from FL Studio, Ableton, Pro Tools and LMMS (the behavior study). Those picks revised Specs 1, 4, 6, 8, 9, 10, 11, 13, 16, 17, 18, 19 and 21; each change names its study item (R1, M2, T4...).
+
 | Spec | Covers |
 | --- | --- |
 | [6. Step grid and patterns](06-step-grid-and-patterns.md) | The grid open on launch, hit rows and note rows, the pattern pool, pattern clips, Pattern / Song mode |
 | [7. Talent Show as the built-in instrument](07-talent-show-instrument.md) | Pad sources and chromatic pads, how Campus drives Talent Show, the clean-room starter kit and its licence |
 | [8. Vocal booth, take lanes and comping](08-vocal-booth-takes-comping.md) | "Add vocal booth" (and the 2-output case), recording controls and metronome, take lanes, ratings, swipe comping |
-| [9. Arrangement and the smart cursor](09-arrangement-smart-cursor.md) | Timeline layout, the smart cursor's zones, edit commands, snap |
+| [9. Arrangement, timeline tools and navigation](09-arrangement-smart-cursor.md) | Timeline layout, FL-style tools with the smart cursor as one, edit commands and keymap, navigation, fades and overlap crossfades, snap |
 | [10. Mixer and the built-in LKA chain](10-mixer-and-lka-chain.md) | Auto routing, the channel strip, VStrip / Assembly / Honor Roll by default, compiling the plug-ins in, symbol clashes |
 | [11. VST3 hosting](11-vst3-hosting.md) | Scanning in a helper process, loading and running VST3s, misbehaving plug-ins |
 | [12. WAV export](12-wav-export.md) | The export panel, offline render, tails and dither, the loudness report |
