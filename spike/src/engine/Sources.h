@@ -71,6 +71,19 @@ private:
     float gain;
 };
 
+/** A steady sine tone, the same at any position. Smooth, so a click on top of it is easy to hear. */
+class ToneSource : public Source
+{
+public:
+    ToneSource (double hz, float g, double sampleRate) : freq (hz), gain (g), rate (sampleRate) {}
+    int render (float* const* ch, int numChannels, int n, int64_t pos, bool playing) noexcept override;
+
+private:
+    double freq;
+    float gain;
+    double rate;
+};
+
 /** Deterministic noise, the same at any position, for null tests without disk. */
 class NoiseSource : public Source
 {

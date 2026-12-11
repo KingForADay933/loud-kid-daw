@@ -621,7 +621,23 @@ public:
     {
         startResult();
         if (! requireDevice (false)) return;
-        if (! buildPlaybackScene (8)) return;
+        if (clips().size() < 16)
+        {
+            fail ("Test clips for " + juce::String ((int) dev.sampleRate) + " Hz are missing. Press \"Prepare test clips\" first.");
+            return;
+        }
+        // Eight steady tones (a C major chord over three octaves) through EQ+comp and the
+        // master chain. They are smooth, so a click, pop or skip stands out; the beat clips
+        // were full of sharp hits that hid one.
+        core.scene.stop();
+        core.scene.clear();
+        core.scene.setMaster ({ std::make_shared<BusGlueStandIn>(), std::make_shared<MasterStandIn>() });
+        const double tones[] = { 130.81, 196.00, 261.63, 329.63, 392.00, 523.25, 659.25, 783.99 };
+        for (int i = 0; i < 8; ++i)
+            core.scene.addSourceTrack (std::make_shared<ToneSource> (tones[i], 0.06f, dev.sampleRate),
+                                       { std::make_shared<EqCompStandIn>() }, 1.0f,
+                                       juce::jmap ((float) i, 0.0f, 7.0f, -0.6f, 0.6f));
+        commitAndMark();
         nextPhase (0);
     }
 
@@ -646,7 +662,7 @@ public:
                 sampleCpu();
                 const double t = elapsed();
                 progress = "Adding and removing a silent track every 0.5 s: " + fmtTime (t) + " of " + fmtTime (length)
-                           + ". Listen: the 8 tracks should play on without any click or skip.";
+                           + ". Listen: the steady chord should never click, pop or skip.";
                 if (memAtWarm == 0 && t > 20.0) memAtWarm = sys::privateMemoryBytes();
                 if (t >= nextToggle)
                 {
@@ -700,7 +716,7 @@ private:
         result.metric ("Graphs built / swapped in", juce::String ((juce::int64) built) + " / "
                                                     + juce::String ((juce::int64) (core.engine.stats.graphSwaps.load() - startCounters.swaps)));
         result.metric ("Graphs still alive", juce::String (CompiledGraph::live.load()));
-        result.metric ("Clip streams alive (8 expected)", juce::String (ClipStream::live.load()));
+        result.metric ("Clip streams alive (0 expected)", juce::String (ClipStream::live.load()));
         result.metric ("Private memory at 20 s / end", juce::String ((double) memAtWarm / 1048576.0, 1) + " MB / "
                                                        + juce::String ((double) memEnd / 1048576.0, 1) + " MB (" + juce::String (growthMb, 2) + " MB)");
         const bool memFlat = memAtWarm > 0 && growthMb < 2.0;
@@ -712,7 +728,7 @@ private:
                                + (! freed ? "Old graphs were not freed." : ""));
             return;
         }
-        needAnswer ("Did the 8 steady tracks ever click, pop or skip? (The swapped track is silent.)",
+        needAnswer ("Did the steady chord ever click, pop or skip? (The swapped track is silent.)",
                     "No dropouts, memory flat (" + juce::String (growthMb, 2) + " MB), " + juce::String (cycles) + " swaps. Waiting for your listening answer.");
     }
 

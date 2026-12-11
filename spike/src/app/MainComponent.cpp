@@ -84,7 +84,7 @@ MainComponent::MainComponent()
         core.device->manager().setAudioDeviceSetup (setup, true);
     }
     autorunMode = juce::SystemStats::getEnvironmentVariable ("CAMPUS_SPIKE_AUTORUN", {});
-    if (autorunMode == "quick" || autorunMode == "crash" || autorunMode == "report")
+    if (autorunMode == "quick" || autorunMode == "crash" || autorunMode == "report" || autorunMode == "swap")
         autorunStage = 0;
 
     setSize (1180, 820);
@@ -170,7 +170,8 @@ void MainComponent::autorunTick()
             }
             else if (! core.media.generating() && ! core.media.clipsFor (info.sampleRate).isEmpty())
             {
-                if (autorunMode == "crash") runner.start (CheckId::crashSafety, false);
+                if (autorunMode == "crash")     runner.start (CheckId::crashSafety, false);
+                else if (autorunMode == "swap") runner.start (CheckId::graphSwap, false);
                 else                        runner.runAll (false);
                 autorunStage = 2;
             }

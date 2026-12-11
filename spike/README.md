@@ -75,7 +75,7 @@ The raw state (`results-state.json`), the clips and the takes stay in `Documents
 | --- | --- | --- |
 | Delay compensation | A clip through a node that only delays (857 samples, Honor Roll's latency) plus an inverted dry copy of the same clip | The sum is below -90 dBFS (you hear silence) |
 | Record placement | Chirps played on Out 2 through the Honor Roll stand-in, recorded back on In 2. An 8-chirp pass measures the loopback correction (L_cal); a 16-chirp pass checks it | Every chirp lands within 1 sample of where it was played, using Spec 4's shift (L_mix + L_out + L_in + L_cal) |
-| Graph swap | 8 clips playing; a silent track (still through EQ+comp) added or removed every 0.5 s, so any click you hear is the engine | No clicks heard, no dropouts or disk under-runs, memory growth under 2 MB, old graphs freed |
+| Graph swap | A steady 8-tone chord playing; a silent clip track (still streamed and through EQ+comp) added or removed every 0.5 s, so any click you hear is the engine | No clicks heard, no dropouts or disk under-runs, memory growth under 2 MB, old graphs freed |
 | Long playback | 16 stereo clips streaming from disk, each through EQ+comp, into the Assembly and Honor Roll stand-ins | 30 min with 0 dropouts and 0 disk under-runs |
 | Long recording | The same, while recording In 1 and In 2 | 30 min with 0 dropouts; both 32-bit float takes complete, readable, no gaps |
 | Crash safety | Recording, then the process is killed | The takes open in another app, missing at most the last 1 s |
