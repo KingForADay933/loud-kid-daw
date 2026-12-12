@@ -44,9 +44,7 @@ std::set<juce::String> usedAudioIds (const Song& song)
     std::set<juce::String> used;
     for (auto& t : song.getTracks())
     {
-        for (auto& take : t.getTakes())
-            used.insert (take.getAudioId());
-        for (auto& lane : t.getLanes())
+        for (auto& lane : t.getClipLanes()) // take lanes too
             for (auto& c : lane.getClips())
                 if (c.getKind() == ClipKind::audio)
                     used.insert (c.getSource());
@@ -123,8 +121,15 @@ juce::StringArray checkIntegrity (const Song& song)
         for (auto& take : t.getTakes())
         {
             takeIds.insert (take.getId());
-            if (! song.findAudioFile (take.getAudioId()).isValid())
-                problems.add ("Take " + take.getId() + " points at audio not in the pool.");
+            for (auto& c : take.getClips())
+            {
+                if (c.getKind() != ClipKind::audio)
+                    problems.add ("Take " + take.getId() + " holds a pattern clip.");
+                else if (! song.findAudioFile (c.getSource()).isValid())
+                    problems.add ("Take " + take.getId() + " points at audio not in the pool.");
+                if (c.getLock() != LockMode::time)
+                    problems.add ("Clip " + c.getId() + " on a take lane is not time-locked.");
+            }
         }
         const auto comp = t.getComp();
         if (! Comp::isValid (comp))

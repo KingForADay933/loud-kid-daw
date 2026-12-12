@@ -2,6 +2,7 @@
 // Run from CampusTimelineTests' main().
 #include "Editor.h"
 #include "NewSong.h"
+#include "TimelineEdits.h"
 #include "VocalLogic.h"
 #include <cstdio>
 
@@ -138,10 +139,74 @@ void testBoothAndRecord()
 }
 } // namespace
 
+void testTakeClips()
+{
+    std::printf ("Take lanes hold clips: split, move between takes, trim, delete, insert time (format 3)\n");
+    Rig r;
+    TimelineEditor edits (*r.doc);
+    const auto map = r.doc->getSong().getTempoMap();
+    auto clipsOf = [&] (int i) { return r.take (i).getClips(); };
+    // Comp after recording: T1 0-20000, T2 20000-40000, T3 40000-100000
+    const auto t3clip = clipsOf (2)[0].getId();
+    const auto splitTick = map.samplesToTicks (70000);
+    auto right = edits.splitClipsAt ({ t3clip }, splitTick);
+    check (right.size() == 1 && clipsOf (2).size() == 2, "Ctrl+E splits a take's clip into two clips on its lane");
+    auto comp = r.track().getComp();
+    check (comp.size() == 3 && comp[2].take == r.takes[2] && comp[2].end() == 100000, "both halves still play: the comp is unchanged");
+
+    // Drag the right half onto T1's lane, a bit later: it is still heard, from T1's lane.
+    const auto toTick = map.samplesToTicks (map.ticksToSamples (splitTick) + 4800);
+    check (edits.moveClips ({ { right[0], toTick, r.takes[0] } }).wasOk(), "move a split half to another take lane");
+    check (clipsOf (2).size() == 1 && clipsOf (0).size() == 2, "it now sits on T1's lane");
+    comp = r.track().getComp();
+    const int at = Comp::segmentAt (comp, 80000);
+    check (at >= 0 && comp[(size_t) at].take == r.takes[0], "the comp plays it from T1's lane at its new place");
+    const auto moved = Clip (r.doc->getSong().findById (right[0]));
+    check (moved.getStart() > 70000 && moved.getLock() == LockMode::time, "moved later, still time-locked");
+    check (clipsOf (0).size() == 2 && clipsOf (0)[0].getStart() < clipsOf (0)[1].getStart(), "clips on a take lane stay in time order");
+
+    // Undo puts it back in one step.
+    r.doc->undoLast();
+    check (clipsOf (2).size() == 2 && r.track().getComp().size() == 3, "one undo for the move and its comp change");
+
+    // Clicking a take lane in a gap between its clips does nothing there.
+    edits.trimEnd (clipsOf (2)[0].getId(), map.samplesToTicks (60000));
+    check (clickRange (r.track(), r.take (2), 65000).isEmpty(), "a click in a gap between a take's clips does nothing");
+
+    // Delete a range on the vocal track: the take clips in it go and the comp is silent there.
+    const auto a = map.samplesToTicks (10000), b = map.samplesToTicks (30000);
+    edits.deleteRange ({ a, b, { r.vox } });
+    comp = r.track().getComp();
+    const int mid = Comp::segmentAt (comp, 20000);
+    check (mid < 0 || comp[(size_t) mid].take.isEmpty(), "deleting a range silences the comp there");
+    check (! r.take (1).covers (map.ticksToSamples (a) + 10, map.ticksToSamples (b) - 10), "...and removes the take audio there");
+
+    // Insert time pushes the take clips and the comp together.
+    const auto before = r.track().getComp();
+    const auto bar = map.ticksPerBar();
+    edits.insertTime (0, bar);
+    const auto shift = map.ticksToSamples (bar);
+    const auto after = r.track().getComp();
+    check (! after.empty() && after.front().start == before.front().start + shift, "insert time moves the comp");
+    check (clipsOf (0)[0].getStart() == shift, "...and the take clips");
+    edits.deleteTime (0, bar);
+    check (r.track().getComp() == before, "delete time puts the comp back");
+
+    // Paste onto the vocal track: one new take lane that plays.
+    const auto n = r.track().getTakes().size();
+    auto cb = edits.copyToClipboard ({ clipsOf (0)[0].getId() });
+    auto pasted = edits.paste (cb, r.vox, map.samplesToTicks (500000));
+    check (pasted.size() == 1 && r.track().getTakes().size() == n + 1, "paste on a vocal track makes a take lane");
+    comp = r.track().getComp();
+    const int p = Comp::segmentAt (comp, map.ticksToSamples (map.samplesToTicks (500000)) + 100);
+    check (p >= 0 && comp[(size_t) p].take == r.track().getTakes().back().getId(), "...and the pasted clip plays");
+}
+
 int runVocalTests (int& checks, int& failures)
 {
     testLanes();
     testComping();
+    testTakeClips();
     testBoothAndRecord();
     checks += vchecks;
     failures += vfailures;

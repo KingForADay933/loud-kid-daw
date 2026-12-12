@@ -3,6 +3,58 @@
 
 namespace campus
 {
+namespace
+{
+juce::var fadeObject()
+{
+    auto* f = new juce::DynamicObject();
+    f->setProperty ("length", 0);
+    f->setProperty ("curve", 0.0);
+    f->setProperty ("crossover", 0.0);
+    f->setProperty ("manual", false);
+    return juce::var (f);
+}
+
+juce::Result takesToClips (juce::var& root)
+{
+    auto* tracks = root["song"]["tracks"].getArray();
+    if (tracks == nullptr) return juce::Result::ok();
+    for (auto& track : *tracks)
+    {
+        auto* takes = track["takes"].getArray();
+        if (takes == nullptr) continue;
+        for (auto& take : *takes)
+        {
+            auto* t = take.getDynamicObject();
+            if (t == nullptr) continue;
+            const auto id = t->getProperty ("id").toString();
+            juce::Array<juce::var> clips;
+            if (t->hasProperty ("audio") && (juce::int64) t->getProperty ("length") > 0)
+            {
+                auto* c = new juce::DynamicObject();
+                // The same id recordPass gives a take's first clip, so ids stay repeatable.
+                c->setProperty ("id", "clp_" + id.fromFirstOccurrenceOf ("_", false, false));
+                c->setProperty ("kind", "audio");
+                c->setProperty ("lock", "time");
+                c->setProperty ("start", t->getProperty ("start"));
+                c->setProperty ("length", t->getProperty ("length"));
+                c->setProperty ("source", t->getProperty ("audio"));
+                c->setProperty ("offset", t->getProperty ("offset"));
+                c->setProperty ("gain", 0.0);
+                c->setProperty ("muted", false);
+                c->setProperty ("fadeIn", fadeObject());
+                c->setProperty ("fadeOut", fadeObject());
+                clips.add (juce::var (c));
+            }
+            for (auto* key : { "audio", "start", "offset", "length" })
+                t->removeProperty (key);
+            t->setProperty ("clips", clips);
+        }
+    }
+    return juce::Result::ok();
+}
+} // namespace
+
 const std::vector<MigrationStep>& shippedMigrations()
 {
     // When the saved shape changes, add a step here:
@@ -11,6 +63,10 @@ const std::vector<MigrationStep>& shippedMigrations()
         // 1 -> 2 (Spec 8): adds optional keys only (take "name", comp segment "fade", song "punch").
         // A format 1 song has none of them, so nothing to change.
         { 1, [] (juce::var&) { return juce::Result::ok(); } },
+        // 2 -> 3 (free take lanes): a take kept one range of one file (audio, start, offset,
+        // length); now a take is a lane of ordinary clips. Each take becomes a lane holding one
+        // time-locked clip with exactly that range, so every comp plays the same samples.
+        { 2, [] (juce::var& root) { return takesToClips (root); } },
     };
     return steps;
 }

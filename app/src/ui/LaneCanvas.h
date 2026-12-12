@@ -47,15 +47,34 @@ private:
     struct Hit
     {
         int row = -1;
+        int slot = -1;          // the lane the clip is on (see Slot)
+        bool take = false;      // on a vocal track's take lane
         juce::ValueTree clip;
         juce::Rectangle<float> rect;
         bool isValid() const { return clip.isValid(); }
+        /** Take lane clips move by their name bar; the rest of the body swipes the comp. */
+        bool inNameBar (juce::Point<float> p) const { return p.y < rect.getY() + nameBarHeight; }
+    };
+    static constexpr float nameBarHeight = 13.0f;
+
+    /** One lane clips sit on: a track's own lane, or one of a vocal track's take lanes. Moving
+        a clip up or down steps through these, so clips go freely between take lanes and tracks. */
+    struct Slot
+    {
+        int row = -1;
+        juce::String laneId;    // a lane id, or a take id
+        int y = 0, height = 0;  // content coordinates
+        bool take = false;
     };
 
     /** How a clip looks while it is being dragged. */
     struct Preview { juce::int64 start = 0, end = 0; int row = -1; double fadeIn = -1, fadeOut = -1, curveIn = 2, curveOut = 2; };
 
     std::vector<TimelineRow> rows() const { return state.layoutRows(); }
+    std::vector<Slot> slotsOf (const std::vector<TimelineRow>&) const;
+    int slotIndexAtY (const std::vector<Slot>&, float y) const;
+    int slotOfLane (const std::vector<Slot>&, const juce::String& laneId) const;
+    juce::Rectangle<float> slotRect (const std::vector<TimelineRow>&, const Slot&, juce::int64 start, juce::int64 end) const;
     int rowIndexAtY (const std::vector<TimelineRow>&, float y) const;
     juce::Rectangle<float> clipRect (const TimelineRow&, juce::int64 start, juce::int64 end) const;
     Hit hitTestClip (juce::Point<float>) const;
@@ -72,7 +91,9 @@ private:
     void updateCursorAndHelp (juce::Point<float>, const juce::ModifierKeys&);
     juce::String placeOnEmpty (const TimelineRow&, juce::int64 tick);
 
-    void drawClip (juce::Graphics&, const Clip&, const TimelineRow&, juce::Rectangle<float>, const Preview*, bool ghost);
+    /** `take` set: a take lane's clip, in the take's colour, with the parts the comp plays bright. */
+    void drawClip (juce::Graphics&, const Clip&, const TimelineRow&, juce::Rectangle<float>, const Preview*, bool ghost,
+                   const Take* take = nullptr);
     void drawPatternMiniature (juce::Graphics&, const Clip&, const Track&, juce::Rectangle<float>, juce::int64 start, juce::int64 end);
     void drawWaveform (juce::Graphics&, const Clip&, juce::Rectangle<float>, juce::int64 start, juce::int64 end, juce::Colour);
     void drawFades (juce::Graphics&, const Clip&, juce::Rectangle<float>, const Preview*);
@@ -80,6 +101,7 @@ private:
 
     // Take lanes and swipe comping (Spec 8): LaneCanvasComp.cpp
     void drawTakeLanes (juce::Graphics&, const TimelineRow&);
+    void drawSwipePreview (juce::Graphics&, const TimelineRow&);
     void drawAudioWaveform (juce::Graphics&, const juce::String& audioId, juce::Rectangle<float>, juce::int64 fileStartOnTimeline, juce::Colour);
     juce::Rectangle<float> takeLaneRect (const TakeLaneRow&, juce::int64 startSample, juce::int64 endSample) const;
     juce::int64 sampleAt (float x, bool noSnap) const;
@@ -99,7 +121,7 @@ private:
     Drag drag = Drag::none;
     juce::Point<float> downPos, lastPos;
     juce::int64 downTick = 0;
-    int downRow = -1;
+    int downRow = -1, downSlot = -1;
     bool dragMoved = false;
     juce::String anchorClipId;
     juce::int64 anchorStart = 0;

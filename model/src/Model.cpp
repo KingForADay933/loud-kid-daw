@@ -1,5 +1,6 @@
 // LKA Campus session model: typed read access. AGPLv3.
 #include "Model.h"
+#include <algorithm>
 
 namespace campus
 {
@@ -71,6 +72,63 @@ std::vector<juce::ValueTree> listItems (const juce::ValueTree& parent, const juc
 
 std::vector<Note> Pattern::getNotes() const { return wrap<Note> (state, P::notes); }
 std::vector<Clip> Lane::getClips() const    { return wrap<Clip> (state, P::clips); }
+std::vector<Clip> Take::getClips() const    { return wrap<Clip> (state, P::clips); }
+
+juce::int64 Take::getStart() const
+{
+    auto clips = getClips();
+    if (clips.empty()) return 0;
+    auto s = clips.front().getStart();
+    for (auto& c : clips) s = juce::jmin (s, c.getStart());
+    return s;
+}
+
+juce::int64 Take::getEnd() const
+{
+    auto clips = getClips();
+    if (clips.empty()) return 0;
+    auto e = clips.front().getStart() + clips.front().getLength();
+    for (auto& c : clips) e = juce::jmax (e, c.getStart() + c.getLength());
+    return e;
+}
+
+bool Take::covers (juce::int64 start, juce::int64 end) const
+{
+    std::vector<std::pair<juce::int64, juce::int64>> spans;
+    for (auto& c : getClips())
+        if (c.getKind() == ClipKind::audio && ! c.isMuted())
+            spans.push_back ({ c.getStart(), c.getStart() + c.getLength() });
+    std::sort (spans.begin(), spans.end());
+    auto at = start;
+    for (auto& [a, b] : spans)
+    {
+        if (a > at) break;
+        at = juce::jmax (at, b);
+        if (at >= end) return true;
+    }
+    return at >= end;
+}
+
+Clip Take::clipAt (juce::int64 position) const
+{
+    Clip found;
+    for (auto& c : getClips())
+        if (c.getKind() == ClipKind::audio && position >= c.getStart() && position < c.getStart() + c.getLength())
+            found = c;
+    return found;
+}
+
+juce::String Take::getAudioId() const
+{
+    auto clips = getClips();
+    return clips.empty() ? juce::String() : clips.front().getSource();
+}
+
+juce::int64 Take::getOffset() const
+{
+    auto clips = getClips();
+    return clips.empty() ? 0 : clips.front().getOffset();
+}
 
 juce::int64 Clip::getStartSamples (const TempoMap& map) const
 {
@@ -91,6 +149,19 @@ Insert Strip::getInsertInSlot (int slot) const
 std::vector<Row> Track::getRows() const   { return wrap<Row> (state, P::rows); }
 std::vector<Lane> Track::getLanes() const { return wrap<Lane> (state, P::lanes); }
 std::vector<Take> Track::getTakes() const { return wrap<Take> (state, P::takes); }
+
+std::vector<Lane> Track::getClipLanes() const
+{
+    auto out = getLanes();
+    for (auto& t : listItems (state, P::takes))
+        out.push_back (Lane (t));
+    return out;
+}
+
+bool isClipLane (const juce::ValueTree& v)
+{
+    return v.hasType (NodeType::Lane) || v.hasType (NodeType::Take);
+}
 
 std::vector<CompSegment> Track::getComp() const
 {

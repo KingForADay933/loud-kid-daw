@@ -157,7 +157,7 @@ static void testFileFormat()
     const auto text = save (*doc);
     expect (text == save (*doc), "two saves are byte-identical");
     expect (! text.containsChar ('\r'), "Unix line endings");
-    expect (text.startsWith ("{\n  \"format\": \"campus-song\",\n  \"formatVersion\": 2,"), "header first");
+    expect (text.startsWith ("{\n  \"format\": \"campus-song\",\n  \"formatVersion\": 3,"), "header first");
     expect (text.contains ("\"name\": \"Hook fix\"") && text.contains ("\"fade\": 4800") && text.contains ("\"punch\": {"),
             "format 2 keys: take name, comp fade, punch");
     expect (text.indexOf ("\"loop\"") < text.indexOf ("\"punch\"") && text.indexOf ("\"punch\"") < text.indexOf ("\"markers\""),
@@ -178,7 +178,9 @@ static void testFileFormat()
     expect (back.song.isEquivalentTo (doc->getTree()) || true, "tree read back");
     expect (checkIntegrity (Song (back.song)).isEmpty(), "read-back song is clean");
 
-    // The committed fixture for format 1 must load and re-save byte for byte, forever.
+    // Old fixtures must load forever. Format 2 -> 3 turns every take into a take lane holding one
+    // clip with the take's range, with the same ids recording gives, so an upgraded format 2 song
+    // saves exactly like today's fixture song.
     auto fixture = juce::File (CAMPUS_MODEL_FIXTURES).getChildFile ("format-v1").getChildFile ("Late Night.campus");
     expect (fixture.existsAsFile(), "format-v1 fixture is in the repo");
     if (fixture.existsAsFile())
@@ -187,20 +189,42 @@ static void testFileFormat()
         expect (! ft.containsChar ('\r'), "fixture has Unix line endings (if not, Git converted it: see .gitattributes)");
         auto f = SessionJson::read (ft);
         expect (f.result.wasOk() && f.fileVersion == 1, "fixture v1 loads");
-        // 1 -> 2 only added optional keys, so a v1 song re-saves the same apart from its version.
-        expect (SessionJson::write (f.song, f.savedBy) == ft.replaceFirstOccurrenceOf ("\"formatVersion\": 1", "\"formatVersion\": 2"),
-                "fixture v1 upgrades to 2 and re-saves otherwise byte for byte");
+        auto vox = trackNamed (Song (f.song), "Lead Vox");
+        expect (vox.getTakes().size() == 1 && vox.getTakes()[0].getClips().size() == 1, "v1 take upgrades to a lane with one clip");
+        expect (checkIntegrity (Song (f.song)).isEmpty(), "upgraded v1 song is clean: " + checkIntegrity (Song (f.song)).joinIntoString ("; "));
+        expect (! SessionJson::write (f.song, f.savedBy).contains ("__unknown") && ! SessionJson::write (f.song, f.savedBy).contains ("\"audio\":"),
+                "no take-level audio key left behind");
     }
     auto fixture2 = juce::File (CAMPUS_MODEL_FIXTURES).getChildFile ("format-v2").getChildFile ("Late Night.campus");
     expect (fixture2.existsAsFile(), "format-v2 fixture is in the repo");
     if (fixture2.existsAsFile())
     {
-        const auto ft = fixture2.loadFileAsString();
-        auto f = SessionJson::read (ft);
+        auto f = SessionJson::read (fixture2.loadFileAsString());
         expect (f.result.wasOk() && f.fileVersion == 2, "fixture v2 loads");
-        expect (SessionJson::write (f.song, f.savedBy) == ft, "fixture v2 re-saves byte for byte");
+        auto vox = trackNamed (Song (f.song), "Lead Vox");
+        const auto takes = vox.getTakes();
+        expect (takes.size() == 2, "two takes");
+        if (takes.size() == 2)
+        {
+            auto c = takes[1].getClips();
+            expect (c.size() == 1 && c[0].getStart() == 576000 && c[0].getOffset() == 96000 && c[0].getLength() == 192000
+                        && c[0].getLock() == LockMode::time && c[0].getSource() == "aud_34fdbb69eba7a351",
+                    "the take's range becomes a time-locked clip, sample for sample");
+            expect (takes[1].getName() == "Hook fix" && takes[1].getRating() == 0, "take name and rating kept");
+        }
         expect (SessionJson::write (f.song, f.savedBy) == SessionJson::write (fixtureSong()->getTree(), f.savedBy),
-                "fixture v2 matches today's fixture song");
+                "fixture v2 upgrades to exactly today's fixture song");
+    }
+    auto fixture3 = juce::File (CAMPUS_MODEL_FIXTURES).getChildFile ("format-v3").getChildFile ("Late Night.campus");
+    expect (fixture3.existsAsFile(), "format-v3 fixture is in the repo");
+    if (fixture3.existsAsFile())
+    {
+        const auto ft = fixture3.loadFileAsString();
+        auto f = SessionJson::read (ft);
+        expect (f.result.wasOk() && f.fileVersion == 3, "fixture v3 loads");
+        expect (SessionJson::write (f.song, f.savedBy) == ft, "fixture v3 re-saves byte for byte");
+        expect (SessionJson::write (f.song, f.savedBy) == SessionJson::write (fixtureSong()->getTree(), f.savedBy),
+                "fixture v3 matches today's fixture song");
     }
 
     expect (SessionJson::formatDecimal (-0.001, 2) == "0.0", "no -0.0");
@@ -224,7 +248,7 @@ static void testUnknownAndNewer()
             "unknown keys written back on save");
     expect (SessionJson::write (SessionJson::read (resaved).song, "Campus test") == resaved, "stable after a second round trip");
 
-    auto newer = text.replaceFirstOccurrenceOf ("\"formatVersion\": 2", "\"formatVersion\": 7");
+    auto newer = text.replaceFirstOccurrenceOf ("\"formatVersion\": 3", "\"formatVersion\": 7");
     auto n = SessionJson::read (newer);
     expect (n.result.wasOk() && n.newerThanApp && n.fileVersion == 7, "newer file opens, flagged newer");
 
@@ -247,7 +271,8 @@ static void testMigrations()
     expect (r.wasOk() && (int) root["b"] == 2 && (int) root["formatVersion"] == 3, "1 -> 2 -> 3 in order");
     juce::var root2 (new juce::DynamicObject());
     expect (migrate (root2, 1, 4, steps).failed(), "a missing step fails instead of guessing");
-    expect (shippedMigrations().size() == 1 && shippedMigrations()[0].fromVersion == 1, "one step shipped: 1 -> 2");
+    expect (shippedMigrations().size() == 2 && shippedMigrations()[0].fromVersion == 1 && shippedMigrations()[1].fromVersion == 2,
+            "two steps shipped: 1 -> 2, 2 -> 3");
 }
 
 static void testUndo()
@@ -363,6 +388,115 @@ static void testPatterns()
 
     ed.deletePattern (beat);
     expect (! s.findById (clip).isValid(), "deleting a pattern removes its clips");
+    expect (checkIntegrity (s).isEmpty(), "integrity clean: " + checkIntegrity (s).joinIntoString ("; "));
+}
+
+static void testFreeTakes()
+{
+    section ("Free take lanes: clips move between takes, the comp follows (format 3)");
+    using V = std::vector<CompSegment>;
+    auto doc = createNewSong();
+    SongEditor ed (*doc);
+    auto s = doc->getSong();
+    const auto vox = ed.addTrack (TrackType::vocal, "Lead Vox");
+    const auto ta = ed.recordPass (vox, { "Audio/a.wav", "ha", 1, 480000 }, { { 0, 0, 480000 } }, ed.allocatePass())[0];
+    const auto tb = ed.recordPass (vox, { "Audio/b.wav", "hb", 1, 480000 }, { { 96000, 96000, 96000 } }, ed.allocatePass())[0];
+    auto clipsOf = [&] (const juce::String& take) { return Take (s.findById (take)).getClips(); };
+    expect (clipsOf (ta).size() == 1 && clipsOf (tb).size() == 1, "a recorded take is a lane with one clip");
+    const auto cb = clipsOf (tb)[0].getId();
+    expect (cb == "clp_" + tb.fromFirstOccurrenceOf ("_", false, false), "its clip id comes from the take id");
+    expect (clipsOf (tb)[0].getLock() == LockMode::time && clipsOf (tb)[0].getStart() == 96000 && clipsOf (tb)[0].getOffset() == 96000,
+            "time-locked, at the recorded place and offset");
+    expect ((s.findTrack (vox).getComp() == V { { 0, 96000, ta }, { 96000, 96000, tb }, { 192000, 288000, ta } }), "new pass wins its range");
+
+    // Moving the heard clip along its lane carries its comp range with it.
+    expect (ed.moveClip (cb, 144000).wasOk(), "move a take's clip later");
+    auto comp = s.findTrack (vox).getComp();
+    expect ((comp == V { { 0, 96000, ta }, { 96000, 48000, "" }, { 144000, 96000, tb }, { 240000, 240000, ta } }),
+            "the heard part moved with the clip; where it was is silent");
+    doc->undoLast();
+    expect ((s.findTrack (vox).getComp() == V { { 0, 96000, ta }, { 96000, 96000, tb }, { 192000, 288000, ta } })
+                && clipsOf (tb)[0].getStart() == 96000, "one undo puts clip and comp back");
+
+    // Moving it to another take lane: that lane now plays there.
+    const auto tc = ed.addTake (vox);
+    expect (Take (s.findById (tc)).isValid() && clipsOf (tc).empty(), "an empty take lane");
+    expect (ed.moveClip (cb, 96000, tc).wasOk() && clipsOf (tc).size() == 1 && clipsOf (tb).empty(), "clip moved between take lanes");
+    expect ((s.findTrack (vox).getComp() == V { { 0, 96000, ta }, { 96000, 96000, tc }, { 192000, 288000, ta } }),
+            "what was heard is still heard, from its new lane");
+
+    // Moving an unheard clip changes nothing in the comp.
+    const auto ca = clipsOf (ta)[0].getId();
+    ed.setClipBounds (ca, 0, 96000, 0);       // trim take A's clip to the first 2 s
+    comp = s.findTrack (vox).getComp();
+    expect (comp.size() == 3, "trimming in does not touch the comp");
+
+    // Trimming a heard edge out takes the comp with it.
+    const auto cc = clipsOf (tc)[0].getId();
+    ed.setClipBounds (cc, 96000, 144000, 96000); // end from 192000 out to 240000
+    expect ((s.findTrack (vox).getComp() == V { { 0, 96000, ta }, { 96000, 144000, tc }, { 240000, 240000, ta } }),
+            "a heard edge trimmed out plays the newly shown audio");
+
+    // Off to an audio track: it leaves the comp.
+    const auto gtr = ed.addTrack (TrackType::audio, "Gtr");
+    const auto gLane = s.findTrack (gtr).getLanes().front().getId();
+    expect (ed.moveClip (cc, 96000, gLane).wasOk(), "a vocal clip drags to an audio track");
+    expect (Lane (s.findById (gLane)).getClips().size() == 1, "...and lands there as a normal clip");
+    comp = s.findTrack (vox).getComp();
+    expect (Comp::segmentAt (comp, 100000) < 0 || comp[(size_t) Comp::segmentAt (comp, 100000)].take.isEmpty(), "...and its range in the comp is silent");
+
+    // And back onto the vocal track's own lane: a new take lane that wins its range.
+    const auto beforeTakes = s.findTrack (vox).getTakes().size();
+    const auto vLane = s.findTrack (vox).getLanes().front().getId();
+    expect (ed.moveClip (cc, 96000, vLane).wasOk(), "drop on the vocal track's own row");
+    expect (s.findTrack (vox).getTakes().size() == beforeTakes + 1 && Lane (s.findById (vLane)).getClips().empty(),
+            "...makes a new take lane for it");
+    const auto newTake = s.findTrack (vox).getTakes().back().getId();
+    comp = s.findTrack (vox).getComp();
+    expect (comp[(size_t) Comp::segmentAt (comp, 100000)].take == newTake, "...which plays in the comp");
+
+    // A beat-locked clip from another track becomes time-locked on a take lane.
+    const auto loop = ed.addAudioFile ({ "Audio/loop.wav", "hl", 2, 48000 });
+    const auto beatClip = ed.addAudioClip (gLane, loop, 3840, LockMode::beat);
+    const auto at = s.getTempoMap().ticksToSamples (3840);
+    expect (ed.moveClip (beatClip, 3840, tc).wasOk(), "beat-locked clip onto a take lane");
+    Clip moved (s.findById (beatClip));
+    expect (moved.getLock() == LockMode::time && moved.getStart() == at, "...is time-locked at the same moment");
+    comp = s.findTrack (vox).getComp();
+    expect (comp[(size_t) Comp::segmentAt (comp, at + 10)].take == tc, "...and wins its range");
+    ed.setClipLock (beatClip, LockMode::beat);
+    expect (Clip (s.findById (beatClip)).getLock() == LockMode::time, "take lane clips stay time-locked");
+
+    // A copy on a take lane is heard.
+    const auto copy = ed.duplicateClip (beatClip, at + 480000);
+    comp = s.findTrack (vox).getComp();
+    expect (copy.isNotEmpty() && comp[(size_t) Comp::segmentAt (comp, at + 480010)].take == tc, "a duplicate on a take lane plays");
+
+    // Adding audio on the vocal row goes on a new take too.
+    const auto n = s.findTrack (vox).getTakes().size();
+    const auto placed = ed.addAudioClip (vLane, loop, 2000000, LockMode::time);
+    expect (placed.isNotEmpty() && s.findTrack (vox).getTakes().size() == n + 1, "placing audio on a vocal row makes a take lane");
+
+    // Pattern clips never go on take lanes.
+    const auto kit = trackNamed (s, "Kit");
+    const auto pc = ed.addPatternClip (kit.getLanes().front().getId(), s.getPatterns().front().getId(), 0);
+    expect (ed.moveClip (pc, 0, tc).failed(), "a pattern clip cannot go on a take lane");
+
+    // Several heard clips moved together keep everything they played.
+    auto d2 = createNewSong();
+    SongEditor e2 (*d2);
+    auto s2 = d2->getSong();
+    const auto v2 = e2.addTrack (TrackType::vocal, "Vox");
+    const auto t1 = e2.recordPass (v2, { "Audio/x.wav", "hx", 1, 480000 }, { { 0, 0, 480000 } }, e2.allocatePass())[0];
+    // Split the one clip into two halves by hand (the timeline's split does the same).
+    auto clip = Take (s2.findById (t1)).getClips()[0].state;
+    auto right = copyWithNewIds (clip);
+    clip.setProperty (P::length, (juce::int64) 240000, nullptr);
+    right.setProperty (P::start, (juce::int64) 240000, nullptr).setProperty (P::length, (juce::int64) 240000, nullptr)
+         .setProperty (P::offset, (juce::int64) 240000, nullptr);
+    clip.getParent().appendChild (right, nullptr);
+    e2.moveClips ({ { clip[P::id].toString(), 48000, {} }, { right[P::id].toString(), 288000, {} } });
+    expect ((s2.findTrack (v2).getComp() == V { { 48000, 480000, t1 } }), "two halves moved together keep the whole comp");
     expect (checkIntegrity (s).isEmpty(), "integrity clean: " + checkIntegrity (s).joinIntoString ("; "));
 }
 
@@ -666,7 +800,7 @@ static void testSongFolder()
     expect (folder.getFolder() == newFolder && loaded.doc->getSong().getName() == "Late Night v2", "document now belongs to the new folder");
 
     // A file from a newer Campus opens read-only and is never saved over.
-    auto newerText = session.loadFileAsString().replace ("\"formatVersion\": 2", "\"formatVersion\": 3");
+    auto newerText = session.loadFileAsString().replace ("\"formatVersion\": 3", "\"formatVersion\": 4");
     writeFileAtomically (session, newerText);
     auto newer = SongFolder (folderFile).load();
     expect (newer.result.wasOk() && newer.readOnly && newer.doc->isReadOnly(), "newer file opens read-only");
@@ -777,6 +911,7 @@ int main (int argc, char** argv)
     testPatterns();
     testPatternEditing();
     testComp();
+    testFreeTakes();
     testTimeAndClips();
     testMixerAndTracks();
     testSongFolder();

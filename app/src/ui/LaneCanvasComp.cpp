@@ -1,9 +1,11 @@
 // LKA Campus arrangement lanes: take lanes and swipe comping (Spec 8; behavior study X2). AGPLv3.
 //
-// A vocal track's row is its main lane (clips and the comp) with one lane per take under it.
-// Gestures, in every tool:
-//   take lane:  drag = swipe that range into the comp; click = the comp segment under the click
-//               plays this take, keeping its edges
+// A vocal track's row is its main lane (the comp) with one take lane per take under it. Take
+// lanes hold ordinary clips (format 3), so a take's clips trim, fade, split, mute and delete like
+// any clip, and their name bar drags them to another take lane or track. Gestures:
+//   take lane:  drag across a clip's body (Draw, Paint, Smart) = swipe that range into the comp;
+//               click = the comp segment under the click plays this take, keeping its edges;
+//               a clip's name bar = move (Shift: copy); edges and top corners = trim and fade
 //   comp lane:  drag a boundary = move the cut; drag the square on top of a boundary = its
 //               crossfade length (up to 1 s); Alt-drag = silence; click a segment = select it
 //               (Up / Down then try the take above or below)
@@ -83,7 +85,17 @@ void LaneCanvas::drawComp (juce::Graphics& g, const Track& track, const Timeline
         {
             juce::Graphics::ScopedSaveState save (g);
             g.reduceClipRegion (r.toNearestInt());
-            drawAudioWaveform (g, take.getAudioId(), r.withTrimmedTop (14.0f), take.getStart() - take.getOffset(), Pal::ink().withAlpha (0.55f));
+            // The audio the segment plays: the take lane's clips under it.
+            for (auto& c : take.getClips())
+            {
+                if (c.getKind() != ClipKind::audio || c.isMuted()) continue;
+                const auto a = juce::jmax (seg.start, c.getStart()), b = juce::jmin (seg.end(), c.getStart() + c.getLength());
+                if (b <= a) continue;
+                auto piece = clipRect (row, map.samplesToTicks (a), map.samplesToTicks (b)).getIntersection (r);
+                juce::Graphics::ScopedSaveState clipSave (g);
+                g.reduceClipRegion (piece.toNearestInt());
+                drawAudioWaveform (g, c.getSource(), r.withTrimmedTop (14.0f), c.getStart() - c.getOffset(), Pal::ink().withAlpha (0.55f));
+            }
             g.setColour (Pal::ink());
             g.setFont (lkc::Fonts::body (11.0f, true));
             g.drawText (vocal::takeName (track, take), r.reduced (5, 1).withHeight (14), juce::Justification::centredLeft, true);
@@ -133,33 +145,26 @@ void LaneCanvas::drawTakeLanes (juce::Graphics& g, const TimelineRow& row)
         g.setColour (Pal::outline().withAlpha (0.5f));
         g.fillRect (0, y + lane.height - 1, getWidth(), 1);
 
-        const auto tStart = take.getStart(), tEnd = take.getStart() + take.getLength();
-        if (map.samplesToTicks (tEnd) < view0 || map.samplesToTicks (tStart) > view1) continue;
-        auto body = takeLaneRect (lane, tStart, tEnd);
-        g.setColour (colour.withAlpha (0.22f));
-        g.fillRoundedRectangle (body, 4.0f);
-        // The parts the comp plays from this take, bright.
-        for (auto& seg : comp)
-            if (seg.take == lane.takeId)
-            {
-                g.setColour (colour.withAlpha (0.85f));
-                g.fillRoundedRectangle (takeLaneRect (lane, seg.start, seg.end()), 3.0f);
-            }
+        // The take's clips are drawn with every other lane's clips (LaneCanvas::paint), then
+        // drawSwipePreview goes on top of them.
+        juce::ignoreUnused (comp, view0, view1, map, colour);
+    }
+}
+
+void LaneCanvas::drawSwipePreview (juce::Graphics& g, const TimelineRow& row)
+{
+    if (drag != Drag::compSwipe) return;
+    auto song = state.getDocument().getSong();
+    for (auto& lane : row.takeLanes)
+        if (compTake == lane.takeId)
         {
-            juce::Graphics::ScopedSaveState save (g);
-            g.reduceClipRegion (body.toNearestInt());
-            drawAudioWaveform (g, take.getAudioId(), body.reduced (0, 2), tStart - take.getOffset(), Pal::ink().withAlpha (0.6f));
-        }
-        if (drag == Drag::compSwipe && compTake == lane.takeId)
-        {
-            auto sw = vocal::swipeRange (take, compA, compB);
+            auto sw = vocal::swipeRange (Take (song.findById (lane.takeId)), compA, compB);
             if (! sw.isEmpty())
             {
                 g.setColour (Pal::text().withAlpha (0.35f));
                 g.fillRoundedRectangle (takeLaneRect (lane, sw.start, sw.end), 3.0f);
             }
         }
-    }
 }
 
 int LaneCanvas::compBoundaryAt (const TimelineRow& row, juce::Point<float> p, bool& onFadeHandle) const
@@ -196,9 +201,29 @@ bool LaneCanvas::compHover (juce::Point<float> p, juce::MouseCursor& cursor, juc
         const int contentY = (int) p.y + state.verticalScroll;
         if (row.takeLaneAt (contentY) != nullptr)
         {
-            cursor = juce::MouseCursor::IBeamCursor;
-            help = "Take lane: drag across it to put that part in the comp, click to swap the comp segment under the mouse. Right-click the lane header for rename, colour, delete.";
-            handled = true;
+            auto hit = hitTestClip (p);
+            const auto tool = state.tools.getActive();
+            const bool swipeTool = tool == Tool::draw || tool == Tool::paint || tool == Tool::smart;
+            if (hit.isValid())
+            {
+                bool curveIn = false;
+                const auto zone = zoneAt (hit.rect, p, true);
+                const bool edge = zone != ClipZone::upperHalf && zone != ClipZone::lowerHalf;
+                if (hitsCurveDot (hit, p, curveIn) || edge || ! swipeTool)
+                    return false; // trims, fades and the other tools: the usual clip help
+                if (hit.inNameBar (p))
+                {
+                    cursor = juce::MouseCursor::DraggingHandCursor;
+                    help = "Take clip: drag its name bar to move it to another take lane or track (Shift-drag copies). What the comp plays from it goes with it.";
+                    handled = true;
+                }
+            }
+            if (! handled)
+            {
+                cursor = juce::MouseCursor::IBeamCursor;
+                help = "Take lane: drag across it to put that part in the comp, click to swap the comp segment under the mouse. Drag a clip's name bar to move it; edges trim, top corners fade.";
+                handled = true;
+            }
         }
         else
         {
@@ -242,6 +267,19 @@ bool LaneCanvas::compMouseDown (const juce::MouseEvent& e)
     {
         state.selectedTakeTrack = trackId;
         state.selectedTake = lane->takeId;
+        // On a clip, everything but a plain drag across its body is ordinary clip editing.
+        auto hit = hitTestClip (e.position);
+        const auto tool = state.tools.getActive();
+        const bool swipeTool = tool == Tool::draw || tool == Tool::paint || tool == Tool::smart;
+        if (hit.isValid())
+        {
+            bool curveIn = false;
+            const auto zone = zoneAt (hit.rect, e.position, Clip (hit.clip).getKind() == ClipKind::audio);
+            const bool edge = zone != ClipZone::upperHalf && zone != ClipZone::lowerHalf;
+            if (e.mods.isPopupMenu() || e.mods.isShiftDown() || ! swipeTool || edge || hitsCurveDot (hit, e.position, curveIn)
+                || hit.inNameBar (e.position))
+                return false;
+        }
         state.selectedClips.clear();
         if (e.mods.isPopupMenu()) { state.changed(); return true; }
         drag = Drag::compSwipe;

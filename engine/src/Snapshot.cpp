@@ -214,29 +214,67 @@ void finishNotes (std::vector<NoteEvent>& notes)
     }
 }
 
-/** Comp segments -> regions, with an equal-power crossfade at every boundary between two
-    segments (Spec 8). Each side reaches half the fade into the other, using the take file's
-    handles where it has them. */
-void compRegions (std::vector<Region>& out, const Track& track, SessionSnapshot& snap, std::map<juce::String, int>& files,
-                  const Song& song, const juce::File& folder, juce::int64 xfade, const juce::String& listenTake)
+/** One lane's audio clips -> regions. Clips overlapping on the same lane crossfade, equal power,
+    as long as the overlap, unless a manual fade is drawn there (Spec 9, X2). */
+std::vector<Region> laneRegions (const std::vector<Clip>& clips, SessionSnapshot& snap, std::map<juce::String, int>& files,
+                                 const Song& song, const juce::File& folder, const TempoMap& map)
 {
-    std::map<juce::String, Take> takes;
-    for (auto& t : track.getTakes())
-        takes[t.getId()] = t;
+    struct Placed { Region r; bool manualIn, manualOut; };
+    std::vector<Placed> placed;
+    for (auto& clip : clips)
+    {
+        if (clip.getKind() != ClipKind::audio || clip.isMuted()) continue;
+        const int fi = fileIndexFor (snap, files, song, folder, clip.getSource());
+        if (fi < 0) continue;
+        Placed p {};
+        p.r.file = fi;
+        p.r.start = clip.getStartSamples (map);
+        p.r.length = clip.getLength();
+        p.r.fileOffset = clip.getOffset();
+        p.r.gain = dbToGain (clip.getGainDb());
+        auto fi_ = clip.getFadeIn(), fo = clip.getFadeOut();
+        if (fi_.isValid() && fi_.getLength() > 0)
+            p.r.fadeIn = { fi_.getLength(), (float) fi_.getCurve() };
+        if (fo.isValid() && fo.getLength() > 0)
+            p.r.fadeOut = { fo.getLength(), (float) fo.getCurve() };
+        p.manualIn = fi_.isValid() && fi_.isManual() && fi_.getLength() > 0;
+        p.manualOut = fo.isValid() && fo.isManual() && fo.getLength() > 0;
+        if (p.r.length > 0)
+            placed.push_back (p);
+    }
+    std::sort (placed.begin(), placed.end(), [] (auto& a, auto& b) { return a.r.start < b.r.start; });
+    for (size_t i = 0; i + 1 < placed.size(); ++i)
+    {
+        auto& a = placed[i];
+        auto& b = placed[i + 1];
+        const auto overlap = a.r.end() - b.r.start;
+        if (overlap <= 0) continue;
+        if (! a.manualOut) a.r.fadeOut = { juce::jmin (overlap, a.r.length), 1.0f };
+        if (! b.manualIn)  b.r.fadeIn  = { juce::jmin (overlap, b.r.length), 1.0f };
+    }
+    std::vector<Region> out;
+    for (auto& p : placed)
+        out.push_back (p.r);
+    return out;
+}
 
-    // Listen: the whole take, as recorded, instead of the comp.
+/** Comp segments -> regions (Spec 8; format 3). Each segment plays whatever clips its take lane
+    has in that range, with their own gain and fades, and an equal-power crossfade at every
+    boundary between two segments: each side reaches half the fade into the other. A clip whose
+    edge sits inside a crossfade reaches into its file's hidden audio there (a punch-in's handle),
+    as a take did before takes held clips. */
+void compRegions (std::vector<Region>& out, const Track& track, SessionSnapshot& snap, std::map<juce::String, int>& files,
+                  const Song& song, const juce::File& folder, juce::int64 xfade, const juce::String& listenTake, const TempoMap& map)
+{
+    std::map<juce::String, std::vector<Region>> lanes;
+    for (auto& t : track.getTakes())
+        lanes[t.getId()] = laneRegions (t.getClips(), snap, files, song, folder, map);
+
+    // Listen: the whole take lane, as it is, instead of the comp.
     if (listenTake.isNotEmpty())
     {
-        auto it = takes.find (listenTake);
-        if (it == takes.end()) return;
-        const int fi = fileIndexFor (snap, files, song, folder, it->second.getAudioId());
-        if (fi < 0) return;
-        Region r;
-        r.file = fi;
-        r.start = it->second.getStart();
-        r.length = it->second.getLength();
-        r.fileOffset = it->second.getOffset();
-        if (r.length > 0) out.push_back (r);
+        if (auto it = lanes.find (listenTake); it != lanes.end())
+            out.insert (out.end(), it->second.begin(), it->second.end());
         return;
     }
 
@@ -247,83 +285,60 @@ void compRegions (std::vector<Region>& out, const Track& track, SessionSnapshot&
     {
         const auto& seg = comp[i];
         if (seg.take.isEmpty()) continue;
-        auto it = takes.find (seg.take);
-        if (it == takes.end()) continue;
-        const auto& take = it->second;
-        const int fi = fileIndexFor (snap, files, song, folder, take.getAudioId());
-        if (fi < 0) continue;
+        auto it = lanes.find (seg.take);
+        if (it == lanes.end()) continue;
 
-        Region r;
-        r.file = fi;
-        r.start = seg.start;
-        r.length = seg.length;
-        r.fileOffset = take.getOffset() + (seg.start - take.getStart());
-
-        const auto fileLength = snap.files[(size_t) fi].length;
         const bool prevSounds = i > 0 && comp[i - 1].end() == seg.start;
         const bool nextSounds = i + 1 < comp.size() && comp[i + 1].start == seg.end();
         const auto halfIn = prevSounds ? fadeAt (i) / 2 : 0;
         const auto halfOut = nextSounds ? fadeAt (i + 1) / 2 : 0;
-        if (halfIn > 0)
+        const auto ws = seg.start - halfIn, we = seg.end() + halfOut;          // the window this segment sounds in
+        const auto inEnd = seg.start + juce::jmin (halfIn, seg.length / 2);     // where the crossfade in ends
+        const auto outStart = seg.end() - juce::jmin (halfOut, seg.length / 2); // where the crossfade out starts
+
+        for (auto r : it->second)
         {
-            const auto ext = juce::jmin (halfIn, r.fileOffset); // handle available before
-            r.start -= ext; r.fileOffset -= ext; r.length += ext;
-            r.fadeIn = { ext + juce::jmin (halfIn, seg.length / 2), 1.0f };
+            const auto fileLength = snap.files[(size_t) r.file].length;
+            // A clip edge inside a crossfade reaches into the file's hidden audio, up to the window.
+            if (halfIn > 0 && r.start > ws && r.start <= seg.start + halfIn)
+            {
+                const auto ext = juce::jmin (r.start - ws, r.fileOffset);
+                r.start -= ext; r.fileOffset -= ext; r.length += ext;
+                if (ext > 0) r.fadeIn = {};
+            }
+            if (halfOut > 0 && r.end() < we && r.end() >= seg.end() - halfOut)
+            {
+                const auto avail = fileLength > 0 ? fileLength - (r.fileOffset + r.length) : we - r.end();
+                const auto ext = juce::jlimit<juce::int64> (0, we - r.end(), avail);
+                r.length += ext;
+                if (ext > 0) r.fadeOut = {};
+            }
+            const auto a = juce::jmax (ws, r.start), b = juce::jmin (we, r.end());
+            if (b <= a) continue;
+            Region piece = r;
+            piece.start = a;
+            piece.length = b - a;
+            piece.fileOffset = r.fileOffset + (a - r.start);
+            // Fades: the comp's crossfade where the window cuts the clip, else the clip's own.
+            if (halfIn > 0 && a < inEnd)        piece.fadeIn = { inEnd - a, 1.0f };
+            else if (a > r.start)               piece.fadeIn = {};
+            if (halfOut > 0 && b > outStart)    piece.fadeOut = { b - outStart, 1.0f };
+            else if (b < r.end())               piece.fadeOut = {};
+            piece.fadeIn.length = juce::jmin (piece.fadeIn.length, piece.length);
+            piece.fadeOut.length = juce::jmin (piece.fadeOut.length, piece.length);
+            out.push_back (piece);
         }
-        if (halfOut > 0)
-        {
-            const auto avail = fileLength > 0 ? fileLength - (r.fileOffset + r.length) : halfOut;
-            const auto ext = juce::jlimit<juce::int64> (0, halfOut, avail);
-            r.length += ext;
-            r.fadeOut = { ext + juce::jmin (halfOut, seg.length / 2), 1.0f };
-        }
-        if (r.length > 0)
-            out.push_back (r);
     }
 }
 
-/** Audio clips on lanes -> regions. Clips overlapping on the same lane crossfade, equal power, as
-    long as the overlap, unless a manual fade is drawn there (Spec 9, X2). */
+/** Audio clips on a track's own lanes -> regions. */
 void clipRegions (std::vector<Region>& out, const Track& track, SessionSnapshot& snap, std::map<juce::String, int>& files,
                   const Song& song, const juce::File& folder, const TempoMap& map)
 {
     for (auto& lane : track.getLanes())
     {
-        struct Placed { Region r; bool manualIn, manualOut; };
-        std::vector<Placed> placed;
-        for (auto& clip : lane.getClips())
-        {
-            if (clip.getKind() != ClipKind::audio || clip.isMuted()) continue;
-            const int fi = fileIndexFor (snap, files, song, folder, clip.getSource());
-            if (fi < 0) continue;
-            Placed p {};
-            p.r.file = fi;
-            p.r.start = clip.getStartSamples (map);
-            p.r.length = clip.getLength();
-            p.r.fileOffset = clip.getOffset();
-            p.r.gain = dbToGain (clip.getGainDb());
-            auto fi_ = clip.getFadeIn(), fo = clip.getFadeOut();
-            if (fi_.isValid() && fi_.getLength() > 0)
-                p.r.fadeIn = { fi_.getLength(), (float) fi_.getCurve() };
-            if (fo.isValid() && fo.getLength() > 0)
-                p.r.fadeOut = { fo.getLength(), (float) fo.getCurve() };
-            p.manualIn = fi_.isValid() && fi_.isManual() && fi_.getLength() > 0;
-            p.manualOut = fo.isValid() && fo.isManual() && fo.getLength() > 0;
-            if (p.r.length > 0)
-                placed.push_back (p);
-        }
-        std::sort (placed.begin(), placed.end(), [] (auto& a, auto& b) { return a.r.start < b.r.start; });
-        for (size_t i = 0; i + 1 < placed.size(); ++i)
-        {
-            auto& a = placed[i];
-            auto& b = placed[i + 1];
-            const auto overlap = a.r.end() - b.r.start;
-            if (overlap <= 0) continue;
-            if (! a.manualOut) a.r.fadeOut = { juce::jmin (overlap, a.r.length), 1.0f };
-            if (! b.manualIn)  b.r.fadeIn  = { juce::jmin (overlap, b.r.length), 1.0f };
-        }
-        for (auto& p : placed)
-            out.push_back (p.r);
+        auto r = laneRegions (lane.getClips(), snap, files, song, folder, map);
+        out.insert (out.end(), r.begin(), r.end());
     }
 }
 } // namespace
@@ -415,7 +430,7 @@ SessionSnapshot makeSnapshot (const Song& song, const juce::File& folder, const 
         {
             auto listen = options.listenTakes.find (t.getId());
             compRegions (info.regions, t, snap, files, song, folder, xfade,
-                         listen != options.listenTakes.end() ? listen->second : juce::String());
+                         listen != options.listenTakes.end() ? listen->second : juce::String(), snap.tempo);
         }
         if (info.type == TrackType::audio || info.type == TrackType::vocal)
             clipRegions (info.regions, t, snap, files, song, folder, snap.tempo);

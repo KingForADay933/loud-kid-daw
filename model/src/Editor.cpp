@@ -243,6 +243,13 @@ juce::ValueTree SongEditor::findInsert (const juce::String& trackId, int slot) c
 namespace
 {
 /** Inserts a clip so the lane stays in time order. */
+/** The id a take's first clip gets: "clp_" + the take id's hex, so a recorded song (and a
+    format 2 song upgraded to 3) gets repeatable ids. */
+juce::String firstClipIdOf (const juce::String& takeId)
+{
+    return juce::String (IdPrefix::clip) + "_" + takeId.fromFirstOccurrenceOf ("_", false, false);
+}
+
 void insertClipSorted (juce::ValueTree clips, juce::ValueTree clip, const TempoMap& map, juce::UndoManager* um)
 {
     const auto at = Clip (clip).getStartSamples (map);
@@ -1269,11 +1276,11 @@ juce::String SongEditor::addPatternClip (const juce::String& laneId, const juce:
 juce::String SongEditor::addAudioClip (const juce::String& laneId, const juce::String& audioId, juce::int64 start, LockMode lock)
 {
     auto s = song();
-    auto lane = s.findById (laneId);
     auto audio = s.findAudioFile (audioId);
-    if (! canEdit() || ! lane.hasType (NodeType::Lane) || ! audio.isValid() || start < 0) return {};
+    if (! canEdit() || ! isClipLane (s.findById (laneId)) || ! audio.isValid() || start < 0) return {};
 
     ScopedCommand cmd (doc, "Add audio clip");
+    auto lane = s.findById (laneForNewAudioClip (laneId));
     juce::ValueTree c (NodeType::Clip);
     c.setProperty (P::id, Ids::make (IdPrefix::clip), nullptr)
      .setProperty (P::kind, toString (ClipKind::audio), nullptr)
@@ -1286,7 +1293,9 @@ juce::String SongEditor::addAudioClip (const juce::String& laneId, const juce::S
      .setProperty (P::muted, false, nullptr);
     c.appendChild (makeFade (NodeType::FadeIn), nullptr);
     c.appendChild (makeFade (NodeType::FadeOut), nullptr);
+    if (lane.hasType (NodeType::Take)) toTimeLock (c, nullptr);
     insertClipSorted (list (lane, P::clips, cmd.um()), c, s.getTempoMap(), cmd.um());
+    compClipIn (c[P::id]);
     return c[P::id];
 }
 
@@ -1306,6 +1315,7 @@ juce::String SongEditor::duplicateClip (const juce::String& clipId, juce::int64 
             copy.setProperty (P::source, copyPattern (pattern.state, {}, cmd.um())[P::id], nullptr);
     }
     insertClipSorted (clip.getParent(), copy, s.getTempoMap(), cmd.um());
+    compClipIn (copy[P::id]); // a copy on a take lane is meant to be heard
     return copy[P::id];
 }
 
@@ -1324,19 +1334,93 @@ juce::String SongEditor::makeUnique (const juce::String& clipId)
 
 juce::Result SongEditor::moveClip (const juce::String& clipId, juce::int64 newStart, const juce::String& newLaneId)
 {
-    auto s = song();
-    auto clip = s.findById (clipId);
-    if (! canEdit() || ! clip.hasType (NodeType::Clip) || newStart < 0) return juce::Result::fail ("Cannot move that clip.");
-    auto lane = newLaneId.isNotEmpty() ? s.findById (newLaneId) : clip.getParent().getParent();
-    if (! lane.hasType (NodeType::Lane)) return juce::Result::fail ("No such lane.");
-    if (Clip (clip).getKind() == ClipKind::pattern && trackOf (lane) != trackOf (clip))
-        return juce::Result::fail ("A pattern clip stays on its own track.");
+    return moveClips ({ { clipId, newStart, newLaneId } });
+}
 
-    ScopedCommand cmd (doc, "Move clip");
-    clip.getParent().removeChild (clip, cmd.um());
-    clip.setProperty (P::start, newStart, cmd.um());
-    insertClipSorted (list (lane, P::clips, cmd.um()), clip, s.getTempoMap(), cmd.um());
-    return juce::Result::ok();
+juce::Result SongEditor::moveClips (const std::vector<ClipPlace>& places)
+{
+    if (! canEdit()) return juce::Result::fail ("This song is read-only.");
+    auto s = song();
+    const auto map = s.getTempoMap();
+
+    struct Moving
+    {
+        juce::ValueTree clip, fromTake, fromTrack, toTake;
+        juce::int64 oldStart = 0, newStart = 0;
+        std::vector<std::pair<juce::int64, juce::int64>> heard;
+    };
+    std::vector<Moving> moving;
+    auto result = juce::Result::ok();
+    for (auto& p : places)
+    {
+        auto clip = s.findById (p.clipId);
+        if (! clip.hasType (NodeType::Clip) || p.newStart < 0) { result = juce::Result::fail ("Cannot move that clip."); continue; }
+        auto lane = p.newLaneId.isNotEmpty() ? s.findById (p.newLaneId) : clip.getParent().getParent();
+        if (! isClipLane (lane)) { result = juce::Result::fail ("No such lane."); continue; }
+        const bool pattern = Clip (clip).getKind() == ClipKind::pattern;
+        if (pattern && trackOf (lane) != trackOf (clip)) { result = juce::Result::fail ("A pattern clip stays on its own track."); continue; }
+        if (pattern && lane.hasType (NodeType::Take)) { result = juce::Result::fail ("Take lanes hold audio clips only."); continue; }
+        Moving m;
+        m.clip = clip;
+        m.fromTrack = trackOf (clip);
+        if (auto from = clip.getParent().getParent(); from.hasType (NodeType::Take))
+        {
+            m.fromTake = from;
+            m.oldStart = Clip (clip).getStart();
+            m.heard = heardRanges (from, m.oldStart, m.oldStart + Clip (clip).getLength());
+        }
+        m.toTake = lane; // resolved below
+        m.newStart = p.newStart;
+        moving.push_back (m);
+    }
+    if (moving.empty()) return result;
+
+    ScopedCommand cmd (doc, moving.size() == 1 ? "Move clip" : "Move clips");
+    auto* um = cmd.um();
+    std::map<juce::String, juce::ValueTree> newLaneFor; // clips moved together onto a Vocal lane share one new take
+    for (auto& m : moving)
+    {
+        auto lane = m.toTake;
+        if (lane.hasType (NodeType::Lane) && Track (trackOf (lane)).getType() == TrackType::vocal && Clip (m.clip).getKind() == ClipKind::audio)
+        {
+            const auto key = lane[P::id].toString() + "|" + m.clip.getParent().getParent()[P::id].toString();
+            if (newLaneFor.count (key) == 0) newLaneFor[key] = newTakeLane (trackOf (lane), um);
+            lane = newLaneFor[key];
+        }
+        m.clip.getParent().removeChild (m.clip, um);
+        m.clip.setProperty (P::start, m.newStart, um);
+        if (lane.hasType (NodeType::Take)) toTimeLock (m.clip, um);
+        insertClipSorted (list (lane, P::clips, um), m.clip, map, um);
+        m.toTake = lane.hasType (NodeType::Take) ? lane : juce::ValueTree();
+        m.newStart = Clip (m.clip).getStart();
+    }
+
+    // The comp: what was heard leaves with the clip first, then lands where the clip went.
+    for (auto& m : moving)
+        if (m.fromTake.isValid() && ! m.heard.empty())
+        {
+            auto comp = Track (m.fromTrack).getComp();
+            for (auto& [a, b] : m.heard) comp = Comp::assign (comp, a, b - a, {});
+            writeComp (m.fromTrack, comp, um);
+        }
+    for (auto& m : moving)
+    {
+        if (! m.toTake.isValid()) continue;
+        auto track = trackOf (m.toTake);
+        auto comp = Track (track).getComp();
+        const auto takeId = m.toTake[P::id].toString();
+        if (m.fromTake.isValid() && track == m.fromTrack)
+        {
+            const auto delta = m.newStart - m.oldStart;
+            for (auto& [a, b] : m.heard) comp = Comp::assign (comp, a + delta, b - a, takeId);
+        }
+        else
+        {
+            comp = Comp::assign (comp, m.newStart, Clip (m.clip).getLength(), takeId);
+        }
+        writeComp (track, comp, um);
+    }
+    return result;
 }
 
 void SongEditor::setClipBounds (const juce::String& clipId, juce::int64 start, juce::int64 length, juce::int64 offset)
@@ -1345,11 +1429,32 @@ void SongEditor::setClipBounds (const juce::String& clipId, juce::int64 start, j
     if (! canEdit() || ! clip.hasType (NodeType::Clip) || start < 0 || length <= 0 || offset < 0) return;
     ScopedCommand cmd (doc, "Trim clip");
     auto lane = clip.getParent();
+    auto take = lane.getParent();
+    // On a take lane, an edge the comp played keeps being played as it moves out.
+    bool heardStart = false, heardEnd = false;
+    const auto oldStart = Clip (clip).getStart(), oldEnd = oldStart + Clip (clip).getLength();
+    if (take.hasType (NodeType::Take))
+    {
+        const auto comp = Track (trackOf (take)).getComp();
+        const auto takeId = take[P::id].toString();
+        auto plays = [&] (juce::int64 at) { const int i = Comp::segmentAt (comp, at); return i >= 0 && comp[(size_t) i].take == takeId; };
+        heardStart = plays (oldStart);
+        heardEnd = plays (oldEnd - 1);
+    }
     lane.removeChild (clip, cmd.um());
     clip.setProperty (P::start, start, cmd.um())
         .setProperty (P::length, length, cmd.um())
         .setProperty (P::offset, offset, cmd.um());
     insertClipSorted (lane, clip, song().getTempoMap(), cmd.um());
+    if (heardStart || heardEnd)
+    {
+        auto track = trackOf (take);
+        auto comp = Track (track).getComp();
+        const auto takeId = take[P::id].toString();
+        if (heardStart && start < oldStart) comp = Comp::assign (comp, start, oldStart - start, takeId);
+        if (heardEnd && start + length > oldEnd) comp = Comp::assign (comp, oldEnd, start + length - oldEnd, takeId);
+        writeComp (track, comp, cmd.um());
+    }
 }
 
 void SongEditor::setClipLock (const juce::String& clipId, LockMode mode)
@@ -1358,6 +1463,7 @@ void SongEditor::setClipLock (const juce::String& clipId, LockMode mode)
     if (! canEdit() || ! clip.hasType (NodeType::Clip)) return;
     Clip c (clip);
     if (c.getKind() == ClipKind::pattern || c.getLock() == mode) return; // pattern clips are always beat-locked
+    if (clip.getParent().getParent().hasType (NodeType::Take)) return;   // take lane clips are always time-locked
     ScopedCommand cmd (doc, "Lock mode");
     const auto map = song().getTempoMap();
     const auto start = mode == LockMode::time ? map.ticksToSamples (c.getStart()) : map.samplesToTicks (c.getStart());
@@ -1478,15 +1584,28 @@ juce::StringArray SongEditor::recordPass (const juce::String& trackId, const Rec
     {
         if (r.length <= 0) continue;
         juce::ValueTree t (NodeType::Take);
-        t.setProperty (P::id, Ids::make (IdPrefix::take), nullptr)
-         .setProperty (P::audio, audioId, nullptr)
+        const auto takeId = Ids::make (IdPrefix::take);
+        t.setProperty (P::id, takeId, nullptr)
          .setProperty (P::pass, passId, nullptr)
-         .setProperty (P::start, r.start, nullptr)
-         .setProperty (P::offset, r.offset, nullptr)
-         .setProperty (P::length, r.length, nullptr)
          .setProperty (P::rating, (juce::int64) 0, nullptr)
          .setProperty (P::color, Colours::accents[takes.getNumChildren() % Colours::accents.size()], nullptr)
          .setProperty (P::created, created, nullptr);
+        // The take lane's one clip: the recorded range, time-locked, like any audio clip.
+        juce::ValueTree c (NodeType::Clip);
+        c.setProperty (P::id, firstClipIdOf (takeId), nullptr)
+         .setProperty (P::kind, toString (ClipKind::audio), nullptr)
+         .setProperty (P::lock, toString (LockMode::time), nullptr)
+         .setProperty (P::start, r.start, nullptr)
+         .setProperty (P::length, r.length, nullptr)
+         .setProperty (P::source, audioId, nullptr)
+         .setProperty (P::offset, r.offset, nullptr)
+         .setProperty (P::gain, 0.0, nullptr)
+         .setProperty (P::muted, false, nullptr);
+        c.appendChild (makeFade (NodeType::FadeIn), nullptr);
+        c.appendChild (makeFade (NodeType::FadeOut), nullptr);
+        juce::ValueTree clips (P::clips);
+        clips.appendChild (c, nullptr);
+        t.appendChild (clips, nullptr);
         takes.appendChild (t, um);
         takeIds.add (t[P::id]);
         comp = Comp::assign (comp, r.start, r.length, t[P::id]); // the new pass wins its range
@@ -1562,5 +1681,79 @@ void SongEditor::deleteTake (const juce::String& takeId)
     ScopedCommand cmd (doc, "Delete take");
     writeComp (track, Comp::silenceTake (Track (track).getComp(), takeId), cmd.um());
     take.getParent().removeChild (take, cmd.um());
+}
+
+juce::ValueTree SongEditor::newTakeLane (juce::ValueTree track, juce::UndoManager* um)
+{
+    auto takes = list (track, P::takes, um);
+    juce::ValueTree t (NodeType::Take);
+    t.setProperty (P::id, Ids::make (IdPrefix::take), nullptr)
+     .setProperty (P::rating, (juce::int64) 0, nullptr)
+     .setProperty (P::color, Colours::accents[takes.getNumChildren() % Colours::accents.size()], nullptr)
+     .setProperty (P::created, juce::Time::getCurrentTime().toISO8601 (true), nullptr);
+    t.appendChild (juce::ValueTree (P::clips), nullptr);
+    takes.appendChild (t, um);
+    return t;
+}
+
+juce::String SongEditor::addTake (const juce::String& trackId)
+{
+    auto track = song().findTrack (trackId);
+    if (! canEdit() || track.getType() != TrackType::vocal) return {};
+    ScopedCommand cmd (doc, "New take lane");
+    return newTakeLane (track.state, cmd.um())[P::id];
+}
+
+juce::String SongEditor::laneForNewAudioClip (const juce::String& laneId)
+{
+    auto lane = song().findById (laneId);
+    if (canEdit() && lane.hasType (NodeType::Lane) && Track (trackOf (lane)).getType() == TrackType::vocal)
+    {
+        ScopedCommand cmd (doc, "New take lane");
+        return newTakeLane (trackOf (lane), cmd.um())[P::id];
+    }
+    return laneId;
+}
+
+void SongEditor::compClipIn (const juce::String& clipId)
+{
+    auto clip = song().findById (clipId);
+    if (! canEdit() || ! clip.hasType (NodeType::Clip)) return;
+    auto take = clip.getParent().getParent();
+    if (! take.hasType (NodeType::Take)) return;
+    Clip c (clip);
+    if (c.getKind() != ClipKind::audio || c.getLength() <= 0) return;
+    ScopedCommand cmd (doc, "Comp");
+    auto track = trackOf (take);
+    writeComp (track, Comp::assign (Track (track).getComp(), c.getStart(), c.getLength(), take[P::id]), cmd.um());
+}
+
+void SongEditor::setComp (const juce::String& trackId, const std::vector<CompSegment>& segments)
+{
+    auto track = song().findTrack (trackId);
+    if (! canEdit() || track.getType() != TrackType::vocal) return;
+    ScopedCommand cmd (doc, "Comp");
+    writeComp (track.state, Comp::normalise (segments), cmd.um());
+}
+
+std::vector<std::pair<juce::int64, juce::int64>> SongEditor::heardRanges (const juce::ValueTree& take, juce::int64 start, juce::int64 end) const
+{
+    std::vector<std::pair<juce::int64, juce::int64>> out;
+    const auto takeId = take[P::id].toString();
+    for (auto& seg : Track (trackOf (take)).getComp())
+    {
+        if (seg.take != takeId) continue;
+        const auto a = juce::jmax (start, seg.start), b = juce::jmin (end, seg.end());
+        if (b > a) out.push_back ({ a, b });
+    }
+    return out;
+}
+
+void SongEditor::toTimeLock (juce::ValueTree clip, juce::UndoManager* um)
+{
+    Clip c (clip);
+    if (c.getKind() != ClipKind::audio || c.getLock() == LockMode::time) return;
+    const auto startSamples = c.getStartSamples (song().getTempoMap());
+    clip.setProperty (P::lock, toString (LockMode::time), um).setProperty (P::start, startSamples, um);
 }
 } // namespace campus

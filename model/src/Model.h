@@ -137,15 +137,27 @@ struct Lane : Node
     std::vector<Clip> getClips() const;
 };
 
+/** A take lane (Spec 8; format 3): one recorded pass, or anything the user moved there. It holds
+    ordinary audio clips, so a take's audio moves, trims, splits, fades and copies like any clip;
+    the comp chooses which take lane plays over each range of time. */
 struct Take : Node
 {
     using Node::Node;
-    juce::String getAudioId() const { return state[P::audio]; }
     juce::String getPassId() const { return state[P::pass]; }
-    juce::int64 getStart() const { return state[P::start]; }        // samples, time-locked
-    juce::int64 getOffset() const { return state[P::offset]; }      // into the audio file
-    juce::int64 getLength() const { return state[P::length]; }
     int getRating() const { return state[P::rating]; }              // 0 = unrated, 1 to 5
+    std::vector<Clip> getClips() const;
+    /** Where the lane has audio: the first clip's start to the last clip's end, in samples (an
+        empty lane gives 0, 0). Clips on take lanes are time-locked. */
+    juce::int64 getStart() const;
+    juce::int64 getEnd() const;
+    juce::int64 getLength() const { return getEnd() - getStart(); }
+    /** True when unmuted audio clips on this lane cover every sample of [start, end). */
+    bool covers (juce::int64 start, juce::int64 end) const;
+    /** The audio clip that plays at `position` (the last one, where clips overlap), or invalid. */
+    Clip clipAt (juce::int64 position) const;
+    /** The recorded file and offset of the lane's first clip (a fresh take has exactly one). */
+    juce::String getAudioId() const;
+    juce::int64 getOffset() const;
 };
 
 struct Insert : Node
@@ -198,6 +210,8 @@ struct Track : Node
     std::vector<Row> getRows() const;
     std::vector<Lane> getLanes() const;
     std::vector<Take> getTakes() const;
+    /** Every container of clips on the track: its lanes, then its take lanes (vocal tracks). */
+    std::vector<Lane> getClipLanes() const;
     std::vector<CompSegment> getComp() const;
     Strip getStrip() const { return Strip (state.getChildWithName (NodeType::Strip)); }
     bool isBus() const { auto t = getType(); return t == TrackType::bus || t == TrackType::group || t == TrackType::master; }
@@ -227,6 +241,9 @@ struct Song : Node
     /** Any object with this id anywhere in the song, or an invalid tree. */
     juce::ValueTree findById (const juce::String& id) const;
 };
+
+/** True for a node that holds clips: a track lane, or a vocal track's take lane (format 3). */
+bool isClipLane (const juce::ValueTree&);
 
 /** Every child of a list container, or an empty list when the container is absent. */
 std::vector<juce::ValueTree> listItems (const juce::ValueTree& parent, const juce::Identifier& listKey);
