@@ -18,7 +18,7 @@ You need Visual Studio 2026 with the **Desktop development with C++** workload (
 3. Go to the repo folder (in GitHub Desktop, **Repository > Show in Explorer** shows where it is) and run:
 
    ```powershell
-   cd C:\Users\Darius\Documents\GitHub\loud-kid-daw\loud-kid-daw
+   cd "$env:USERPROFILE\Documents\GitHub\loud-kid-daw\loud-kid-daw"
    cmake --preset windows
    cmake --build --preset spike
    cmake --build --preset tests

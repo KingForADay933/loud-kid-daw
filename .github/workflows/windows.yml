@@ -9,6 +9,9 @@
 #              runs CampusTimelineTests, and saves screenshots of the window as an artifact.
 #              Also needs LKA_DEPLOY_KEY.
 #
+# The workflow uses pull_request (never pull_request_target), so pull requests from forks get no
+# secrets. The two jobs that need LKA_DEPLOY_KEY skip themselves on those; the engine job still runs.
+#
 # Nothing here needs audio hardware.
 name: Windows build
 
@@ -95,7 +98,8 @@ jobs:
   app:
     name: Campus app and timeline tests (x64 Release)
     needs: detect
-    if: needs.detect.outputs.engine == 'true'
+    # Skipped on pull requests from forks: GitHub gives them no secrets, so they can't fetch loud-kid-audio.
+    if: needs.detect.outputs.engine == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: windows-2025-vs2026
     timeout-minutes: 60
     steps:
@@ -201,6 +205,8 @@ jobs:
 
   lkc-smoke:
     name: LoudKidCore smoke test (x64 Release)
+    # Skipped on pull requests from forks, like the app job.
+    if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: windows-2025-vs2026
     timeout-minutes: 45
     steps:
