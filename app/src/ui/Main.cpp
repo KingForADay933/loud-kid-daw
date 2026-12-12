@@ -4,6 +4,8 @@
 //   Campus "<song>.campus"         opens that song
 //   Campus --demo                  writes the "Late Bus" sample song to a temp folder and opens it
 //   Campus --screenshot out.png [--scene N] [--size 1600x900]
+//                                  scenes: 1-3 timeline tools, 4 new song, 5 step grid,
+//                                  6 piano roll, 7 step grid maximised
 //                                  opens the demo, saves a picture of the window, then quits
 //   Campus --no-audio              runs without the audio engine (silent; the playhead still moves)
 //   Campus --bounce out.wav [--seconds N] [--pattern] [song.campus]
@@ -253,6 +255,33 @@ private:
         {
             // A new, empty song.
             main.getSession().newSong();
+        }
+        else if (scene >= 5 && scene <= 7)
+        {
+            // 5: the step grid on Beat 2. 6: the piano roll on its Keys row. 7: the grid maximised.
+            auto& doc = s.getDocument();
+            auto song = doc.getSong();
+            auto kit = song.getTracks().front();
+            Pattern beat2;
+            for (auto& p : song.getPatterns()) if (p.getName() == "Beat 2") beat2 = p;
+            if (beat2.isValid())
+            {
+                auto keys = kit.getRows()[7].getId();
+                SongEditor ed (doc);
+                // A small chord line for the picture (C minor-ish over two bars of the loop).
+                std::vector<int> old;
+                for (auto& rn : patterns::rowNotes (beat2, keys)) old.push_back (rn.index);
+                ed.removeNotes (beat2.getId(), old);
+                ed.addNotes (beat2.getId(), { { keys, 0, 720, 96, 60, false }, { keys, 0, 720, 84, 63, false }, { keys, 0, 720, 80, 67, false },
+                                              { keys, 960, 480, 90, 58, false }, { keys, 960, 480, 80, 62, false }, { keys, 960, 480, 76, 65, false },
+                                              { keys, 1920, 960, 92, 56, false }, { keys, 1920, 960, 82, 60, false }, { keys, 1920, 960, 78, 63, false },
+                                              { keys, 3000, 360, 100, 67, true }, { keys, 3360, 240, 70, 66, false } });
+                ed.setKey ("C", "minor");
+                main.openPattern (beat2.getId());
+                if (scene == 6) main.openPianoRoll (beat2.getId(), keys);
+                if (scene == 7) main.getBottomPanel().setMaximised (true);
+                s.setPlayheadTick (bar * 4 + ticksPerQuarter * 2);
+            }
         }
         s.changed();
     }

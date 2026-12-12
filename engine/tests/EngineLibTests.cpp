@@ -552,6 +552,40 @@ void testPatterns()
     pm.engine.sendLiveMidi (k2, juce::MidiMessage::noteOn (1, 60, (juce::uint8) 100));
     pm.run (1);
     expect (! log2->events.empty() && log2->events.front().note == 60, "note 60 arrived");
+
+    section ("Auditions play while stopped; muted and soloed grid rows (Spec 6, Spec 13)");
+    pm.engine.stop();
+    pm.run (2);
+    log2->events.clear();
+    pm.engine.sendLiveMidi (k2, juce::MidiMessage::noteOn (2, 48, (juce::uint8) 90));
+    pm.run (1);
+    expect (! log2->events.empty() && log2->events.front().note == 48 && log2->events.front().channel == 2, "a preview note reaches a stopped instrument");
+
+    const auto snare = pm.ed->addRow (k2, "Snare", RowKind::hit, "A2", 60);
+    pm.ed->setStep (p2, snare, 4, true);
+    auto countOns = [&] (int bars)
+    {
+        pm.rebuild();
+        auto* l = dynamic_cast<MidiLog*> (made[pm.doc->getSong().findTrack (k2).getInstrument().getId()]);
+        l->events.clear();
+        pm.engine.locate (0);
+        pm.engine.play();
+        pm.run ((int) (bar * bars / block));
+        pm.engine.stop();
+        pm.run (2);
+        std::map<int, int> perNote;
+        for (auto& e : l->events) if (e.on) ++perNote[e.note];
+        return perNote;
+    };
+    auto ons2 = countOns (1);
+    expect (ons2[36] == 2 && ons2[37] == 1, "kick twice, snare once in one bar");
+    pm.ed->setRowMute (k2, row, true);
+    ons2 = countOns (1);
+    expect (ons2[36] == 0 && ons2[37] == 1, "a muted row is silent");
+    pm.ed->setRowMute (k2, row, false);
+    pm.ed->setRowSolo (k2, snare, true);
+    ons2 = countOns (1);
+    expect (ons2[36] == 0 && ons2[37] == 1, "a soloed row silences the others");
 }
 
 // ---- Recording ---------------------------------------------------------------------------------

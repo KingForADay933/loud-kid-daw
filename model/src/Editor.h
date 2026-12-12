@@ -25,6 +25,23 @@ struct RecordedFile
     juce::int64 length = 0;  // samples
 };
 
+/** One pattern note as plain values (Spec 6 / Spec 13), for editing several at once. */
+struct NoteData
+{
+    juce::String row;
+    juce::int64 tick = 0;
+    juce::int64 length = ticksPerQuarter / 4;
+    int velocity = 100;
+    int note = -1;          // note rows only; -1 = the row's root
+    bool slide = false;
+
+    static NoteData from (const Note&);
+    bool operator== (const NoteData& o) const
+    {
+        return row == o.row && tick == o.tick && length == o.length && velocity == o.velocity && note == o.note && slide == o.slide;
+    }
+};
+
 class SongEditor
 {
 public:
@@ -101,11 +118,35 @@ public:
     /** Deletes a row and its notes in every pattern of the track. */
     void deleteRow (const juce::String& trackId, const juce::String& rowId);
 
-    /** Turns a grid step on or off: a one-step note at the step's tick. Note rows get the row's root. */
+    /** Turns a grid step on or off. On: a one-step note at the step's tick (note rows get the
+        row's root). Off: removes every note of the row that starts inside the step (Spec 13). */
     void setStep (const juce::String& patternId, const juce::String& rowId, int step, bool on, int velocity = 100);
     void addNote (const juce::String& patternId, const juce::String& rowId, juce::int64 tick,
                   juce::int64 lengthTicks, int velocity, int note = -1, bool slide = false);
     void removeNote (const juce::String& patternId, int noteIndex);
+
+    /** Step size: 120 (1/32), 160 (1/16 triplet), 240 (1/16) or 480 (1/8) ticks. */
+    juce::Result setPatternStepTicks (const juce::String& patternId, juce::int64 stepTicks);
+    /** 0 to 100 % (Spec 6). Merges inside a gesture. */
+    void setPatternSwing (const juce::String& patternId, double percent);
+    void renameRow (const juce::String& trackId, const juce::String& rowId, const juce::String& name);
+    /** Mute and solo for a row inside the grid only (Spec 6); the mixer has its own. */
+    void setRowMute (const juce::String& trackId, const juce::String& rowId, bool);
+    void setRowSolo (const juce::String& trackId, const juce::String& rowId, bool);
+    /** "Make this a note row" (Spec 13) and back. Notes on a new note row get the row's root;
+        notes on a new hit row lose their pitch and slide. */
+    void setRowKind (const juce::String& trackId, const juce::String& rowId, RowKind);
+    /** Points a row at another Talent Show pad (a sound dropped on it, Spec 6). */
+    void setRowTarget (const juce::String& trackId, const juce::String& rowId, const juce::String& pad, int rootNote);
+    /** One pad of a track's Talent Show (its `extra.pads` entry, Spec 7); a void var clears it. */
+    void setInstrumentPad (const juce::String& trackId, const juce::String& pad, const juce::var& padEntry);
+
+    /** Several notes at once, as one undo step (piano roll gestures, Spec 13). Notes are clamped
+        into the pattern (no start before it, no end past it) and kept sorted by tick. Return the
+        notes' indices afterwards, in the order given. */
+    std::vector<int> addNotes (const juce::String& patternId, const std::vector<NoteData>&);
+    std::vector<int> updateNotes (const juce::String& patternId, const std::vector<int>& indices, const std::vector<NoteData>&);
+    void removeNotes (const juce::String& patternId, std::vector<int> indices);
 
     // ---- Clips --------------------------------------------------------------------------
     /** Refuses a pattern that belongs to another track (Spec 6, M2). */
@@ -157,6 +198,9 @@ private:
     juce::ValueTree copyPattern (const juce::ValueTree& pattern, const juce::String& newTrackId, juce::UndoManager*);
     void writeComp (juce::ValueTree track, const std::vector<CompSegment>&, juce::UndoManager*);
     juce::ValueTree findInsert (const juce::String& trackId, int slot) const;
+    juce::ValueTree findRow (const juce::String& trackId, const juce::String& rowId) const;
+    void writeNote (juce::ValueTree note, const NoteData&, const Pattern&, juce::UndoManager*);
+    std::vector<int> sortNotes (juce::ValueTree notes, const std::vector<juce::ValueTree>& follow, juce::UndoManager*);
 
     SongDocument& doc;
 };

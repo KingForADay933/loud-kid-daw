@@ -56,6 +56,10 @@ std::vector<KeyBinding> makeKeymap()
         { Command::toggleBrowser,    "Sound browser",            "F8",               "FL Studio", { key (K::F8Key) } },
         { Command::toggleHelp,       "Help strip",               "F1",               "Campus", { key (K::F1Key) } },
         { Command::toggleSnap,       "Snap on / off",            "Ctrl+Shift+N",     "Campus", { key ('N', ctrl | shift) } },
+        { Command::insertPattern,    "Insert pattern at playhead", "Insert",         "Campus", { key (K::insertKey) } },
+        { Command::showStepGrid,     "Step grid",                "F6",               "FL Studio", { key (K::F6Key) } },
+        { Command::showPianoRoll,    "Piano roll",               "F7",               "FL Studio", { key (K::F7Key) } },
+        { Command::maximisePanel,    "Maximise bottom panel",    "F11",              "Campus", { key (K::F11Key) } },
     };
 }
 

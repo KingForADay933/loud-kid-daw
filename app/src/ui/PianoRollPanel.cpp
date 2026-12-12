@@ -1,0 +1,978 @@
+// LKA Campus basic piano roll. AGPLv3.
+#include "PianoRollPanel.h"
+#include <cmath>
+#include <limits>
+
+namespace campus
+{
+using namespace patterns;
+
+namespace
+{
+void help (juce::Component& c, const juce::String& text) { c.getProperties().set ("help", text); }
+const juce::String arrow (juce::CharPointer_UTF8 (" \xe2\x96\xbe"));
+bool isBlackKey (int note) { const int pc = note % 12; return pc == 1 || pc == 3 || pc == 6 || pc == 8 || pc == 10; }
+
+juce::String barsBeatsStep (juce::int64 tick)
+{
+    const auto bar = tick / 3840, beat = (tick % 3840) / 960, step = (tick % 960) / 240;
+    return juce::String (bar + 1) + "." + juce::String (beat + 1) + "." + juce::String (step + 1);
+}
+
+juce::String lengthText (juce::int64 ticks)
+{
+    if (ticks % 240 == 0) return juce::String (ticks / 240) + (ticks == 240 ? " step" : " steps");
+    return juce::String (ticks) + " ticks";
+}
+} // namespace
+
+// ---- Canvas: ruler, keys, notes, velocity lane -------------------------------------------------
+
+class PianoRollPanel::Canvas final : public juce::Component
+{
+public:
+    Canvas (PianoRollPanel& p, PatternUi& u) : panel (p), ui (u)
+    {
+        setWantsKeyboardFocus (false);
+        help (*this, "Click to draw a note, drag right for its length. Drag a note to move it, its right edge to stretch it; "
+                     "right-click deletes. Ctrl-drag selects, Shift-drag copies, Alt turns snap off. Double-click toggles slide.");
+    }
+
+    static constexpr int keysWidth = 54, rulerHeight = 22, velocityHeight = 64;
+    double pixelsPerTick = 0.25, scrollTick = 0;
+    float rowHeight = 13.0f;
+    double topNote = 84;          // note at the top edge (fractional while scrolling)
+    juce::int64 playTick = -1;
+
+    Pattern pattern() const { return ui.pattern(); }
+    Row row() const { return ui.row(); }
+
+    juce::Rectangle<int> noteArea() const { return { keysWidth, rulerHeight, getWidth() - keysWidth, getHeight() - rulerHeight - velocityHeight }; }
+    juce::Rectangle<int> velocityArea() const { return { keysWidth, getHeight() - velocityHeight, getWidth() - keysWidth, velocityHeight }; }
+
+    float xOf (juce::int64 tick) const { return (float) keysWidth + (float) (((double) tick - scrollTick) * pixelsPerTick); }
+    juce::int64 tickAt (float x) const { return (juce::int64) std::floor (scrollTick + (double) (x - (float) keysWidth) / pixelsPerTick); }
+    float yOf (int note) const { return (float) rulerHeight + (float) (topNote - (double) note) * rowHeight; }
+    int noteAt (float y) const { return juce::jlimit (0, 127, (int) std::ceil (topNote - (double) (y - (float) rulerHeight) / rowHeight)); }
+
+    juce::Rectangle<float> rectOf (const NoteData& n) const
+    {
+        const float x = xOf (n.tick), r = xOf (n.tick + n.length);
+        return { x, yOf (n.note), juce::jmax (3.0f, r - x), rowHeight };
+    }
+
+    void fit()
+    {
+        auto p = pattern();
+        if (! p.isValid() || getWidth() <= keysWidth) return;
+        const auto len = juce::jmax<juce::int64> (3840, p.getLengthTicks());
+        pixelsPerTick = (double) (getWidth() - keysWidth - 12) / (double) len;
+        scrollTick = 0;
+        // Centre the row's notes, or its root when it is empty (Spec 13).
+        int lo = 127, hi = 0;
+        for (auto& rn : rowNotes (p, row().getId())) { lo = juce::jmin (lo, rn.data.note); hi = juce::jmax (hi, rn.data.note); }
+        const double centre = lo <= hi ? (lo + hi) * 0.5 : (double) row().getRoot();
+        const double visible = (double) noteArea().getHeight() / rowHeight;
+        topNote = juce::jlimit (visible - 1.0, 127.0, centre + visible * 0.5);
+        repaint();
+    }
+
+    // ---- painting ----
+
+    void paint (juce::Graphics& g) override
+    {
+        g.fillAll (Pal::bg());
+        auto p = pattern();
+        auto rw = row();
+        if (! p.isValid() || ! rw.isValid())
+        {
+            g.setColour (Pal::muted());
+            g.setFont (lkc::Fonts::body (13.0f));
+            g.drawFittedText (! p.isValid() ? "No pattern open. Make a beat in the step grid first."
+                                            : "This track has no note rows. In the step grid, right-click a row and pick \"Make this a note row\".",
+                              getLocalBounds().reduced (20), juce::Justification::centred, 2);
+            return;
+        }
+        const auto key = SongKey::of (ui.song());
+        const auto area = noteArea();
+        const auto len = p.getLengthTicks();
+        const auto colour = colourFromHex (ui.track().getColour());
+
+        // Rows: in-key lighter, C rows tinted, out-of-key darker (Spec 13).
+        g.saveState();
+        g.reduceClipRegion (area);
+        const int first = noteAt ((float) area.getBottom()), last = noteAt ((float) area.getY());
+        for (int n = first; n <= last; ++n)
+        {
+            const float y = yOf (n);
+            auto c = inKey (n, key) ? juce::Colour (0xff202020) : juce::Colour (0xff141414);
+            if (n % 12 == key.root) c = c.interpolatedWith (Pal::yellow(), 0.06f);
+            g.setColour (c);
+            g.fillRect ((float) area.getX(), y, (float) area.getWidth(), rowHeight);
+            g.setColour (juce::Colour (0xff0c0c0c));
+            g.fillRect ((float) area.getX(), y + rowHeight - 1.0f, (float) area.getWidth(), 1.0f);
+        }
+        // Grid lines: snap (faint), beats, bars.
+        const auto snap = juce::jmax<juce::int64> (1, ui.snapTicks);
+        for (auto t = floorToGrid ((juce::int64) scrollTick, snap); xOf (t) < (float) area.getRight(); t += snap)
+        {
+            if (t < 0) continue;
+            const float x = xOf (t);
+            const bool bar = t % 3840 == 0, beat = t % 960 == 0;
+            g.setColour (bar ? juce::Colour (0xff4a4a4a) : beat ? juce::Colour (0xff2e2e2e) : juce::Colour (0xff1c1c1c));
+            g.fillRect (x, (float) area.getY(), bar ? 1.5f : 1.0f, (float) area.getHeight());
+        }
+        // Past the pattern's end: not editable.
+        if (xOf (len) < (float) area.getRight())
+        {
+            g.setColour (juce::Colours::black.withAlpha (0.55f));
+            g.fillRect (juce::Rectangle<float> (xOf (len), (float) area.getY(), (float) area.getRight() - xOf (len), (float) area.getHeight()));
+        }
+
+        // Notes.
+        const auto notes = rowNotes (p, rw.getId());
+        for (auto& rn : notes)
+        {
+            if (rn.data.tick >= len) continue;   // hidden past the end until the pattern grows again
+            auto r = rectOf (rn.data).reduced (0.5f, 1.0f);
+            const bool sel = panel.selection.count (rn.index) > 0;
+            g.setColour (sel ? colour.brighter (0.35f) : colour.withMultipliedBrightness (0.55f + 0.45f * (float) rn.data.velocity / 127.0f));
+            g.fillRoundedRectangle (r, 3.0f);
+            g.setColour (sel ? Pal::text() : colour.darker (0.5f));
+            g.drawRoundedRectangle (r, 3.0f, sel ? 1.5f : 1.0f);
+            if (r.getWidth() > 34.0f && rowHeight >= 11.0f)
+            {
+                g.setColour (Pal::ink());
+                g.setFont (lkc::Fonts::body (juce::jmin (10.5f, rowHeight - 2.0f), true));
+                g.drawText (noteName (rn.data.note), r.reduced (4.0f, 0.0f).toNearestInt(), juce::Justification::centredLeft, false);
+            }
+            if (rn.data.slide)
+            {
+                g.setColour (Pal::ink());
+                g.drawLine (r.getRight() - 9.0f, r.getBottom() - 2.0f, r.getRight() - 2.0f, r.getY() + 2.0f, 1.5f);
+            }
+            if (! inKey (rn.data.note, key))
+            {
+                g.setColour (Pal::tangerine());
+                g.fillEllipse (r.getX() - 3.0f, r.getCentreY() - 2.5f, 5.0f, 5.0f);
+            }
+        }
+        if (! box.isEmpty())
+        {
+            g.setColour (Pal::yellow().withAlpha (0.12f));
+            g.fillRect (box);
+            g.setColour (Pal::yellow());
+            g.drawRect (box, 1.0f);
+        }
+        if (playTick >= 0)
+        {
+            g.setColour (Pal::text());
+            g.fillRect (xOf (playTick), (float) area.getY(), 1.5f, (float) area.getHeight());
+        }
+        g.restoreState();
+
+        paintKeys (g, key);
+        paintRuler (g, len);
+        paintVelocity (g, notes, colour, len);
+    }
+
+    void paintKeys (juce::Graphics& g, SongKey key)
+    {
+        auto area = juce::Rectangle<int> (0, rulerHeight, keysWidth, noteArea().getHeight());
+        g.saveState();
+        g.reduceClipRegion (area);
+        g.setColour (Pal::surface());
+        g.fillRect (area);
+        const int first = noteAt ((float) area.getBottom()), last = noteAt ((float) area.getY());
+        for (int n = first; n <= last; ++n)
+        {
+            const float y = yOf (n);
+            const bool black = isBlackKey (n);
+            g.setColour (black ? juce::Colour (0xff111111) : juce::Colour (0xffd9d4c8));
+            g.fillRect (black ? 0.0f : 0.0f, y, black ? (float) keysWidth * 0.62f : (float) keysWidth - 1.0f, rowHeight - 1.0f);
+            if (n % 12 == 0 && rowHeight >= 9.0f)
+            {
+                g.setColour (juce::Colour (0xff222222));
+                g.setFont (lkc::Fonts::body (juce::jmin (10.0f, rowHeight - 1.0f), true));
+                g.drawText (noteName (n), juce::Rectangle<float> (0, y, (float) keysWidth - 5.0f, rowHeight).toNearestInt(), juce::Justification::centredRight);
+            }
+            if (inKey (n, key))
+            {
+                g.setColour (Pal::yellow().withAlpha (0.8f));
+                g.fillRect ((float) keysWidth - 3.0f, y + 1.0f, 2.0f, rowHeight - 3.0f);
+            }
+        }
+        g.restoreState();
+        g.setColour (Pal::outline());
+        g.fillRect (keysWidth - 1, rulerHeight, 1, area.getHeight());
+    }
+
+    void paintRuler (juce::Graphics& g, juce::int64 len)
+    {
+        auto r = juce::Rectangle<int> (0, 0, getWidth(), rulerHeight);
+        g.setColour (Pal::surface());
+        g.fillRect (r);
+        g.setColour (Pal::outline());
+        g.fillRect (0, rulerHeight - 1, getWidth(), 1);
+        g.saveState();
+        g.reduceClipRegion (r.withTrimmedLeft (keysWidth));
+        for (juce::int64 t = juce::jmax<juce::int64> (0, floorToGrid ((juce::int64) scrollTick, 960)); xOf (t) < (float) getWidth(); t += 960)
+        {
+            const float x = xOf (t);
+            const bool bar = t % 3840 == 0;
+            g.setColour (t >= len ? Pal::outline() : (bar ? Pal::text() : Pal::muted()));
+            g.fillRect (x, bar ? 6.0f : 13.0f, 1.0f, bar ? 16.0f : 9.0f);
+            if (bar)
+            {
+                g.setFont (lkc::Fonts::body (11.0f, true));
+                g.drawText (juce::String (t / 3840 + 1), juce::Rectangle<float> (x + 4.0f, 2.0f, 40.0f, 16.0f).toNearestInt(), juce::Justification::centredLeft);
+            }
+        }
+        if (playTick >= 0)
+        {
+            g.setColour (Pal::yellow());
+            juce::Path tri;
+            const float x = xOf (playTick);
+            tri.addTriangle (x - 5.0f, 12.0f, x + 5.0f, 12.0f, x, 21.0f);
+            g.fillPath (tri);
+        }
+        g.restoreState();
+        g.setColour (Pal::muted());
+        g.setFont (lkc::Fonts::body (10.0f, true));
+        g.drawText ("keys", juce::Rectangle<int> (0, 0, keysWidth, rulerHeight), juce::Justification::centred);
+    }
+
+    void paintVelocity (juce::Graphics& g, const std::vector<RowNote>& notes, juce::Colour colour, juce::int64 len)
+    {
+        auto area = velocityArea();
+        g.setColour (Pal::surface());
+        g.fillRect (area.withX (0).withWidth (getWidth()));
+        g.setColour (Pal::outline());
+        g.fillRect (0, area.getY(), getWidth(), 1);
+        g.setColour (Pal::muted());
+        g.setFont (lkc::Fonts::body (10.0f, true));
+        g.drawText ("Vel", juce::Rectangle<int> (0, area.getY(), keysWidth, area.getHeight()), juce::Justification::centred);
+        g.saveState();
+        g.reduceClipRegion (area);
+        const float bottom = (float) area.getBottom() - 4.0f, top = (float) area.getY() + 6.0f;
+        for (auto& rn : notes)
+        {
+            if (rn.data.tick >= len) continue;
+            const float x = xOf (rn.data.tick);
+            const float y = bottom - (bottom - top) * (float) rn.data.velocity / 127.0f;
+            const bool sel = panel.selection.count (rn.index) > 0;
+            g.setColour (sel ? Pal::yellow() : colour);
+            g.fillRect (x, y, 2.0f, bottom - y);
+            g.fillEllipse (x - 3.0f, y - 3.0f, 8.0f, 8.0f);
+        }
+        g.restoreState();
+    }
+
+    // ---- hit testing ----
+
+    struct Hit { int index = -1; bool edge = false; };
+    Hit hitAt (juce::Point<float> pos) const
+    {
+        auto p = pattern();
+        Hit h;
+        for (auto& rn : rowNotes (p, row().getId()))
+        {
+            if (rn.data.tick >= p.getLengthTicks()) continue;
+            auto r = rectOf (rn.data);
+            if (r.contains (pos))
+            {
+                h.index = rn.index;
+                h.edge = pos.x >= r.getRight() - juce::jmin (6.0f, r.getWidth() * 0.35f);
+            }
+        }
+        return h;
+    }
+
+    int stemAt (float x) const
+    {
+        auto p = pattern();
+        int best = -1;
+        float bestD = 6.0f;
+        for (auto& rn : rowNotes (p, row().getId()))
+        {
+            const float d = std::abs (xOf (rn.data.tick) - x);
+            if (d < bestD || (juce::approximatelyEqual (d, bestD) && panel.selection.count (rn.index) > 0)) { bestD = d; best = rn.index; }
+        }
+        return best;
+    }
+
+    // ---- gestures ----
+
+    enum class Drag { none, draw, move, stretch, box, paint, erase, velocity, audition, slip, ruler } drag = Drag::none;
+    std::vector<int> dragIdx;
+    std::vector<NoteData> orig;
+    juce::int64 anchorTick = 0, lastPaintTick = -1;
+    int anchorNote = 0, lastPreviewNote = -1;
+    bool copied = false, gestureOpen = false, boxAdds = false;
+    juce::Rectangle<float> box;
+    std::set<int> boxStart;
+
+    juce::int64 snapOf (const juce::MouseEvent& e) const { return e.mods.isAltDown() ? 1 : juce::jmax<juce::int64> (1, ui.snapTicks); }
+    SongEditor editor() const { return SongEditor (ui.state.getDocument()); }
+
+    void begin (const juce::String& name) { if (! gestureOpen) { ui.state.getDocument().beginGesture (name); gestureOpen = true; } }
+
+    int pitchFor (int note) const { return ui.keepInKey ? snapUpInKey (note, SongKey::of (ui.song())) : note; }
+
+    void capture (const std::vector<int>& idx)
+    {
+        dragIdx = idx;
+        orig.clear();
+        auto notes = pattern().getNotes();
+        for (int i : idx) orig.push_back (NoteData::from (notes[(size_t) i]));
+    }
+
+    std::vector<int> selectionVector() const { return { panel.selection.begin(), panel.selection.end() }; }
+    void select (const std::vector<int>& idx) { panel.selection = { idx.begin(), idx.end() }; }
+
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        panel.grabKeyboardFocus();
+        drag = Drag::none;
+        copied = false;
+        auto p = pattern();
+        auto rw = row();
+        if (! p.isValid() || ! rw.isValid()) return;
+        const auto pos = e.position;
+        const auto trackId = ui.track().getId();
+
+        if (pos.x < (float) keysWidth && pos.y > (float) rulerHeight && pos.y < (float) velocityArea().getY())
+        {
+            ui.state.getTransport().previewNote (trackId, rw.getId(), noteAt (pos.y), 100);   // keys always sound
+            return;
+        }
+        if (pos.y < (float) rulerHeight)
+        {
+            drag = Drag::ruler;
+            ui.state.setPlayheadTick (juce::jlimit<juce::int64> (0, p.getLengthTicks(), floorToGrid (tickAt (pos.x), snapOf (e))));
+            return;
+        }
+        if (velocityArea().toFloat().contains (pos))
+        {
+            const int stem = stemAt (pos.x);
+            if (stem < 0) return;
+            if (panel.selection.count (stem) == 0) select ({ stem });
+            capture (selectionVector());
+            anchorNote = (int) pos.y;
+            begin ("Velocity");
+            drag = Drag::velocity;
+            mouseDrag (e);
+            return;
+        }
+
+        const auto tool = ui.state.tools.getActive();
+        ui.state.tools.noteMouseUsed();
+        const auto hit = hitAt (pos);
+        anchorTick = tickAt (pos.x);
+        anchorNote = noteAt (pos.y);
+
+        if (e.mods.isCommandDown() || (tool == Tool::select && hit.index < 0))
+        {
+            drag = Drag::box;
+            boxAdds = e.mods.isShiftDown();
+            boxStart = boxAdds ? panel.selection : std::set<int>();
+            box = juce::Rectangle<float> (pos, pos);
+            return;
+        }
+        if (e.mods.isPopupMenu() || tool == Tool::erase)
+        {
+            if (hit.index >= 0)
+            {
+                begin ("Delete notes");
+                const bool inSel = panel.selection.count (hit.index) > 0 && e.mods.isPopupMenu();
+                editor().removeNotes (p.getId(), inSel ? selectionVector() : std::vector<int> { hit.index });
+                panel.selection.clear();
+            }
+            drag = Drag::erase;
+            return;
+        }
+        if (tool == Tool::mute)
+        {
+            ui.say ("Muting single notes needs a new song-file field; it comes with the next file-format update. Delete (D) or lower the velocity for now.");
+            ui.state.changed();
+            return;
+        }
+        if (tool == Tool::playback)
+        {
+            drag = Drag::audition;
+            ui.state.getTransport().startAudition (ui.state.map().ticksToSamples (juce::jmax<juce::int64> (0, anchorTick)));
+            return;
+        }
+        if (tool == Tool::slice)
+        {
+            if (hit.index < 0) return;
+            auto d = NoteData::from (p.getNotes()[(size_t) hit.index]);
+            const auto cut = roundToGrid (anchorTick, snapOf (e));
+            if (cut <= d.tick || cut >= d.tick + d.length) return;
+            ScopedCommand cmd (ui.state.getDocument(), "Slice note");
+            auto second = d;
+            second.tick = cut;
+            second.length = d.tick + d.length - cut;
+            d.length = cut - d.tick;
+            editor().updateNotes (p.getId(), { hit.index }, { d });
+            auto made = editor().addNotes (p.getId(), { second });
+            select (made);
+            return;
+        }
+        if (hit.index >= 0)
+        {
+            if (e.mods.isShiftDown() && tool != Tool::draw && tool != Tool::smart && tool != Tool::paint && tool != Tool::slip)
+            {
+                // Select tool: Shift-click adds to the selection.
+                if (panel.selection.count (hit.index) > 0) panel.selection.erase (hit.index); else panel.selection.insert (hit.index);
+                repaint();
+                return;
+            }
+            if (panel.selection.count (hit.index) == 0) select ({ hit.index });
+            if (hit.edge && tool != Tool::slip)
+            {
+                capture (selectionVector());
+                begin ("Stretch notes");
+                drag = Drag::stretch;
+            }
+            else
+            {
+                capture (selectionVector());
+                begin (e.mods.isShiftDown() ? "Copy notes" : (tool == Tool::slip ? "Slip notes" : "Move notes"));
+                drag = tool == Tool::slip ? Drag::slip : Drag::move;
+                lastPreviewNote = NoteData::from (p.getNotes()[(size_t) hit.index]).note;
+                ui.preview (trackId, rw.getId(), lastPreviewNote);
+            }
+            panel.repaint();
+            return;
+        }
+
+        // Empty spot: Draw (and Smart) add a note; Paint lays a run of them.
+        const auto snap = snapOf (e);
+        const auto start = juce::jlimit<juce::int64> (0, p.getLengthTicks() - 1, floorToGrid (anchorTick, snap));
+        const int note = pitchFor (anchorNote);
+        begin (tool == Tool::paint ? "Paint notes" : "Draw note");
+        auto made = editor().addNotes (p.getId(), { { rw.getId(), start, ui.newNoteTicks, 100, note, false } });
+        select (made);
+        capture (made);
+        ui.preview (trackId, rw.getId(), note);
+        drag = tool == Tool::paint ? Drag::paint : Drag::draw;
+        lastPaintTick = start;
+        panel.selectionEdited (made);
+    }
+
+    void mouseDrag (const juce::MouseEvent& e) override
+    {
+        auto p = pattern();
+        if (! p.isValid() || drag == Drag::none) return;
+        const auto pos = e.position;
+        const auto snap = snapOf (e);
+        const auto key = SongKey::of (ui.song());
+        auto ed = editor();
+
+        switch (drag)
+        {
+            case Drag::ruler:
+                ui.state.setPlayheadTick (juce::jlimit<juce::int64> (0, p.getLengthTicks(), floorToGrid (tickAt (pos.x), snap)));
+                break;
+            case Drag::velocity:
+            {
+                auto area = velocityArea().toFloat();
+                const float bottom = area.getBottom() - 4.0f, top = area.getY() + 6.0f;
+                const int v = juce::jlimit (1, 127, juce::roundToInt ((bottom - pos.y) / (bottom - top) * 127.0f));
+                auto data = orig;
+                for (auto& d : data) d.velocity = v;
+                dragIdx = ed.updateNotes (p.getId(), dragIdx, data);
+                select (dragIdx);
+                ui.say ("Velocity " + juce::String (v));
+                break;
+            }
+            case Drag::box:
+            {
+                box = juce::Rectangle<float> (e.mouseDownPosition, pos);
+                auto sel = boxStart;
+                for (auto& rn : rowNotes (p, row().getId()))
+                    if (rectOf (rn.data).intersects (box)) sel.insert (rn.index);
+                panel.selection = sel;
+                break;
+            }
+            case Drag::erase:
+            {
+                const auto hit = hitAt (pos);
+                if (hit.index >= 0) { begin ("Delete notes"); ed.removeNotes (p.getId(), { hit.index }); panel.selection.clear(); }
+                break;
+            }
+            case Drag::draw:
+            case Drag::stretch:
+            {
+                // Length follows the mouse, snapped; a stretch stops at the pattern's end.
+                auto data = orig;
+                const auto delta = tickAt (pos.x) - anchorTick;
+                for (auto& d : data)
+                {
+                    const auto base = drag == Drag::draw ? d.tick : d.tick + d.length;
+                    const auto end = juce::jmax (d.tick + snap, roundToGrid (base + delta, snap));
+                    d.length = juce::jmin (end, p.getLengthTicks()) - d.tick;
+                    if (drag == Drag::draw) d.length = juce::jmax (d.length, juce::jmin (ui.newNoteTicks, p.getLengthTicks() - d.tick));
+                }
+                if (drag == Drag::draw && tickAt (pos.x) > anchorTick + snap / 2)
+                    for (auto& d : data) d.length = juce::jmax (snap, juce::jmin (roundToGrid (tickAt (pos.x), snap), p.getLengthTicks()) - d.tick);
+                dragIdx = ed.updateNotes (p.getId(), dragIdx, data);
+                select (dragIdx);
+                break;
+            }
+            case Drag::move:
+            case Drag::slip:
+            {
+                if (orig.empty()) break;
+                // The clicked note's start snaps; the rest of the selection keeps its spacing.
+                const auto rawDelta = tickAt (pos.x) - anchorTick;
+                auto dT = roundToGrid (orig.front().tick + rawDelta, snap) - orig.front().tick;
+                const int dN = noteAt (pos.y) - anchorNote;
+                if (! copied && e.mods.isShiftDown() && drag == Drag::move && (dT != 0 || dN != 0))
+                {
+                    dragIdx = ed.addNotes (p.getId(), orig);   // Shift-drag copies (Spec 9)
+                    copied = true;
+                }
+                auto data = orig;
+                juce::int64 first = std::numeric_limits<juce::int64>::max(), last = 0;
+                for (auto& d : data) { first = juce::jmin (first, d.tick); last = juce::jmax (last, d.tick + d.length); }
+                const auto len = p.getLengthTicks();
+                if (drag == Drag::move) dT = juce::jlimit (-first, juce::jmax<juce::int64> (0, len - last), dT);
+                for (auto& d : data)
+                {
+                    if (drag == Drag::slip)
+                        d.tick = ((d.tick + dT) % len + len) % len;   // Slip: slides inside the pattern, wrapping round
+                    else
+                        d.tick += dT;
+                    if (dN != 0 && d.note >= 0)
+                    {
+                        d.note = juce::jlimit (0, 127, d.note + dN);
+                        if (ui.keepInKey && ! inKey (d.note, key)) d.note = snapUpInKey (d.note, key);
+                    }
+                }
+                dragIdx = ed.updateNotes (p.getId(), dragIdx, data);
+                select (dragIdx);
+                if (! data.empty() && data.front().note != lastPreviewNote)
+                {
+                    lastPreviewNote = data.front().note;
+                    ui.preview (ui.track().getId(), row().getId(), lastPreviewNote);
+                }
+                break;
+            }
+            case Drag::paint:
+            {
+                // Paint: a run of New-note-length notes along the drag, on the row first pressed.
+                const auto len = juce::jmax<juce::int64> (1, ui.newNoteTicks);
+                const auto t = floorToGrid (tickAt (pos.x), len);
+                const auto start = orig.empty() ? 0 : orig.front().tick;
+                for (auto k = lastPaintTick + len; k <= t && k < p.getLengthTicks(); k += len)
+                {
+                    if (k < start) continue;
+                    auto d = orig.front();
+                    d.tick = k;
+                    auto made = ed.addNotes (p.getId(), { d });
+                    lastPaintTick = k;
+                    juce::ignoreUnused (made);
+                }
+                break;
+            }
+            case Drag::audition:
+            case Drag::none: break;
+        }
+        panel.selectionEdited ({ panel.selection.begin(), panel.selection.end() });
+    }
+
+    void mouseUp (const juce::MouseEvent&) override
+    {
+        if (drag == Drag::audition) ui.state.getTransport().stopAudition();
+        if ((drag == Drag::draw || drag == Drag::stretch) && ! dragIdx.empty())
+        {
+            // New note length remembers the last length drawn or stretched (Spec 13).
+            auto notes = pattern().getNotes();
+            if (juce::isPositiveAndBelow (dragIdx.front(), (int) notes.size()))
+                ui.newNoteTicks = notes[(size_t) dragIdx.front()].getLengthTicks();
+        }
+        if (gestureOpen) { ui.state.getDocument().endGesture(); gestureOpen = false; }
+        drag = Drag::none;
+        box = {};
+        panel.refresh();
+    }
+
+    void mouseDoubleClick (const juce::MouseEvent& e) override
+    {
+        auto p = pattern();
+        const auto hit = hitAt (e.position);
+        if (! p.isValid() || hit.index < 0) return;
+        auto d = NoteData::from (p.getNotes()[(size_t) hit.index]);
+        d.slide = ! d.slide;
+        select (editor().updateNotes (p.getId(), { hit.index }, { d }));
+        ui.say (d.slide ? "Slide on: this note glides into the next one." : "Slide off.");
+        ui.state.changed();
+    }
+
+    void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override
+    {
+        const float dy = w.deltaY != 0.0f ? w.deltaY : w.deltaX;
+        if (e.mods.isCommandDown())
+        {
+            // Ctrl + scroll zooms time around the mouse (as on the timeline, Spec 9).
+            const auto at = (double) tickAt (e.position.x);
+            pixelsPerTick = juce::jlimit (0.02, 4.0, pixelsPerTick * (dy > 0 ? 1.25 : 0.8));
+            scrollTick = juce::jmax (0.0, at - (double) (e.position.x - (float) keysWidth) / pixelsPerTick);
+        }
+        else if (e.mods.isShiftDown())
+        {
+            const double centre = topNote - (double) noteArea().getHeight() / rowHeight * 0.5;
+            rowHeight = juce::jlimit (6.0f, 28.0f, rowHeight * (dy > 0 ? 1.15f : 0.87f));
+            topNote = centre + (double) noteArea().getHeight() / rowHeight * 0.5;
+        }
+        else if (std::abs (w.deltaX) > std::abs (w.deltaY))
+        {
+            scrollTick = juce::jmax (0.0, scrollTick - (double) w.deltaX * 600.0);
+        }
+        else
+        {
+            topNote += dy > 0 ? 3.0 : -3.0;
+        }
+        const double visible = (double) noteArea().getHeight() / rowHeight;
+        topNote = juce::jlimit (visible - 1.0, 127.0, topNote);
+        repaint();
+    }
+
+private:
+    PianoRollPanel& panel;
+    PatternUi& ui;
+};
+
+// ---- Inspector -----------------------------------------------------------------------------
+
+class PianoRollPanel::Inspector final : public juce::Component
+{
+public:
+    Inspector (PianoRollPanel& p, PatternUi& u) : panel (p), ui (u)
+    {
+        help (*this, "The selected note. Up / Down move it in the song key (or by semitones with Keep in key off); Shift moves an octave.");
+        for (auto* b : { &upButton, &downButton, &slideButton, &deleteButton })
+        {
+            b->setWantsKeyboardFocus (false);
+            addAndMakeVisible (b);
+        }
+        upButton.onClick = [this] { panel.keyPressed (juce::KeyPress (juce::KeyPress::upKey)); };
+        downButton.onClick = [this] { panel.keyPressed (juce::KeyPress (juce::KeyPress::downKey)); };
+        deleteButton.onClick = [this] { panel.keyPressed (juce::KeyPress (juce::KeyPress::deleteKey)); };
+        slideButton.onClick = [this]
+        {
+            auto p = ui.pattern();
+            std::vector<int> idx (panel.selection.begin(), panel.selection.end());
+            if (! p.isValid() || idx.empty()) return;
+            std::vector<NoteData> d;
+            const bool on = ! NoteData::from (p.getNotes()[(size_t) idx.front()]).slide;
+            for (int i : idx) { auto n = NoteData::from (p.getNotes()[(size_t) i]); n.slide = on; d.push_back (n); }
+            panel.selectionEdited (SongEditor (ui.state.getDocument()).updateNotes (p.getId(), idx, d));
+        };
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        g.fillAll (Pal::surface());
+        g.setColour (Pal::outline());
+        g.fillRect (getWidth() - 1, 0, 1, getHeight());
+        auto p = ui.pattern();
+        auto r = ui.row();
+        int y = 10;
+        auto line = [&] (const juce::String& label, const juce::String& value, bool strong = false, juce::Colour c = Pal::text())
+        {
+            g.setColour (Pal::muted());
+            g.setFont (lkc::Fonts::body (11.0f));
+            g.drawText (label, 12, y, 70, 18, juce::Justification::centredLeft);
+            g.setColour (c);
+            g.setFont (lkc::Fonts::body (12.5f, strong));
+            g.drawText (value, 78, y, getWidth() - 88, 18, juce::Justification::centredLeft, true);
+            y += 19;
+        };
+        line ("Pattern", p.isValid() ? p.getName() : juce::String ("-"), true);
+        line ("Row", r.isValid() ? r.getName() : juce::String ("-"), true);
+        y += 8;
+        g.setColour (Pal::muted());
+        g.setFont (lkc::Fonts::body (11.0f, true));
+        std::vector<int> idx (panel.selection.begin(), panel.selection.end());
+        g.drawText (idx.size() > 1 ? juce::String (idx.size()) + " notes selected" : juce::String ("Selected note"), 12, y, getWidth() - 20, 18, juce::Justification::centredLeft);
+        y += 20;
+        if (idx.empty() || ! p.isValid() || idx.front() >= (int) p.getNotes().size())
+        {
+            g.setColour (Pal::muted());
+            g.setFont (lkc::Fonts::body (11.5f));
+            g.drawFittedText ("Click a note, or Ctrl-drag to select several.", 12, y, getWidth() - 24, 34, juce::Justification::topLeft, 2);
+            return;
+        }
+        auto n = NoteData::from (p.getNotes()[(size_t) idx.front()]);
+        const auto key = SongKey::of (ui.song());
+        line ("Note", noteName (n.note) + (inKey (n.note, key) ? juce::String() : juce::String ("  (out of key)")), true,
+              inKey (n.note, key) ? Pal::text() : Pal::tangerine());
+        line ("Start", barsBeatsStep (n.tick));
+        line ("Length", lengthText (n.length));
+        line ("Velocity", juce::String (n.velocity));
+        line ("Slide", n.slide ? "on" : "off");
+    }
+
+    void resized() override
+    {
+        auto r = getLocalBounds().reduced (10, 10);
+        r = r.removeFromBottom (62);
+        auto row1 = r.removeFromTop (28);
+        upButton.setBounds (row1.removeFromLeft (row1.getWidth() / 2 - 3));
+        row1.removeFromLeft (6);
+        downButton.setBounds (row1);
+        r.removeFromTop (6);
+        auto row2 = r.removeFromTop (28);
+        slideButton.setBounds (row2.removeFromLeft (row2.getWidth() / 2 - 3));
+        row2.removeFromLeft (6);
+        deleteButton.setBounds (row2);
+    }
+
+private:
+    PianoRollPanel& panel;
+    PatternUi& ui;
+    ChipButton upButton { "Up in key" }, downButton { "Down in key" }, slideButton { "Slide" }, deleteButton { "Delete" };
+};
+
+// ---- Panel -------------------------------------------------------------------------------------
+
+PianoRollPanel::PianoRollPanel (PatternUi& u)
+    : ui (u), canvas (std::make_unique<Canvas> (*this, u)), inspector (std::make_unique<Inspector> (*this, u))
+{
+    setWantsKeyboardFocus (true);
+    addAndMakeVisible (*canvas);
+    addAndMakeVisible (*inspector);
+
+    const Tool tools[] { Tool::draw, Tool::paint, Tool::slice, Tool::slip, Tool::mute, Tool::erase, Tool::select, Tool::playback };
+    for (int i = 0; i < 8; ++i)
+    {
+        auto* b = toolButtons.add (new ChipButton ({}));
+        b->setIcon (Icons::tool (i));
+        b->setWantsKeyboardFocus (false);
+        const auto t = tools[i];
+        help (*b, nameOf (t) + " (" + juce::String::charToString ((juce::juce_wchar) keyFor (t)) + "). " + helpFor (t));
+        b->onClick = [this, t] { ui.state.tools.setCurrent (t); ui.state.changed(); };
+        addAndMakeVisible (b);
+    }
+
+    help (snapButton, "Snap for drawing and moving notes. Hold Alt to drag without snap.");
+    help (lengthButton, "Length of a newly drawn note. It follows the last length you drew or stretched.");
+    help (keyLabel, "The song key, set in the transport bar. Rows in the key are lighter.");
+    help (keepButton, "Keep in key: notes drawn or moved onto out-of-key rows go to the next in-key note, and Up / Down move by scale steps.");
+    help (octUp, "Move the selection up an octave. Shift+Up");
+    help (octDown, "Move the selection down an octave. Shift+Down");
+    help (rowButton, "The note row being edited. Pick another of this track's note rows.");
+    help (hearButton, "Hear notes as you draw or move them.");
+
+    snapButton.onClick = [this] { showSnapMenu(); };
+    lengthButton.onClick = [this] { showLengthMenu(); };
+    rowButton.onClick = [this] { showRowMenu(); };
+    keepButton.onClick = [this] { ui.keepInKey = ! ui.keepInKey; ui.say (ui.keepInKey ? "Keep in key on." : "Keep in key off: notes go exactly where you put them."); ui.state.changed(); };
+    hearButton.onClick = [this] { ui.audition = ! ui.audition; ui.state.changed(); };
+    octUp.onClick = [this] { keyPressed (juce::KeyPress (juce::KeyPress::upKey, juce::ModifierKeys::shiftModifier, 0)); };
+    octDown.onClick = [this] { keyPressed (juce::KeyPress (juce::KeyPress::downKey, juce::ModifierKeys::shiftModifier, 0)); };
+    keyLabel.setEnabled (false);
+    for (auto* b : { &snapButton, &lengthButton, &keyLabel, &keepButton, &octUp, &octDown, &rowButton, &hearButton })
+    {
+        b->setWantsKeyboardFocus (false);
+        addAndMakeVisible (b);
+    }
+    refresh();
+}
+
+PianoRollPanel::~PianoRollPanel() = default;
+
+void PianoRollPanel::refresh()
+{
+    auto p = ui.pattern();
+    auto r = ui.row();
+    // Indices go stale after undo or edits elsewhere.
+    const int count = p.isValid() ? (int) p.getNotes().size() : 0;
+    for (auto it = selection.begin(); it != selection.end();)
+    {
+        if (*it >= count || p.getNotes()[(size_t) *it].getRow() != r.getId()) it = selection.erase (it);
+        else ++it;
+    }
+    const auto active = ui.state.tools.getActive();
+    const Tool tools[] { Tool::draw, Tool::paint, Tool::slice, Tool::slip, Tool::mute, Tool::erase, Tool::select, Tool::playback };
+    for (int i = 0; i < toolButtons.size(); ++i)
+        toolButtons[i]->setToggleState (tools[i] == active || (active == Tool::smart && tools[i] == Tool::draw), juce::dontSendNotification);
+
+    juce::String snap = "1/16", len = "1/4";
+    for (auto& c : snapChoices()) if (c.ticks == ui.snapTicks) snap = c.label;
+    len = lengthText (ui.newNoteTicks);
+    for (auto& c : lengthChoices()) if (c.ticks == ui.newNoteTicks) len = c.label;
+    snapButton.setButtonText ("Snap " + snap + arrow);
+    lengthButton.setButtonText ("New note " + len + arrow);
+    keyLabel.setButtonText ("Key: " + SongKey::of (ui.song()).name());
+    keepButton.setButtonText (ui.keepInKey ? "Keep in key: on" : "Keep in key: off");
+    keepButton.setToggleState (ui.keepInKey, juce::dontSendNotification);
+    hearButton.setToggleState (ui.audition, juce::dontSendNotification);
+    hearButton.setFilledWhenOn (false);
+    rowButton.setButtonText ("Row: " + (r.isValid() ? r.getName() : juce::String ("none")) + arrow);
+
+    resized();
+    repaint();
+    canvas->repaint();
+    inspector->repaint();
+}
+
+void PianoRollPanel::frameNotes() { framedFor.clear(); refresh(); }
+
+void PianoRollPanel::playheadMoved()
+{
+    const auto t = ui.playTickIn (ui.pattern());
+    if (t != canvas->playTick) { canvas->playTick = t; canvas->repaint(); }
+}
+
+void PianoRollPanel::selectionEdited (std::vector<int> idx)
+{
+    selection = { idx.begin(), idx.end() };
+    canvas->repaint();
+    inspector->repaint();
+}
+
+void PianoRollPanel::paint (juce::Graphics& g)
+{
+    g.fillAll (Pal::bg());
+    g.setColour (Pal::outline());
+    g.fillRect (0, toolbarHeight - 1, getWidth(), 1);
+    if (! toolButtons.isEmpty())
+        g.fillRect (toolButtons.getLast()->getRight() + 8, 9, 1, toolbarHeight - 18);
+}
+
+void PianoRollPanel::resized()
+{
+    auto r = getLocalBounds();
+    auto bar = r.removeFromTop (toolbarHeight).reduced (10, 0);
+    for (auto* b : toolButtons)
+    {
+        b->setBounds (bar.removeFromLeft (30).withSizeKeepingCentre (30, 26));
+        bar.removeFromLeft (3);
+    }
+    bar.removeFromLeft (14);
+    auto place = [&] (juce::Component& c, int w, int gap = 6)
+    {
+        c.setBounds (bar.removeFromLeft (w).withSizeKeepingCentre (w, 26));
+        bar.removeFromLeft (gap);
+    };
+    place (rowButton, rowButton.idealWidth(), 14);
+    place (snapButton, snapButton.idealWidth());
+    place (lengthButton, lengthButton.idealWidth(), 14);
+    place (keyLabel, keyLabel.idealWidth());
+    place (keepButton, keepButton.idealWidth(), 14);
+    place (octUp, octUp.idealWidth());
+    place (octDown, octDown.idealWidth());
+    place (hearButton, hearButton.idealWidth());
+    inspector->setBounds (r.removeFromLeft (inspectorWidth));
+    canvas->setBounds (r);
+    // Opening another pattern or row frames its notes (Spec 13).
+    auto p = ui.pattern();
+    auto rw = ui.row();
+    const auto framedKey = p.getId() + "/" + rw.getId();
+    if (framedKey != framedFor && canvas->getWidth() > 0 && p.isValid() && rw.isValid())
+    {
+        framedFor = framedKey;
+        selection.clear();
+        canvas->fit();
+    }
+}
+
+void PianoRollPanel::showSnapMenu()
+{
+    juce::PopupMenu m;
+    const auto& c = snapChoices();
+    for (size_t i = 0; i < c.size(); ++i) m.addItem ((int) i + 1, c[i].label, true, c[i].ticks == ui.snapTicks);
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (snapButton),
+                     [this] (int r) { if (r > 0) { ui.snapTicks = snapChoices()[(size_t) r - 1].ticks; refresh(); } });
+}
+
+void PianoRollPanel::showLengthMenu()
+{
+    juce::PopupMenu m;
+    const auto& c = lengthChoices();
+    for (size_t i = 0; i < c.size(); ++i) m.addItem ((int) i + 1, c[i].label, true, c[i].ticks == ui.newNoteTicks);
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (lengthButton),
+                     [this] (int r) { if (r > 0) { ui.newNoteTicks = lengthChoices()[(size_t) r - 1].ticks; refresh(); } });
+}
+
+void PianoRollPanel::showRowMenu()
+{
+    auto t = ui.track();
+    juce::PopupMenu m;
+    std::vector<juce::String> ids;
+    for (auto& r : t.getRows())
+    {
+        if (r.getKind() != RowKind::note) continue;
+        ids.push_back (r.getId());
+        m.addItem ((int) ids.size(), r.getName(), true, r.getId() == ui.row().getId());
+    }
+    if (ids.empty()) m.addItem (-1, "No note rows on " + t.getName(), false);
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (rowButton),
+                     [this, ids] (int r) { if (r > 0) { ui.pianoRow = ids[(size_t) r - 1]; ui.state.changed(); } });
+}
+
+bool PianoRollPanel::keyPressed (const juce::KeyPress& key)
+{
+    auto p = ui.pattern();
+    auto r = ui.row();
+    const auto mods = key.getModifiers();
+    const int code = key.getKeyCode();
+    if (code == juce::KeyPress::F11Key) { if (onToggleMaximise) onToggleMaximise(); return true; }
+    if (! p.isValid() || ! r.isValid()) return false;
+    SongEditor ed (ui.state.getDocument());
+    std::vector<int> sel (selection.begin(), selection.end());
+    const auto key0 = SongKey::of (ui.song());
+
+    if (mods.isCommandDown() && ! mods.isShiftDown() && (code == 'A' || code == 'a'))
+    {
+        selection.clear();
+        for (auto& rn : rowNotes (p, r.getId())) selection.insert (rn.index);
+        refresh();
+        return true;
+    }
+    if (mods.isCommandDown() && ! mods.isShiftDown() && (code == 'D' || code == 'd'))
+    {
+        selectionEdited (duplicateAfter (ed, p, sel));
+        return true;
+    }
+    if (mods.isCommandDown() || mods.isAltDown()) return false;   // Ctrl+Z and friends go to the window
+
+    if (code == juce::KeyPress::deleteKey || code == juce::KeyPress::backspaceKey)
+    {
+        if (sel.empty()) return true;
+        ed.removeNotes (p.getId(), sel);
+        selection.clear();
+        refresh();
+        return true;
+    }
+    if (code == juce::KeyPress::upKey || code == juce::KeyPress::downKey)
+    {
+        if (sel.empty()) return true;
+        const int dir = code == juce::KeyPress::upKey ? 1 : -1;
+        auto moved = mods.isShiftDown() ? shiftOctave (ed, p, sel, dir) : transpose (ed, p, sel, dir, ui.keepInKey, key0);
+        selectionEdited (moved);
+        if (! moved.empty())
+            ui.preview (ui.track().getId(), r.getId(), NoteData::from (ui.pattern().getNotes()[(size_t) moved.front()]).note);
+        return true;
+    }
+    if (code == juce::KeyPress::leftKey || code == juce::KeyPress::rightKey)
+    {
+        selectionEdited (nudge (ed, p, sel, (code == juce::KeyPress::rightKey ? 1 : -1) * ui.snapTicks));
+        return true;
+    }
+    if (code == 'Q' || code == 'q')
+    {
+        auto q = quantize (ed, p, r.getId(), sel, ui.snapTicks);
+        if (! sel.empty()) selectionEdited (q);
+        ui.say (sel.empty() ? "Quantized the whole row to the snap." : "Quantized the selection to the snap.");
+        ui.state.changed();
+        return true;
+    }
+    if (code == juce::KeyPress::escapeKey) { selection.clear(); refresh(); return true; }
+    return false;
+}
+} // namespace campus

@@ -14,9 +14,11 @@ target_sources(CampusTimeline INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/src/timeline/TimelineView.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/timeline/Tools.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/timeline/TimelineEdits.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/patterns/PatternLogic.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/transport/StubTransport.cpp)
 target_include_directories(CampusTimeline INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/src/timeline
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/patterns
     ${CMAKE_CURRENT_SOURCE_DIR}/src/transport)
 target_link_libraries(CampusTimeline INTERFACE CampusModel juce::juce_graphics)
 
@@ -28,7 +30,7 @@ set(CAMPUS_APP_DEFS
 
 if(CAMPUS_APP_TESTS)
     juce_add_console_app(CampusTimelineTests PRODUCT_NAME "Campus Timeline Tests")
-    target_sources(CampusTimelineTests PRIVATE tests/TimelineTests.cpp)
+    target_sources(CampusTimelineTests PRIVATE tests/TimelineTests.cpp tests/PatternTests.cpp)
     target_compile_definitions(CampusTimelineTests PRIVATE ${CAMPUS_APP_DEFS})
     target_link_libraries(CampusTimelineTests
         PRIVATE
@@ -61,6 +63,9 @@ if(CAMPUS_APP)
         src/ui/LaneCanvas.cpp
         src/ui/MainComponent.cpp
         src/ui/DemoSong.cpp
+        src/ui/BottomPanel.cpp
+        src/ui/StepGridPanel.cpp
+        src/ui/PianoRollPanel.cpp
         src/audio/StarterKit.cpp
         src/audio/BuiltinInstruments.cpp
         src/audio/EngineTransport.cpp)
