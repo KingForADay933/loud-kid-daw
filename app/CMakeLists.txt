@@ -16,11 +16,13 @@ target_sources(CampusTimeline INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/src/timeline/TimelineEdits.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/patterns/PatternLogic.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/transport/StubTransport.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/mixer/MixerLogic.cpp)
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/mixer/MixerLogic.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/export/ExportLogic.cpp)
 target_include_directories(CampusTimeline INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/src/timeline
     ${CMAKE_CURRENT_SOURCE_DIR}/src/patterns
     ${CMAKE_CURRENT_SOURCE_DIR}/src/mixer
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/export
     ${CMAKE_CURRENT_SOURCE_DIR}/src/transport)
 target_link_libraries(CampusTimeline INTERFACE CampusModel juce::juce_graphics)
 
@@ -32,7 +34,7 @@ set(CAMPUS_APP_DEFS
 
 if(CAMPUS_APP_TESTS)
     juce_add_console_app(CampusTimelineTests PRODUCT_NAME "Campus Timeline Tests")
-    target_sources(CampusTimelineTests PRIVATE tests/TimelineTests.cpp tests/PatternTests.cpp tests/MixerTests.cpp src/audio/Ducker.cpp)
+    target_sources(CampusTimelineTests PRIVATE tests/TimelineTests.cpp tests/PatternTests.cpp tests/MixerTests.cpp tests/ExportTests.cpp src/audio/Ducker.cpp)
     target_include_directories(CampusTimelineTests PRIVATE src/audio ${CMAKE_SOURCE_DIR}/engine/src)
     target_compile_definitions(CampusTimelineTests PRIVATE ${CAMPUS_APP_DEFS})
     target_link_libraries(CampusTimelineTests
@@ -75,8 +77,34 @@ if(CAMPUS_APP)
         src/audio/BuiltinInstruments.cpp
         src/audio/BuiltinInserts.cpp
         src/audio/Ducker.cpp
-        src/audio/EngineTransport.cpp)
-    target_include_directories(Campus PRIVATE src/ui src/audio)
+        src/audio/EngineTransport.cpp
+        src/audio/Exporter.cpp
+        src/ui/ExportPanel.cpp
+        src/ui/PluginPicker.cpp
+        src/ui/PluginsWindow.cpp
+        src/plugins/PluginCatalog.cpp
+        src/plugins/CrashMarker.cpp
+        src/plugins/PluginHost.cpp
+        src/plugins/Vst3Insert.cpp)
+    target_include_directories(Campus PRIVATE src/ui src/audio src/plugins)
+
+    # VST3 hosting (Spec 11). Plug-ins are scanned in CampusScan, a helper next to Campus.exe,
+    # so a plug-in that crashes while being scanned takes down the helper, not Campus.
+    juce_add_console_app(CampusScan PRODUCT_NAME "CampusScan")
+    target_sources(CampusScan PRIVATE scan/ScanMain.cpp src/plugins/PluginCatalog.cpp)
+    target_include_directories(CampusScan PRIVATE src/plugins ${CMAKE_SOURCE_DIR}/model/src)
+    target_compile_definitions(CampusScan PRIVATE ${CAMPUS_APP_DEFS} JUCE_PLUGINHOST_VST3=1)
+    target_link_libraries(CampusScan
+        PRIVATE
+            CampusModel
+            juce::juce_audio_processors_headless
+        PUBLIC
+            juce::juce_recommended_config_flags
+            juce::juce_recommended_warning_flags)
+    add_dependencies(Campus CampusScan)
+    add_custom_command(TARGET Campus POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy "$<TARGET_FILE:CampusScan>" "$<TARGET_FILE_DIR:Campus>/"
+        VERBATIM)
 
     # Talent Show, compiled in (Spec 7). Its entry point stays out: Campus defines
     # lkc::productSettingsName() itself and needs no createPluginFilter().
@@ -130,6 +158,7 @@ if(CAMPUS_APP)
         ASSEMBLY_VERSION_STRING="${CAMPUS_ASSEMBLY_VERSION}"
         ASSEMBLY_RELEASE_LABEL="Beta 1"
         HONORROLL_VERSION_STRING="${CAMPUS_HONORROLL_VERSION}"
+        JUCE_PLUGINHOST_VST3=1   # Spec 11 (the VST3 SDK is MIT-licensed)
         JUCE_ASIO=1          # bundled ASIO headers (GPLv3 option), as in the spike and the engine
         JUCE_WASAPI=1
         JUCE_DIRECTSOUND=0
@@ -153,4 +182,63 @@ if(CAMPUS_APP)
             juce::juce_recommended_config_flags
             juce::juce_recommended_lto_flags
             juce::juce_recommended_warning_flags)
+endif()
+
+# Plug-in hosting and export tests (Specs 11, 12): two tiny VST3s built here (an effect and an
+# instrument), scanned through the real CampusScan helper, loaded into the real engine, and
+# rendered through the real exporter.
+if(CAMPUS_APP AND CAMPUS_APP_TESTS)
+    foreach(kind Fx Synth)
+        set(t CampusTest${kind})
+        if(kind STREQUAL "Synth")
+            set(code CtSy)
+            set(synth TRUE)
+            set(synthFlag 1)
+        else()
+            set(code CtFx)
+            set(synth FALSE)
+            set(synthFlag 0)
+        endif()
+        juce_add_plugin(${t}
+            PRODUCT_NAME "Campus Test ${kind}"
+            COMPANY_NAME "Campus Tests"
+            BUNDLE_ID com.loudkidaudio.campus.test${kind}
+            PLUGIN_MANUFACTURER_CODE Cmps
+            PLUGIN_CODE ${code}
+            FORMATS VST3
+            IS_SYNTH ${synth}
+            NEEDS_MIDI_INPUT ${synth}
+            COPY_PLUGIN_AFTER_BUILD FALSE)
+        target_sources(${t} PRIVATE tests/plugins/TestPlugin.cpp)
+        target_compile_definitions(${t} PUBLIC ${CAMPUS_APP_DEFS} JUCE_VST3_CAN_REPLACE_VST2=0
+            CAMPUS_TEST_SYNTH=${synthFlag})
+        target_link_libraries(${t} PRIVATE juce::juce_audio_utils PUBLIC juce::juce_recommended_config_flags)
+    endforeach()
+
+    juce_add_console_app(CampusPluginTests PRODUCT_NAME "Campus Plug-in Tests")
+    target_sources(CampusPluginTests PRIVATE
+        tests/PluginTests.cpp
+        src/plugins/PluginCatalog.cpp
+        src/plugins/CrashMarker.cpp
+        src/plugins/Vst3Insert.cpp
+        src/audio/Exporter.cpp)
+    target_include_directories(CampusPluginTests PRIVATE src/plugins src/audio)
+    target_compile_definitions(CampusPluginTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0
+        JUCE_MODAL_LOOPS_PERMITTED=1 JUCE_PLUGINHOST_VST3=1
+        CAMPUS_SCAN_EXE="$<TARGET_FILE:CampusScan>"
+        CAMPUS_TEST_FX="$<TARGET_FILE_DIR:CampusTestFx_VST3>"
+        CAMPUS_TEST_SYNTH_PLUGIN="$<TARGET_FILE_DIR:CampusTestSynth_VST3>")
+    target_link_libraries(CampusPluginTests
+        PRIVATE
+            CampusTimeline
+            CampusEngine
+            LoudKidCore
+            juce::juce_audio_processors
+            juce::juce_audio_formats
+            juce::juce_dsp
+        PUBLIC
+            juce::juce_recommended_config_flags
+            juce::juce_recommended_warning_flags)
+    add_dependencies(CampusPluginTests CampusScan CampusTestFx_VST3 CampusTestSynth_VST3)
+    add_test(NAME CampusPluginTests COMMAND CampusPluginTests)
 endif()

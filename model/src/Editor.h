@@ -42,6 +42,14 @@ struct NoteData
     }
 };
 
+/** Which third-party plug-in an insert or instrument holds (Spec 2 insert table, Spec 11). The
+    class id is how Campus finds the plug-in again on any PC; the rest are readable hints shown
+    when it is missing. */
+struct PluginRef
+{
+    juce::String classId, name, vendor, version;
+};
+
 class SongEditor
 {
 public:
@@ -103,6 +111,13 @@ public:
     void setInsertParam (const juce::String& trackId, int slot, const juce::String& paramId, double value);
     /** A VST3's own state bytes (Spec 2: saved to Plugins/<insert id>.vst3state). Not an undo step. */
     void setVst3State (const juce::String& insertId, const juce::MemoryBlock& state);
+    /** Puts a VST3 effect in a slot (0 to 7), replacing what was there (Spec 11). */
+    juce::String setInsertPlugin (const juce::String& trackId, int slot, const PluginRef&);
+    /** An instrument track's instrument: Talent Show (empty ref) or a VST3 instrument (Spec 11).
+        The rows and patterns stay; their notes go to the new instrument. Returns its id. */
+    juce::String setInstrument (const juce::String& trackId, const PluginRef& vst3 = {});
+    /** Export panel settings, saved with the song (Spec 12). Not an undo step. */
+    void setExportSettings (const juce::var& settings);
 
     // ---- Patterns and rows --------------------------------------------------------------
     juce::String addPattern (const juce::String& trackId, const juce::String& name = {});

@@ -2,6 +2,9 @@
 #include "MixerPanel.h"
 #include "BuiltinInserts.h"
 #include "Ducker.h"
+#include "PluginHost.h"
+#include "PluginPicker.h"
+#include "Vst3Insert.h"
 #include <cmath>
 
 namespace campus
@@ -131,8 +134,12 @@ public:
         centreWithSize (getWidth(), getHeight());
         setVisible (true);
     }
+    /** Spec 11: windows reopen where they were (for this run of Campus). */
+    void placeAt (std::optional<juce::Point<int>> where) { if (where.has_value()) setTopLeftPosition (*where); }
     ~PluginWindow() override
     {
+        if (auto* v = dynamic_cast<plugins::Vst3Insert*> (processor.get()))
+            v->onEdited = nullptr;
         if (auto* pi = dynamic_cast<PluginInsert*> (processor.get()))
         {
             pi->onUserChange = nullptr;
@@ -227,13 +234,25 @@ public:
             g.drawText (text, r, juce::Justification::centredLeft);
             if (extra.isNotEmpty())
             {
+                // Right-aligned, and cut short rather than running into the label (instrument names).
+                const int used = juce::GlyphArrangement::getStringWidthInt (font (10.0f, true), text) + 6;
                 g.setFont (font (10.0f));
-                g.drawText (extra, r, juce::Justification::centredRight);
+                g.drawText (extra, r.withTrimmedLeft (used), juce::Justification::centredRight, true);
             }
         };
 
         // Inserts: all 8 slots, always shown (owner, 11 Dec 2026).
-        label (l.insertsLabel, "INSERTS", isSoloSafe (t) ? "solo-safe" : "");
+        if (t.getType() == TrackType::instrument)
+        {
+            juce::String st;
+            const auto inst = t.getInstrument();
+            const auto name = inst.isValid() ? panel.insertLabel (inst, &st) : juce::String ("none");
+            label (l.insertsLabel, "INSERTS", juce::String (juce::CharPointer_UTF8 ("\xe2\x96\xbe ")) + name + (st.isNotEmpty() ? " (" + st + ")" : juce::String()));
+        }
+        else
+        {
+            label (l.insertsLabel, "INSERTS", isSoloSafe (t) ? "solo-safe" : "");
+        }
         auto strip = t.getStrip();
         bool firstEmptyShown = false;
         for (int i = 0; i < insertSlotsPerStrip; ++i)
@@ -264,9 +283,18 @@ public:
             g.setColour (byp ? juce::Colour (0xff666666) : juce::Colour (0xff7ce38b));
             g.fillEllipse (dot);
             rr.removeFromLeft (4);
-            g.setColour (Pal::text().withMultipliedAlpha (byp ? 0.45f : 1.0f));
+            juce::String status;
+            const auto name = panel.insertLabel (ins, &status);
+            if (status.isNotEmpty())
+            {
+                g.setColour (Pal::tangerine());
+                g.setFont (font (9.5f, true));
+                const int w = juce::jmin (rr.getWidth() / 2, juce::GlyphArrangement::getStringWidthInt (font (9.5f, true), status) + 2);
+                g.drawText (status, rr.removeFromRight (w), juce::Justification::centredRight, false);
+            }
+            g.setColour (Pal::text().withMultipliedAlpha (byp || status.isNotEmpty() ? 0.45f : 1.0f));
             g.setFont (font (11.0f, builtin));
-            g.drawText (builtinName (ins.getType()), rr, juce::Justification::centredLeft, true);
+            g.drawText (name, rr, juce::Justification::centredLeft, true);
         }
 
         // Sends (or the master's loudness readout, which has no sends).
@@ -459,6 +487,13 @@ public:
             panel.selectStrip (panel.getSelectedStrip() == trackId ? juce::String() : trackId);
             return;
         }
+        if (l.insertsLabel.contains (p) && t.getType() == TrackType::instrument)
+        {
+            // Spec 11: the instrument track's instrument slot (click = open, right-click = change).
+            if (e.mods.isPopupMenu() || ! t.getInstrument().isValid()) panel.showInstrumentMenu (trackId);
+            else panel.openInstrument (trackId);
+            return;
+        }
         for (int i = 0; i < insertSlotsPerStrip; ++i)
         {
             if (! l.slots[(size_t) i].contains (p)) continue;
@@ -617,10 +652,12 @@ public:
                 if (l.slots[(size_t) i].contains (e.getPosition()))
                 {
                     auto ins = t.getStrip().getInsertInSlot (i);
-                    tip = ins.isValid() ? builtinName (ins.getType()) + ": click to open, dot to bypass, drag to reorder, right-click for more"
+                    tip = ins.isValid() ? panel.insertLabel (ins, nullptr) + ": click to open, dot to bypass, drag to reorder, right-click for more"
                                         : juce::String ("Click to add a plug-in");
                 }
             if (l.title.contains (e.getPosition())) tip = t.getName() + ": click to show its routing";
+            if (l.insertsLabel.contains (e.getPosition()) && t.getType() == TrackType::instrument)
+                tip = "Instrument: click to open, right-click to change (Talent Show or a VST3 instrument)";
             if (l.fader.expanded (6, 0).contains (e.getPosition())) tip = "Fader: double-click for 0 dB, Ctrl-drag for fine moves";
         }
         setTooltip (tip);
@@ -968,24 +1005,31 @@ void MixerPanel::showInsertMenu (const juce::String& trackId, int slot)
     auto ins = t.getStrip().getInsertInSlot (slot);
     juce::PopupMenu m, replace;
     const auto types = builtinInsertTypes();
-    auto addTypes = [&] (juce::PopupMenu& menu, int base)
+    enum { searchEmpty = 2999, vstEmpty = 3000, searchReplace = 3999, vstReplace = 4000 };
+    std::vector<PluginRef> vst3;
+    auto addTypes = [&] (juce::PopupMenu& menu, int base, int vstBase, int searchId)
     {
+        menu.addSectionHeader ("Built-in");
         for (int i = 0; i < types.size(); ++i)
             menu.addItem (base + i, builtinName (types[i]) + (types[i] == InsertType::duck ? " (sidechain compressor)" : ""));
         menu.addSeparator();
-        menu.addItem (-1, "VST3 plug-ins (coming with plug-in hosting)", false);
+        menu.addSectionHeader ("VST3 effects");
+        vst3 = pluginmenu::addVst3Items (menu, false, vstBase, searchId);
     };
+    auto vstProc = ins.isValid() && audio != nullptr ? std::dynamic_pointer_cast<plugins::Vst3Insert> (audio->findProcessor (ins.getId())) : nullptr;
     if (! ins.isValid())
     {
         m.addSectionHeader ("Insert " + juce::String (slot + 1));
-        addTypes (m, 100);
+        addTypes (m, 100, vstEmpty, searchEmpty);
     }
     else
     {
-        m.addSectionHeader (builtinName (ins.getType()));
+        m.addSectionHeader (insertLabel (ins, nullptr));
         m.addItem (1, "Open");
         m.addItem (2, ins.isBypassed() ? "Turn on" : "Bypass");
-        addTypes (replace, 200);
+        if (vstProc != nullptr && vstProc->hasBadOutput())
+            m.addItem (4, "Turn back on (it was bypassed for bad output)");
+        addTypes (replace, 200, vstReplace, searchReplace);
         m.addSubMenu ("Replace with", replace);
         if (ins.getType() == InsertType::duck)
         {
@@ -1005,9 +1049,16 @@ void MixerPanel::showInsertMenu (const juce::String& trackId, int slot)
         m.addSeparator();
         m.addItem (3, "Remove");
     }
-    m.showMenuAsync (juce::PopupMenu::Options(), [this, trackId, slot, types] (int r)
+    auto sp = juce::Component::SafePointer<MixerPanel> (this);
+    m.showMenuAsync (juce::PopupMenu::Options(), [this, sp, trackId, slot, types, vst3, vstProc] (int r)
     {
+        if (sp == nullptr) return;
         SongEditor ed (doc());
+        auto putVst3 = [this, trackId, slot] (const PluginRef& ref)
+        {
+            pluginmenu::noteUsed (ref);
+            SongEditor (doc()).setInsertPlugin (trackId, slot, ref);
+        };
         if (r == 1) openInsert (trackId, slot);
         else if (r == 2)
         {
@@ -1015,9 +1066,24 @@ void MixerPanel::showInsertMenu (const juce::String& trackId, int slot)
             ed.setInsertBypass (trackId, slot, ! now.isBypassed());
         }
         else if (r == 3) ed.removeInsert (trackId, slot);
+        else if (r == 4 && vstProc != nullptr) { vstProc->turnBackOn(); repaint(); }
         else if (r >= 100 && r < 100 + types.size()) { ed.setInsert (trackId, slot, types[r - 100]); }
         else if (r >= 200 && r < 200 + types.size()) { ed.setInsert (trackId, slot, types[r - 200]); }
-        else if (r > 1000)
+        else if (r >= vstEmpty && r < vstEmpty + (int) vst3.size()) putVst3 (vst3[(size_t) (r - vstEmpty)]);
+        else if (r >= vstReplace && r < vstReplace + (int) vst3.size()) putVst3 (vst3[(size_t) (r - vstReplace)]);
+        else if (r == searchEmpty || r == searchReplace)
+        {
+            std::vector<std::pair<juce::String, juce::String>> builtins;
+            for (auto& ty : types) builtins.push_back ({ ty, builtinName (ty) });
+            PluginPicker::show (*this, getLocalBounds().withSizeKeepingCentre (10, 10), builtins, false,
+                                [this, trackId, slot] (const PluginChoice& c)
+            {
+                SongEditor e2 (doc());
+                if (c.vst3.classId.isNotEmpty()) e2.setInsertPlugin (trackId, slot, c.vst3);
+                else e2.setInsert (trackId, slot, c.builtinType);
+            });
+        }
+        else if (r > 1000 && r < 2999)
         {
             auto song = doc().getSong();
             auto tracks = song.getTracks();
@@ -1029,6 +1095,74 @@ void MixerPanel::showInsertMenu (const juce::String& trackId, int slot)
             if (ed.addSend (src.getId(), trackId, true).isEmpty()) say ("That sidechain would make a loop.");
         }
     });
+}
+
+void MixerPanel::showInstrumentMenu (const juce::String& trackId)
+{
+    auto t = doc().getSong().findTrack (trackId);
+    auto inst = t.getInstrument();
+    juce::PopupMenu m;
+    m.addSectionHeader ("Instrument");
+    if (inst.isValid()) m.addItem (1, "Open " + insertLabel (inst, nullptr));
+    m.addSeparator();
+    m.addItem (2, "Talent Show", true, inst.getType() == InsertType::talentShow);
+    m.addSeparator();
+    m.addSectionHeader ("VST3 instruments");
+    enum { searchId = 2999, vstBase = 3000 };
+    auto vst3 = pluginmenu::addVst3Items (m, true, vstBase, searchId);
+    auto sp = juce::Component::SafePointer<MixerPanel> (this);
+    m.showMenuAsync (juce::PopupMenu::Options(), [this, sp, trackId, vst3] (int r)
+    {
+        if (sp == nullptr) return;
+        auto set = [this, trackId] (const PluginRef& ref)
+        {
+            auto now = doc().getSong().findTrack (trackId).getInstrument();
+            if (ref.classId.isEmpty() && now.getType() == InsertType::talentShow) return;
+            pluginmenu::noteUsed (ref);
+            SongEditor (doc()).setInstrument (trackId, ref);
+            if (onInstrumentChanged) onInstrumentChanged (trackId);
+        };
+        if (r == 1) openInstrument (trackId);
+        else if (r == 2) set ({});
+        else if (r >= vstBase && r < vstBase + (int) vst3.size()) set (vst3[(size_t) (r - vstBase)]);
+        else if (r == searchId)
+        {
+            PluginPicker::show (*this, getLocalBounds().withSizeKeepingCentre (10, 10), { { InsertType::talentShow, "Talent Show" } }, true,
+                                [set] (const PluginChoice& c) { set (c.vst3); });
+        }
+    });
+}
+
+juce::String MixerPanel::insertLabel (const Insert& ins, juce::String* status) const
+{
+    if (status != nullptr) status->clear();
+    if (ins.isBuiltIn()) return builtinName (ins.getType());
+    const auto name = ins.getPluginName().isNotEmpty() ? ins.getPluginName() : juce::String ("VST3");
+    if (status == nullptr) return name;
+    auto* host = plugins::PluginHost::instance();
+    if (host == nullptr) return name;   // no hosting in this window (screenshots)
+    if (! host->getCatalog().find (ins.getClassId()).has_value()) { *status = "missing"; return name; }
+    if (audio != nullptr)
+    {
+        auto proc = std::dynamic_pointer_cast<plugins::Vst3Insert> (audio->findProcessor (ins.getId()));
+        if (proc == nullptr) *status = "not loaded";
+        else if (proc->hasBadOutput()) *status = "bad output";
+        else if (proc->getProblem().isNotEmpty()) *status = "can't use";
+    }
+    return name;
+}
+
+void MixerPanel::capturePluginStates()
+{
+    if (audio == nullptr) return;
+    std::function<void (const juce::ValueTree&)> walk = [&] (const juce::ValueTree& v)
+    {
+        if ((v.hasType (NodeType::Insert) || v.hasType (NodeType::Instrument)) && v[P::type].toString() == InsertType::vst3)
+            if (auto proc = std::dynamic_pointer_cast<plugins::Vst3Insert> (audio->findProcessor (v[P::id].toString())))
+                SongEditor (doc()).setVst3State (v[P::id].toString(), proc->getState());
+        for (auto c : v) walk (c);
+    };
+    walk (doc().getTree());
 }
 
 void MixerPanel::showOutputMenu (const juce::String& trackId)
@@ -1104,6 +1238,7 @@ void MixerPanel::openInsert (const juce::String& trackId, int slot)
         it->second->toFront (true);
         return;
     }
+    if (openVst3Window (insertId, t.getName() + ": " + insertLabel (ins, nullptr), ins)) return;
     auto proc = audio != nullptr ? audio->findProcessor (insertId) : nullptr;
     if (proc == nullptr && ins.getType() == InsertType::duck)
     {
@@ -1141,9 +1276,58 @@ void MixerPanel::openInsert (const juce::String& trackId, int slot)
         editor = new DuckEditor (*this, duck, insertId);
     if (editor == nullptr) return;
 
-    auto w = std::make_unique<PluginWindow> (t.getName() + ": " + builtinName (ins.getType()), proc, editor, resizable);
-    w->onClose = [this, insertId] { juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<MixerPanel> (this), insertId] { if (sp) sp->windows.erase (insertId); }); };
+    openWindow (insertId, t.getName() + ": " + builtinName (ins.getType()), proc, editor, resizable);
+}
+
+void MixerPanel::openWindow (const juce::String& insertId, const juce::String& title, std::shared_ptr<engine::Processor> proc,
+                             juce::Component* editor, bool resizable)
+{
+    auto w = std::make_unique<PluginWindow> (title, proc, editor, resizable);
+    if (auto it = windowPositions.find (insertId); it != windowPositions.end()) w->placeAt (it->second);
+    auto* raw = w.get();
+    w->onClose = [this, insertId, raw]
+    {
+        windowPositions[insertId] = raw->getPosition();
+        if (auto v = std::dynamic_pointer_cast<plugins::Vst3Insert> (raw->processor))
+            SongEditor (doc()).setVst3State (insertId, v->getState());
+        juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<MixerPanel> (this), insertId] { if (sp) sp->windows.erase (insertId); });
+    };
     windows[insertId] = std::move (w);
+}
+
+bool MixerPanel::openVst3Window (const juce::String& insertId, const juce::String& title, const Insert& ins)
+{
+    if (ins.getType() != InsertType::vst3) return false;
+    juce::String status;
+    insertLabel (ins, &status);
+    if (status == "missing")
+    {
+        say (ins.getPluginName() + " is not installed on this PC (" + ins.getVendor() + "). Its slot and settings are kept; audio passes through.");
+        return true;
+    }
+    auto proc = audio != nullptr ? std::dynamic_pointer_cast<plugins::Vst3Insert> (audio->findProcessor (insertId)) : nullptr;
+    if (proc == nullptr) { say (ins.getPluginName() + " did not load; audio passes through."); return true; }
+    if (proc->getProblem().isNotEmpty()) say (proc->getName() + " " + proc->getProblem() + ".");
+    auto* ed = proc->getInstance().createEditorIfNeeded();
+    if (ed == nullptr) ed = new juce::GenericAudioProcessorEditor (proc->getInstance());
+    proc->onEdited = [this, insertId, w = std::weak_ptr<plugins::Vst3Insert> (proc)]
+    {
+        if (auto p = w.lock()) SongEditor (doc()).setVst3State (insertId, p->getState());
+    };
+    openWindow (insertId, title, proc, ed, ed->isResizable());   // Spec 11: never resize what cannot be resized
+    return true;
+}
+
+void MixerPanel::openInstrument (const juce::String& trackId)
+{
+    auto t = doc().getSong().findTrack (trackId);
+    auto inst = t.getInstrument();
+    if (! inst.isValid()) return;
+    const auto id = inst.getId();
+    if (auto it = windows.find (id); it != windows.end()) { it->second->toFront (true); return; }
+    juce::String st;
+    if (openVst3Window (id, t.getName() + ": " + insertLabel (inst, &st), inst)) return;
+    say ("Talent Show opens from the step grid's pads.");
 }
 
 void MixerPanel::closeStaleWindows()

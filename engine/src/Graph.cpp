@@ -335,6 +335,9 @@ void CompiledGraph::renderSource (Node& node, const BlockInfo& b, EngineStats& s
             ctx.midi = &st.midi;
             ctx.playing = b.playing;
             ctx.position = b.pos;
+            ctx.bpm = snapshot().bpm;
+            ctx.beatsPerBar = snapshot().beatsPerBar;
+            ctx.sampleRate = snapshot().sampleRate;
             node.instrument->process (work, 2, n, ctx);
         }
     }
@@ -427,6 +430,9 @@ void CompiledGraph::process (const BlockInfo& b, float* const* outputs, int numO
         ProcessContext ctx;
         ctx.playing = b.playing;
         ctx.position = b.pos;
+        ctx.bpm = snapshot().bpm;
+        ctx.beatsPerBar = snapshot().beatsPerBar;
+        ctx.sampleRate = snapshot().sampleRate;
         ctx.sidechain = node.side[0] != nullptr ? node.side : nullptr;
         for (auto& ins : node.inserts)
         {

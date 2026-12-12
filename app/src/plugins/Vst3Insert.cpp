@@ -1,0 +1,230 @@
+// LKA Campus: VST3 plug-ins in the engine. AGPLv3.
+#include "Vst3Insert.h"
+#include "CrashMarker.h"
+#include "PluginCatalog.h"
+#include "Model.h"
+
+namespace campus::plugins
+{
+namespace
+{
+juce::CriticalSection& registryLock() { static juce::CriticalSection l; return l; }
+std::vector<std::weak_ptr<Vst3Insert>>& registry() { static std::vector<std::weak_ptr<Vst3Insert>> r; return r; }
+} // namespace
+
+Vst3Insert::Vst3Insert (std::unique_ptr<juce::AudioPluginInstance> p, bool isInstrument)
+    : instance (std::move (p)), instrument (isInstrument)
+{
+    layoutOk = chooseLayout();
+    instance->setPlayHead (this);
+    instance->addListener (this);
+    markerNumber = CrashMarker::get().registerName (instance->getName());
+}
+
+Vst3Insert::~Vst3Insert()
+{
+    alive->store (false);
+    instance->removeListener (this);
+    instance->setPlayHead (nullptr);
+    instance->releaseResources();
+}
+
+std::shared_ptr<Vst3Insert> Vst3Insert::create (juce::AudioPluginFormat& format, const juce::PluginDescription& desc,
+                                                const engine::InsertInfo& info, bool isInstrument, juce::String& error)
+{
+    auto inst = format.createInstanceFromDescription (desc, 48000.0, 512, error);
+    if (inst == nullptr)
+    {
+        if (error.isEmpty()) error = "could not load " + desc.name;
+        return nullptr;
+    }
+    if (info.state != nullptr && info.state->getSize() > 0)
+        inst->setStateInformation (info.state->getData(), (int) info.state->getSize());
+    auto p = std::make_shared<Vst3Insert> (std::move (inst), isInstrument);
+    const juce::ScopedLock sl (registryLock());
+    std::erase_if (registry(), [] (auto& w) { return w.expired(); });
+    registry().push_back (p);
+    return p;
+}
+
+std::vector<std::shared_ptr<Vst3Insert>> Vst3Insert::live()
+{
+    const juce::ScopedLock sl (registryLock());
+    std::vector<std::shared_ptr<Vst3Insert>> out;
+    for (auto& w : registry())
+        if (auto p = w.lock()) out.push_back (p);
+    return out;
+}
+
+bool Vst3Insert::chooseLayout()
+{
+    // Spec 11: stereo first, then mono. Extra outputs stay off in Phase 1. A side-chain input
+    // (the second input bus) is turned on in the main bus's width when the plug-in allows it.
+    const int inBuses = instance->getBusCount (true), outBuses = instance->getBusCount (false);
+    if (outBuses < 1) { problem = "has no audio output"; return false; }
+
+    auto tryLayout = [&] (const juce::AudioChannelSet& main, bool withSidechain) -> bool
+    {
+        juce::AudioProcessor::BusesLayout l;
+        for (int b = 0; b < inBuses; ++b)
+        {
+            if (b == 0 && ! instrument) l.inputBuses.add (main);
+            else if (b == 1 && withSidechain) l.inputBuses.add (main);
+            else l.inputBuses.add (juce::AudioChannelSet::disabled());
+        }
+        for (int b = 0; b < outBuses; ++b)
+            l.outputBuses.add (b == 0 ? main : juce::AudioChannelSet::disabled());
+        return instance->setBusesLayout (l);
+    };
+
+    for (auto set : { juce::AudioChannelSet::stereo(), juce::AudioChannelSet::mono() })
+    {
+        const bool canSidechain = ! instrument && inBuses > 1;
+        if ((canSidechain && tryLayout (set, true)) || tryLayout (set, false))
+        {
+            const int width = set.size();
+            mainIn = instrument || inBuses == 0 ? 0 : width;
+            mainOut = width;
+            monoIn = mainIn == 1;
+            monoOut = mainOut == 1;
+            sidechainChannels = canSidechain && instance->getBus (true, 1) != nullptr && instance->getBus (true, 1)->isEnabled()
+                                    ? instance->getBus (true, 1)->getNumberOfChannels() : 0;
+            totalChannels = juce::jmax (instance->getTotalNumInputChannels(), instance->getTotalNumOutputChannels(), 2);
+            return true;
+        }
+    }
+    problem = "takes neither mono nor stereo, so it cannot go on this track";
+    return false;
+}
+
+void Vst3Insert::prepare (double sampleRate, int maxBlock)
+{
+    instance->setRateAndBufferSizeDetails (sampleRate, maxBlock);
+    instance->prepareToPlay (sampleRate, maxBlock);
+    scratch.setSize (totalChannels, maxBlock, false, true, false);
+    midi.ensureSize (8192);
+    preparedBlock = maxBlock;
+}
+
+void Vst3Insert::process (float* const* channels, int numChannels, int n, const engine::ProcessContext& ctx) noexcept
+{
+    if (! layoutOk || n <= 0 || n > preparedBlock || numChannels < 2 || badOutput.load (std::memory_order_relaxed))
+        return;   // passes audio through, as a missing plug-in does
+    juce::ScopedNoDenormals noDenormals;
+    const auto started = juce::Time::getHighResolutionTicks();
+    current = ctx;
+
+    // Main input, then the sidechain right after it (JUCE orders channels bus by bus).
+    float* const* s = scratch.getArrayOfWritePointers();
+    for (int c = 0; c < totalChannels; ++c)
+        juce::FloatVectorOperations::clear (s[c], n);
+    if (monoIn)
+    {
+        juce::FloatVectorOperations::copyWithMultiply (s[0], channels[0], 0.5f, n);
+        juce::FloatVectorOperations::addWithMultiply (s[0], channels[1], 0.5f, n);
+    }
+    else
+    {
+        for (int c = 0; c < mainIn; ++c)
+            juce::FloatVectorOperations::copy (s[c], channels[c], n);
+    }
+    if (sidechainChannels > 0 && ctx.sidechain != nullptr)
+    {
+        if (sidechainChannels == 1)
+        {
+            juce::FloatVectorOperations::copyWithMultiply (s[mainIn], ctx.sidechain[0], 0.5f, n);
+            juce::FloatVectorOperations::addWithMultiply (s[mainIn], ctx.sidechain[1], 0.5f, n);
+        }
+        else
+        {
+            for (int c = 0; c < juce::jmin (2, sidechainChannels); ++c)
+                juce::FloatVectorOperations::copy (s[mainIn + c], ctx.sidechain[c], n);
+        }
+    }
+
+    midi.clear();
+    if (notesOff.exchange (false))
+        for (int ch = 1; ch <= 16; ++ch)
+            midi.addEvent (juce::MidiMessage::allNotesOff (ch), 0);
+    if (ctx.midi != nullptr)
+        midi.addEvents (*ctx.midi, 0, n, 0);
+
+    // Refers to the scratch buffers: no allocation (up to 32 channels are kept inline).
+    juce::AudioBuffer<float> view (s, totalChannels, n);
+    CrashMarker::get().enter (markerNumber);
+    instance->processBlock (view, midi);
+    CrashMarker::get().leave();
+
+    // Spec 11: NaN or infinite output silences the block and bypasses the plug-in.
+    bool finite = true;
+    for (int c = 0; c < mainOut && finite; ++c)
+        for (int i = 0; i < n; ++i)
+            if (! std::isfinite (s[c][i])) { finite = false; break; }
+    if (! finite)
+    {
+        badOutput.store (true);
+        juce::FloatVectorOperations::clear (channels[0], n);
+        juce::FloatVectorOperations::clear (channels[1], n);
+    }
+    else if (monoOut)
+    {
+        juce::FloatVectorOperations::copy (channels[0], s[0], n);
+        juce::FloatVectorOperations::copy (channels[1], s[0], n);
+    }
+    else
+    {
+        juce::FloatVectorOperations::copy (channels[0], s[0], n);
+        juce::FloatVectorOperations::copy (channels[1], s[1], n);
+    }
+    lastBlockMs.store (juce::Time::highResolutionTicksToSeconds (juce::Time::getHighResolutionTicks() - started) * 1000.0,
+                       std::memory_order_relaxed);
+}
+
+juce::Optional<juce::AudioPlayHead::PositionInfo> Vst3Insert::getPosition() const
+{
+    PositionInfo info;
+    const double rate = current.sampleRate > 0 ? current.sampleRate : 48000.0;
+    const double bpm = current.bpm > 0 ? current.bpm : 120.0;
+    const int beats = juce::jmax (1, current.beatsPerBar);
+    const double seconds = (double) current.position / rate;
+    const double ppq = seconds * bpm / 60.0;
+    info.setTimeInSamples ((int64_t) current.position);
+    info.setTimeInSeconds (seconds);
+    info.setBpm (bpm);
+    info.setTimeSignature (juce::AudioPlayHead::TimeSignature { beats, 4 });
+    info.setPpqPosition (ppq);
+    info.setPpqPositionOfLastBarStart (std::floor (ppq / beats) * beats);
+    info.setBarCount ((int64_t) std::floor (ppq / beats));
+    info.setIsPlaying (current.playing);
+    return info;
+}
+
+juce::MemoryBlock Vst3Insert::getState() const
+{
+    juce::MemoryBlock mb;
+    instance->getStateInformation (mb);
+    return mb;
+}
+
+void Vst3Insert::audioProcessorParameterChangeGestureEnd (juce::AudioProcessor*, int)
+{
+    juce::MessageManager::callAsync ([a = alive, this] { if (a->load() && onEdited) onEdited(); });
+}
+
+engine::ProcessorFactory withVst3 (engine::ProcessorFactory builtins, PluginCatalog& catalog, juce::AudioPluginFormat& format)
+{
+    return [builtins, &catalog, &format] (const engine::InsertInfo& info) -> std::shared_ptr<engine::Processor>
+    {
+        if (info.type != InsertType::vst3)
+            return builtins ? builtins (info) : nullptr;
+        const auto desc = catalog.find (info.classId);
+        if (! desc.has_value())
+            return nullptr;   // missing on this PC: the slot passes audio through and keeps its state
+        juce::String error;
+        auto p = Vst3Insert::create (format, *desc, info, desc->isInstrument, error);
+        if (p == nullptr)
+            DBG ("VST3 " << desc->name << ": " << error);
+        return p;
+    };
+}
+} // namespace campus::plugins

@@ -36,6 +36,7 @@ std::map<juce::String, std::vector<Field>> buildTable()
         { P::audioPool, K::list, N::AudioFile },
         { P::patterns, K::list, N::Pattern },
         { P::tracks, K::list, N::Track },
+        { P::exportSettings, K::object },
     };
     t[N::TempoPoint.toString()] = { { P::bar, K::integer }, { P::bpm, K::number } };
     t[N::TimeSig.toString()] = { { P::bar, K::integer }, { P::numerator, K::integer }, { P::denominator, K::integer } };

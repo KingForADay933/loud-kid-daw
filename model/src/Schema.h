@@ -74,6 +74,9 @@ namespace P
     CAMPUS_P (version) CAMPUS_P (stateFile) CAMPUS_P (level) CAMPUS_P (preFader) CAMPUS_P (sidechainOnly)
 #undef CAMPUS_P
 
+    /** Song: the export panel's last settings (Spec 12). "export" is a C++ keyword, hence the name. */
+    inline const juce::Identifier exportSettings { "export" };
+
     /** Keys found in a file that this version does not know. Kept and written back (Spec 2). */
     inline const juce::Identifier unknownKeys { "__unknownKeys" };
     /** Unknown keys at the file's top level (next to "format" and "song"). Lives on the Song node. */

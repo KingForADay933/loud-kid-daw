@@ -159,6 +159,10 @@ struct Insert : Node
     /** LoudKidCore parameter id -> value, for built-ins. */
     juce::var getParams() const { return state[P::params]; }
     juce::var getExtra() const { return state[P::extra]; }
+    /** VST3 (Spec 11): the plug-in's class id and its readable name and vendor. */
+    juce::String getClassId() const { return state[P::classId]; }
+    juce::String getPluginName() const { return state[P::name]; }
+    juce::String getVendor() const { return state[P::vendor]; }
 };
 
 struct Send : Node

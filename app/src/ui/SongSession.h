@@ -26,6 +26,9 @@ public:
     std::function<void()> onSongClosing;
     /** Autosave never runs while recording (Spec 2). */
     std::function<bool()> isRecording;
+    /** Called just before a save, Save As or autosave: VST3s write their current state into the
+        song here, so Plugins/ gets what the user hears (Spec 2, Spec 11). */
+    std::function<void()> onBeforeSave;
     /** Called after a save, an autosave or anything that changes the title. */
     std::function<void()> onTitleChanged;
 

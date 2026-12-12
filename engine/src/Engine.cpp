@@ -506,12 +506,16 @@ std::shared_ptr<InsertSlot> Engine::slotFor (const InsertInfo& info)
     // the step grid, Spec 6) makes a new one. The old one plays on until the graph swap.
     const auto padsJson = info.type == InsertType::talentShow
                               ? juce::JSON::toString (info.extra.getProperty ("pads", {}), true) : juce::String();
-    if (s == nullptr || s->type != info.type || s->padsJson != padsJson)
+    // A VST3 slot that now names another plug-in (Replace with) gets a new processor too.
+    if (s == nullptr || s->type != info.type || s->padsJson != padsJson || s->classId != info.classId)
     {
         s = std::make_shared<InsertSlot>();
         s->type = info.type;
         s->padsJson = padsJson;
+        s->classId = info.classId;
         s->processor = factory ? factory (info) : nullptr;
+        if (s->processor != nullptr && nonRealtime)
+            s->processor->setNonRealtime (true);
         if (s->processor != nullptr && engineCore.getMaxBlock() > 0)
             s->processor->prepare (engineCore.getSampleRate(), engineCore.getMaxBlock());
     }

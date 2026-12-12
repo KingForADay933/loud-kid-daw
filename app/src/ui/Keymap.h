@@ -14,9 +14,9 @@ enum class Command
     // transport
     playStop, record, toggleMetronome, stayWhereStopped, goToStart, loopSelection, toggleLoop,
     // options
-    audioSettings,
+    audioSettings, pluginSettings,
     // file
-    newSong, openSong, saveSong, saveSongAs, importAudio,
+    newSong, openSong, saveSong, saveSongAs, importAudio, exportSong,
     // edit
     undo, redo, split, heal, deleteSelection, duplicate, copy, cut, paste, muteClips, muteTrack,
     nudgeLeft, nudgeRight, crossfade, insertTime, deleteTime, addMarker, groupTracks, selectAll,

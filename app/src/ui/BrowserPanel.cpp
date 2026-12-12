@@ -1,5 +1,6 @@
 // LKA Campus sound browser (Phase 1). AGPLv3.
 #include "BrowserPanel.h"
+#include "PluginHost.h"
 #include "StarterKit.h"
 
 namespace campus
@@ -50,7 +51,16 @@ void BrowserPanel::rebuild()
     items.push_back ({ Item::heading, "Plug-ins", "", {}, {}, {} });
     for (auto* name : { "VStrip", "Assembly", "Honor Roll", "Talent Show" })
         items.push_back ({ Item::plugin, name, "LKA", {}, {}, {} });
-    items.push_back ({ Item::note, "VST3 scan comes with the mixer", "", {}, {}, {} });
+    // VST3s (Spec 11) load from an insert or instrument slot; the full browser with tags is Phase 2.
+    if (auto* host = plugins::PluginHost::instance())
+    {
+        const auto& cat = host->getCatalog();
+        for (auto& d : cat.instruments()) items.push_back ({ Item::plugin, d.name, "VST3i", {}, {}, {} });
+        for (auto& d : cat.effects())     items.push_back ({ Item::plugin, d.name, "VST3", {}, {}, {} });
+        if (cat.getPlugins().empty())
+            items.push_back ({ Item::note, host->isScanning() ? "Scanning for VST3 plug-ins..." : "No VST3s found (Options > Plug-ins)", "", {}, {}, {} });
+    }
+    items.push_back ({ Item::note, "Add a plug-in from a mixer slot", "", {}, {}, {} });
 }
 
 void BrowserPanel::paint (juce::Graphics& g)
