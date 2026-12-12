@@ -17,6 +17,7 @@ namespace campus
 class MainComponent final : public juce::Component,
                             public juce::MenuBarModel,
                             public juce::DragAndDropContainer,
+                            private juce::FocusChangeListener,
                             private juce::Timer
 {
 public:
@@ -43,6 +44,8 @@ public:
     void resized() override;
     bool keyPressed (const juce::KeyPress&) override;
     bool keyStateChanged (bool isKeyDown) override;
+    /** A key pressed in a plug-in window with "Keys: Campus": true if Campus used it. */
+    bool keyFromPluginWindow (const juce::KeyPress&);
 
     void perform (Command);
     /** Asks to save unsaved changes first, then runs `then` (unless the user cancels). */
@@ -69,6 +72,8 @@ public:
 
 private:
     void timerCallback() override;
+    void globalFocusChanged (juce::Component*) override;
+    juce::Component::SafePointer<juce::Component> lastFocus;   // in this window, for plug-in window keys
     /** Coalesces many changes into one refresh (MenuBarModel already uses AsyncUpdater privately). */
     struct Refresher final : juce::AsyncUpdater
     {

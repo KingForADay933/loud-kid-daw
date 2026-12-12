@@ -10,11 +10,14 @@
 #include "CampusLook.h"
 #include "MixerAudio.h"
 #include "MixerLogic.h"
+#include "PluginWindowLogic.h"
 #include "TimelineState.h"
 #include <LoudKidCore/dsp/LoudnessMeter.h>
 
 namespace campus
 {
+class PluginKeyHook;
+
 class MixerPanel final : public juce::Component, private juce::Timer
 {
 public:
@@ -77,9 +80,27 @@ public:
     void showStripMenu (const juce::String& trackId);
     void showSendMenu (const juce::String& trackId, const juce::String& sendId);
 
+    // ---- plug-in windows (click-away, pin, keys; see PluginWindowLogic.h) -------------------
+    /** True for the Campus main window: a press there closes unpinned plug-in windows. Unset =
+        windows never close on a click (screenshots). */
+    std::function<bool (juce::Component* topLevel)> isCampusWindow;
+    /** A key pressed in a plug-in window, offered to Campus (Keys: Campus). True = Campus used it. */
+    std::function<bool (const juce::KeyPress&)> onPluginWindowKey;
+    /** A key Campus took from a plug-in window was released (tool letters: hold to borrow). */
+    std::function<void()> onPluginWindowKeyUp;
+    pluginwindow::KeyTarget getPluginKeyTarget() const { return keyTarget; }
+    /** Sets where keys go for every plug-in window (and updates their Keys buttons). */
+    void setPluginKeyTarget (pluginwindow::KeyTarget);
+    /** The Keys button was clicked (the app saves the choice in Campus.settings). */
+    std::function<void (pluginwindow::KeyTarget)> onPluginKeyTargetChanged;
+    /** Number of plug-in windows open (tests and screenshots). */
+    int getNumPluginWindows() const { return (int) windows.size(); }
+
 private:
     class Strip;
     class PluginWindow;
+    class PluginFrame;
+    struct ClickAwayListener;
     class DuckEditor;
     struct ScrollViewport final : juce::Viewport
     {
@@ -118,5 +139,13 @@ private:
 
     std::map<juce::String, std::unique_ptr<PluginWindow>> windows;   // by insert id
     std::map<juce::String, juce::Point<int>> windowPositions;         // Spec 11: reopen where they were
+    std::set<juce::String> pinnedWindows;                             // by insert id, for this run
+    pluginwindow::KeyTarget keyTarget = pluginwindow::KeyTarget::campus;
+    pluginwindow::ClickAway clickAway;
+    std::unique_ptr<ClickAwayListener> clickAwayListener;
+    std::unique_ptr<PluginKeyHook> keyHook;
+    void closeWindow (const juce::String& insertId);
+    void pressOnDesktop (const juce::MouseEvent&);
+    void updateKeyHook();
 };
 } // namespace campus

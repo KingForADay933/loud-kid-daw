@@ -123,7 +123,17 @@ public:
         window = std::make_unique<MainWindow> (std::make_unique<MainComponent> (std::move (transport)));
         auto& main = window->getMain();
         if (engineTransport != nullptr)
+        {
             main.onShowAudioSettings = [engineTransport] { showAudioSettings (*engineTransport); };
+            // Plug-in window keys (Keys: Campus / Plug-in) are one choice per PC.
+            auto& settings = engineTransport->getSettings();
+            main.getMixer().setPluginKeyTarget (pluginwindow::keyTargetFromString (settings.getValue ("pluginWindowKeys")));
+            main.getMixer().onPluginKeyTargetChanged = [engineTransport] (pluginwindow::KeyTarget t)
+            {
+                engineTransport->getSettings().setValue ("pluginWindowKeys", pluginwindow::toString (t));
+                engineTransport->getSettings().saveIfNeeded();
+            };
+        }
         if (shotIndex < 0)
         {
             main.renderFactory = pluginHost->factory (makeBuiltinFactory());

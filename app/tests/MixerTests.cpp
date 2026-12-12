@@ -2,6 +2,8 @@
 // routing view, cables, the routing-view commands and Duck (the sidechain compressor). AGPLv3.
 #include "Ducker.h"
 #include "MixerLogic.h"
+#include "PluginWindowLogic.h"
+#include "../src/ui/Keymap.h"
 #include "NewSong.h"
 #include <cmath>
 #include <cstdio>
@@ -190,6 +192,51 @@ void testDucker()
     expect (near (duck.getParameter ("ratio"), 20.0), "params are clamped to their range");
     expect (duck.hasSidechainInput(), "Duck reads a sidechain");
 }
+
+void testPluginWindows()
+{
+    std::printf ("Mixer: plug-in window click-away, pin and keys\n");
+    using namespace campus::pluginwindow;
+    using K = juce::KeyPress;
+    const juce::ModifierKeys none, ctrl (juce::ModifierKeys::ctrlModifier), shift (juce::ModifierKeys::shiftModifier);
+
+    expect (keyTargetFromString ("") == KeyTarget::campus, "keys go to Campus by default");
+    expect (keyTargetFromString ("plugin") == KeyTarget::plugin, "the Plug-in setting reads back");
+    expect (keyTargetFromString (toString (KeyTarget::campus)) == KeyTarget::campus, "the Campus setting round-trips");
+    expect (keyButtonText (KeyTarget::plugin) == "Keys: Plug-in", "button text names the target");
+    expect (campusTakesKey (KeyTarget::campus, true), "Campus mode: a Campus shortcut goes to Campus");
+    expect (! campusTakesKey (KeyTarget::campus, false), "Campus mode: an unused key still reaches the plug-in");
+    expect (! campusTakesKey (KeyTarget::plugin, true), "Plug-in mode: the plug-in gets every key");
+
+    // click-away
+    expect (closesOnClickAway (false, false), "a click on Campus closes an unpinned window");
+    expect (! closesOnClickAway (true, false), "a pinned window stays open");
+    expect (! closesOnClickAway (false, true), "a window opened by this press stays open");
+    ClickAway ca;
+    ca.beginPress();
+    ca.closedByPress ("ins1");
+    expect (ca.swallowReopen ("ins1"), "the slot's own click does not reopen the window it closed");
+    expect (! ca.swallowReopen ("ins1"), "only once");
+    ca.closedByPress ("ins2");
+    ca.endPress();
+    expect (! ca.swallowReopen ("ins2"), "a later click (menu > Open) opens it again");
+
+    // Windows keys -> the JUCE key press the main window would have seen
+    auto k = [] (int v, juce::ModifierKeys m, juce::juce_wchar c = 0) { return keyFromVirtualKey (v, m, c, false); };
+    expect (k (vk::space, none) == K (K::spaceKey), "Space");
+    expect (commandForKey (*k (vk::space, none)) == Command::playStop, "Space in a plug-in window plays");
+    expect (commandForKey (*k ('S', ctrl)) == Command::saveSong, "Ctrl+S saves");
+    expect (commandForKey (*k ('Z', ctrl)) == Command::undo, "Ctrl+Z undoes");
+    expect (commandForKey (*k (vk::f1 + 8, none)) == Command::toggleMixer, "F9 = mixer");
+    expect (commandForKey (*k (vk::numpad0 + 7, none)) == Command::toggleMetronome, "numpad 7 = metronome");
+    expect (commandForKey (*k ('2', shift)) == Command::zoom2, "Shift+2 zooms");
+    expect (commandForKey (*k (0xBC, none, ',')) == Command::nudgeLeft, "comma (OEM key) nudges");
+    expect (commandForKey (*k (vk::del, none)) == Command::deleteSelection, "Delete");
+    expect (k ('B', none)->getKeyCode() == 'B', "letters keep their key code (tools)");
+    expect (! k (vk::shift, shift).has_value() && ! k (vk::control, ctrl).has_value() && ! k (0xA2, ctrl).has_value(),
+            "a modifier alone is not a key press");
+    expect (! k (0xFF, none).has_value(), "an unknown key gives nothing");
+}
 } // namespace
 
 void testMixer (int& checks, int& failures)
@@ -199,4 +246,5 @@ void testMixer (int& checks, int& failures)
     testScale();
     testStripsAndRoutes();
     testDucker();
+    testPluginWindows();
 }

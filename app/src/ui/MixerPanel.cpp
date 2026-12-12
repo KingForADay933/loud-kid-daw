@@ -3,6 +3,7 @@
 #include "BuiltinInserts.h"
 #include "Ducker.h"
 #include "PluginHost.h"
+#include "PluginKeyHook.h"
 #include "PluginPicker.h"
 #include "Vst3Insert.h"
 #include <cmath>
@@ -121,14 +122,81 @@ private:
     float shownReduction = 0.0f;
 };
 
+/** A plug-in window's content: a header (Pin, Keys) over the plug-in's own editor. The frame
+    follows the editor's size, and a resizable editor follows the window's. */
+class MixerPanel::PluginFrame final : public juce::Component, private juce::ComponentListener
+{
+public:
+    static constexpr int headerHeight = 30, minWidth = 240;
+
+    explicit PluginFrame (juce::Component* ed) : editor (ed)
+    {
+        pin.setClickingTogglesState (true);
+        pin.setTooltip ("Pin: keep this window open when you click elsewhere in Campus.");
+        addAndMakeVisible (pin);
+        addAndMakeVisible (keys);
+        addAndMakeVisible (*editor);
+        editor->addComponentListener (this);
+        fitToEditor();
+    }
+    ~PluginFrame() override { editor->removeComponentListener (this); }
+
+    void showKeyTarget (pluginwindow::KeyTarget t)
+    {
+        keys.setButtonText (pluginwindow::keyButtonText (t));
+        keys.setToggleState (t == pluginwindow::KeyTarget::plugin, juce::dontSendNotification);
+        keys.setTooltip (pluginwindow::keyButtonTooltip (t));
+        resized();
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        g.fillAll (Pal::bg());
+        g.setColour (Pal::surface());
+        g.fillRect (getLocalBounds().removeFromTop (headerHeight));
+        g.setColour (Pal::outline());
+        g.fillRect (0, headerHeight - 1, getWidth(), 1);
+    }
+
+    void resized() override
+    {
+        auto r = getLocalBounds();
+        auto h = r.removeFromTop (headerHeight).reduced (6, 4);
+        pin.setBounds (h.removeFromLeft (pin.idealWidth()));
+        h.removeFromLeft (6);
+        keys.setBounds (h.removeFromLeft (keys.idealWidth()));
+        const juce::ScopedValueSetter<bool> s (laying, true);
+        if (resizableEditor) editor->setBounds (r);
+        else editor->setTopLeftPosition (r.getTopLeft());
+    }
+
+    bool resizableEditor = false;
+    ChipButton pin { "Pin" }, keys { "Keys: Campus", Pal::tangerine() };
+    std::unique_ptr<juce::Component> editor;
+
+private:
+    void fitToEditor() { setSize (juce::jmax (minWidth, editor->getWidth()), editor->getHeight() + headerHeight); }
+    void componentMovedOrResized (juce::Component&, bool, bool wasResized) override
+    {
+        if (wasResized && ! laying) fitToEditor();   // the plug-in changed its own size
+    }
+    bool laying = false;
+};
+
 class MixerPanel::PluginWindow final : public juce::DocumentWindow
 {
 public:
     PluginWindow (const juce::String& title, std::shared_ptr<engine::Processor> p, juce::Component* editor, bool canResize)
         : juce::DocumentWindow (title, Pal::bg(), juce::DocumentWindow::closeButton), processor (std::move (p))
     {
+        // Opened by the press that is still going on (an instrument slot opens on mouse-down)?
+        openedByThisPress = juce::ModifierKeys::currentModifiers.isAnyMouseButtonDown();
+        frame = new PluginFrame (editor);
+        frame->resizableEditor = canResize;
+        frame->pin.onClick = [this] { if (onPinChanged) onPinChanged (frame->pin.getToggleState()); };
+        frame->keys.onClick = [this] { if (onKeysClicked) onKeysClicked(); };
         setUsingNativeTitleBar (true);
-        setContentOwned (editor, true);
+        setContentOwned (frame, true);
         setResizable (canResize, false);
         setAlwaysOnTop (true);   // Spec 11: plug-in windows float over Campus
         centreWithSize (getWidth(), getHeight());
@@ -149,8 +217,34 @@ public:
     }
     void closeButtonPressed() override { if (onClose) onClose(); }
 
+    bool isPinned() const { return frame->pin.getToggleState(); }
+    void setPinned (bool p) { frame->pin.setToggleState (p, juce::dontSendNotification); }
+    void showKeyTarget (pluginwindow::KeyTarget t) { frame->showKeyTarget (t); }
+
+   #if ! JUCE_WINDOWS
+    // Windows uses PluginKeyHook (a VST3 editor's keys never reach JUCE there).
+    bool keyPressed (const juce::KeyPress& k) override { return onKey != nullptr && onKey (k); }
+    bool keyStateChanged (bool isDown) override { if (! isDown && onKeyUp) onKeyUp(); return false; }
+   #endif
+
     std::shared_ptr<engine::Processor> processor;
-    std::function<void()> onClose;
+    std::function<void()> onClose, onKeysClicked, onKeyUp;
+    std::function<void (bool)> onPinChanged;
+    std::function<bool (const juce::KeyPress&)> onKey;
+    bool openedByThisPress = false;
+
+private:
+    PluginFrame* frame = nullptr;   // owned as the content component
+};
+
+/** Sees every mouse press in Campus (Desktop listener) for click-away closing. */
+struct MixerPanel::ClickAwayListener final : juce::MouseListener
+{
+    explicit ClickAwayListener (MixerPanel& p) : panel (p) { juce::Desktop::getInstance().addGlobalMouseListener (this); }
+    ~ClickAwayListener() override { juce::Desktop::getInstance().removeGlobalMouseListener (this); }
+    void mouseDown (const juce::MouseEvent& e) override { panel.pressOnDesktop (e); }
+    void mouseUp (const juce::MouseEvent&) override { panel.clickAway.endPress(); }
+    MixerPanel& panel;
 };
 
 // ================================================================================================
@@ -736,12 +830,16 @@ MixerPanel::MixerPanel (TimelineState& s, MixerAudio* a) : state (s), audio (a)
 
 MixerPanel::~MixerPanel()
 {
+    keyHook = nullptr;
+    clickAwayListener = nullptr;
     windows.clear();
 }
 
 void MixerPanel::songReplaced()
 {
     windows.clear();
+    pinnedWindows.clear();
+    updateKeyHook();
     meters.clear();
     selected = {};
     resetLoudness();
@@ -1233,10 +1331,11 @@ void MixerPanel::openInsert (const juce::String& trackId, int slot)
     auto ins = t.getStrip().getInsertInSlot (slot);
     if (! ins.isValid()) return;
     const auto insertId = ins.getId();
+    if (clickAway.swallowReopen (insertId)) return;   // this click closed it: a click on the slot toggles
     if (auto it = windows.find (insertId); it != windows.end())
     {
-        it->second->toFront (true);
-        return;
+        if (it->second->isVisible()) { it->second->toFront (true); return; }
+        windows.erase (it);   // closed a moment ago, not deleted yet
     }
     if (openVst3Window (insertId, t.getName() + ": " + insertLabel (ins, nullptr), ins)) return;
     auto proc = audio != nullptr ? audio->findProcessor (insertId) : nullptr;
@@ -1285,14 +1384,90 @@ void MixerPanel::openWindow (const juce::String& insertId, const juce::String& t
     auto w = std::make_unique<PluginWindow> (title, proc, editor, resizable);
     if (auto it = windowPositions.find (insertId); it != windowPositions.end()) w->placeAt (it->second);
     auto* raw = w.get();
-    w->onClose = [this, insertId, raw]
+    w->onClose = [this, insertId] { closeWindow (insertId); };
+    w->setPinned (pinnedWindows.count (insertId) > 0);
+    w->onPinChanged = [this, insertId] (bool on) { if (on) pinnedWindows.insert (insertId); else pinnedWindows.erase (insertId); };
+    w->showKeyTarget (keyTarget);
+    w->onKeysClicked = [this]
     {
-        windowPositions[insertId] = raw->getPosition();
-        if (auto v = std::dynamic_pointer_cast<plugins::Vst3Insert> (raw->processor))
-            SongEditor (doc()).setVst3State (insertId, v->getState());
-        juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<MixerPanel> (this), insertId] { if (sp) sp->windows.erase (insertId); });
+        setPluginKeyTarget (keyTarget == pluginwindow::KeyTarget::campus ? pluginwindow::KeyTarget::plugin : pluginwindow::KeyTarget::campus);
+        say (keyTarget == pluginwindow::KeyTarget::campus ? "Plug-in windows: Campus shortcuts work (Space plays); other keys go to the plug-in."
+                                                          : "Plug-in windows: every key goes to the plug-in.");
+        if (onPluginKeyTargetChanged) onPluginKeyTargetChanged (keyTarget);
     };
+    w->onKey = [this] (const juce::KeyPress& k)
+    {
+        return pluginwindow::campusTakesKey (keyTarget, true) && onPluginWindowKey != nullptr && onPluginWindowKey (k);
+    };
+    w->onKeyUp = [this] { if (onPluginWindowKeyUp) onPluginWindowKeyUp(); };
+    juce::ignoreUnused (raw);
     windows[insertId] = std::move (w);
+    if (clickAwayListener == nullptr) clickAwayListener = std::make_unique<ClickAwayListener> (*this);
+    updateKeyHook();
+}
+
+void MixerPanel::closeWindow (const juce::String& insertId)
+{
+    auto it = windows.find (insertId);
+    if (it == windows.end()) return;
+    auto* raw = it->second.get();
+    windowPositions[insertId] = raw->getPosition();
+    if (auto v = std::dynamic_pointer_cast<plugins::Vst3Insert> (raw->processor))
+        SongEditor (doc()).setVst3State (insertId, v->getState());
+    raw->setVisible (false);
+    // Deleted later: this may run inside the window's own close button or a mouse handler.
+    juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<MixerPanel> (this), insertId, raw]
+    {
+        if (! sp) return;
+        if (auto i = sp->windows.find (insertId); i != sp->windows.end() && i->second.get() == raw)
+        {
+            sp->windows.erase (i);
+            sp->updateKeyHook();
+        }
+    });
+}
+
+void MixerPanel::pressOnDesktop (const juce::MouseEvent& e)
+{
+    clickAway.beginPress();
+    std::vector<juce::String> toClose;
+    for (auto& [id, w] : windows)
+    {
+        const bool openedNow = std::exchange (w->openedByThisPress, false);
+        if (! w->isVisible()) continue;
+        if (pluginwindow::closesOnClickAway (w->isPinned(), openedNow)) toClose.push_back (id);
+    }
+    if (toClose.empty() || isCampusWindow == nullptr || e.eventComponent == nullptr) return;
+    if (! isCampusWindow (e.eventComponent->getTopLevelComponent())) return;   // another plug-in window, a menu...
+    for (auto& id : toClose)
+    {
+        clickAway.closedByPress (id);
+        closeWindow (id);
+    }
+}
+
+void MixerPanel::setPluginKeyTarget (pluginwindow::KeyTarget t)
+{
+    keyTarget = t;
+    for (auto& [id, w] : windows) w->showKeyTarget (t);
+    updateKeyHook();
+}
+
+void MixerPanel::updateKeyHook()
+{
+    const bool want = PluginKeyHook::isSupported() && keyTarget == pluginwindow::KeyTarget::campus && ! windows.empty();
+    if (! want) { keyHook = nullptr; return; }
+    if (keyHook != nullptr) return;
+    PluginKeyHook::Callbacks cb;
+    cb.isPluginWindow = [this] (void* handle)
+    {
+        for (auto& [id, w] : windows)
+            if (auto* peer = w->getPeer(); peer != nullptr && peer->getNativeHandle() == handle) return true;
+        return false;
+    };
+    cb.onKey = [this] (const juce::KeyPress& k) { return onPluginWindowKey != nullptr && onPluginWindowKey (k); };
+    cb.onKeyUp = [this] { if (onPluginWindowKeyUp) onPluginWindowKeyUp(); };
+    keyHook = std::make_unique<PluginKeyHook> (std::move (cb));
 }
 
 bool MixerPanel::openVst3Window (const juce::String& insertId, const juce::String& title, const Insert& ins)
@@ -1324,7 +1499,12 @@ void MixerPanel::openInstrument (const juce::String& trackId)
     auto inst = t.getInstrument();
     if (! inst.isValid()) return;
     const auto id = inst.getId();
-    if (auto it = windows.find (id); it != windows.end()) { it->second->toFront (true); return; }
+    if (clickAway.swallowReopen (id)) return;
+    if (auto it = windows.find (id); it != windows.end())
+    {
+        if (it->second->isVisible()) { it->second->toFront (true); return; }
+        windows.erase (it);
+    }
     juce::String st;
     if (openVst3Window (id, t.getName() + ": " + insertLabel (inst, &st), inst)) return;
     say ("Talent Show opens from the step grid's pads.");
@@ -1340,6 +1520,7 @@ void MixerPanel::closeStaleWindows()
                                 || audio->findProcessor (it->first) == it->second->processor;
         it = exists && sameProcessor ? std::next (it) : windows.erase (it);
     }
+    updateKeyHook();
 }
 
 // ---- meters -------------------------------------------------------------------------------------
