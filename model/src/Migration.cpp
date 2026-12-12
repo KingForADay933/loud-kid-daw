@@ -5,9 +5,13 @@ namespace campus
 {
 const std::vector<MigrationStep>& shippedMigrations()
 {
-    // Version 1 is the first format. When the saved shape changes, add a step here:
+    // When the saved shape changes, add a step here:
     //   { 1, [] (juce::var& root) { ...upgrade 1 -> 2...; return juce::Result::ok(); } },
-    static const std::vector<MigrationStep> steps {};
+    static const std::vector<MigrationStep> steps {
+        // 1 -> 2 (Spec 8): adds optional keys only (take "name", comp segment "fade", song "punch").
+        // A format 1 song has none of them, so nothing to change.
+        { 1, [] (juce::var&) { return juce::Result::ok(); } },
+    };
     return steps;
 }
 

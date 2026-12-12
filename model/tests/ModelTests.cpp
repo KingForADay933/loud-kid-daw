@@ -90,6 +90,16 @@ std::unique_ptr<SongDocument> fixtureSong()
     const auto guitar = ed.addTrack (TrackType::audio, "Guitar");
     const auto clip = ed.addAudioClip (s.findTrack (guitar).getLanes().front().getId(), audio, 7680, LockMode::beat);
     ed.setFade (clip, true, 480, 0.25);
+
+    // Format 2 (Spec 8): a named take, a comp crossfade handle, punch markers.
+    const auto pass2 = ed.allocatePass();
+    const auto takes2 = ed.recordPass (vox, { "Audio/Lead Vox P002 T1.wav", "abc124", 1, 960000 },
+                                       { { 576000, 96000, 192000 } }, pass2);
+    for (auto& t : s.findTrack (vox).getTakes())
+        t.state.setProperty (P::created, "2026-12-11T20:00:00.000Z", nullptr);
+    ed.renameTake (takes2[0], "Hook fix");
+    ed.setCompFade (vox, 1, 4800);
+    ed.setPunch (7680, 11520, true);
     return doc;
 }
 } // namespace
@@ -147,7 +157,11 @@ static void testFileFormat()
     const auto text = save (*doc);
     expect (text == save (*doc), "two saves are byte-identical");
     expect (! text.containsChar ('\r'), "Unix line endings");
-    expect (text.startsWith ("{\n  \"format\": \"campus-song\",\n  \"formatVersion\": 1,"), "header first");
+    expect (text.startsWith ("{\n  \"format\": \"campus-song\",\n  \"formatVersion\": 2,"), "header first");
+    expect (text.contains ("\"name\": \"Hook fix\"") && text.contains ("\"fade\": 4800") && text.contains ("\"punch\": {"),
+            "format 2 keys: take name, comp fade, punch");
+    expect (text.indexOf ("\"loop\"") < text.indexOf ("\"punch\"") && text.indexOf ("\"punch\"") < text.indexOf ("\"markers\""),
+            "punch saved between loop and markers");
     expect (text.contains ("\"fader\": -3.0"), "fader in dB");
     expect (text.contains ("\"pan\": -0.33"), "pan rounded to 0.01");
     expect (text.contains ("\"level\": -12.5"), "send level");
@@ -173,7 +187,20 @@ static void testFileFormat()
         expect (! ft.containsChar ('\r'), "fixture has Unix line endings (if not, Git converted it: see .gitattributes)");
         auto f = SessionJson::read (ft);
         expect (f.result.wasOk() && f.fileVersion == 1, "fixture v1 loads");
-        expect (SessionJson::write (f.song, f.savedBy) == ft, "fixture v1 re-saves byte for byte");
+        // 1 -> 2 only added optional keys, so a v1 song re-saves the same apart from its version.
+        expect (SessionJson::write (f.song, f.savedBy) == ft.replaceFirstOccurrenceOf ("\"formatVersion\": 1", "\"formatVersion\": 2"),
+                "fixture v1 upgrades to 2 and re-saves otherwise byte for byte");
+    }
+    auto fixture2 = juce::File (CAMPUS_MODEL_FIXTURES).getChildFile ("format-v2").getChildFile ("Late Night.campus");
+    expect (fixture2.existsAsFile(), "format-v2 fixture is in the repo");
+    if (fixture2.existsAsFile())
+    {
+        const auto ft = fixture2.loadFileAsString();
+        auto f = SessionJson::read (ft);
+        expect (f.result.wasOk() && f.fileVersion == 2, "fixture v2 loads");
+        expect (SessionJson::write (f.song, f.savedBy) == ft, "fixture v2 re-saves byte for byte");
+        expect (SessionJson::write (f.song, f.savedBy) == SessionJson::write (fixtureSong()->getTree(), f.savedBy),
+                "fixture v2 matches today's fixture song");
     }
 
     expect (SessionJson::formatDecimal (-0.001, 2) == "0.0", "no -0.0");
@@ -197,7 +224,7 @@ static void testUnknownAndNewer()
             "unknown keys written back on save");
     expect (SessionJson::write (SessionJson::read (resaved).song, "Campus test") == resaved, "stable after a second round trip");
 
-    auto newer = text.replaceFirstOccurrenceOf ("\"formatVersion\": 1", "\"formatVersion\": 7");
+    auto newer = text.replaceFirstOccurrenceOf ("\"formatVersion\": 2", "\"formatVersion\": 7");
     auto n = SessionJson::read (newer);
     expect (n.result.wasOk() && n.newerThanApp && n.fileVersion == 7, "newer file opens, flagged newer");
 
@@ -220,7 +247,7 @@ static void testMigrations()
     expect (r.wasOk() && (int) root["b"] == 2 && (int) root["formatVersion"] == 3, "1 -> 2 -> 3 in order");
     juce::var root2 (new juce::DynamicObject());
     expect (migrate (root2, 1, 4, steps).failed(), "a missing step fails instead of guessing");
-    expect (shippedMigrations().empty(), "format 1 needs no steps yet");
+    expect (shippedMigrations().size() == 1 && shippedMigrations()[0].fromVersion == 1, "one step shipped: 1 -> 2");
 }
 
 static void testUndo()
@@ -394,6 +421,62 @@ static void testComp()
     expect (loopTakes.size() == 3, "three cycles = three takes");
     expect (s.findTrack (vox).getComp().front() == CompSegment { 0, 100000, loopTakes[2] }, "last cycle wins the comp");
     expect (checkIntegrity (s).isEmpty(), "integrity clean: " + checkIntegrity (s).joinIntoString ("; "));
+
+    // Comp boundaries and their crossfades (Spec 8, X2)
+    V b { { 0, 1000, "A" }, { 1000, 1000, "B" }, { 2000, 1000, "A" } };
+    expect ((Comp::moveBoundary (b, 1, 1200) == V { { 0, 1200, "A" }, { 1200, 800, "B" }, { 2000, 1000, "A" } }), "boundary moves");
+    expect (Comp::moveBoundary (b, 1, 5000, 10)[1].length == 10, "boundary clamps so the right segment keeps its minimum");
+    expect (Comp::moveBoundary (b, 0, 10) == b, "index 0 is not a boundary");
+    expect (Comp::segmentAt (b, 1500) == 1 && Comp::segmentAt (b, 3000) == -1, "segment under a position");
+    V f { { 0, 1000, "A" }, { 1000, 1000, "B", 480 } };
+    expect (Comp::assign (f, 1500, 100, "A")[1].fade == 480, "a swipe later in a segment keeps its start fade");
+    expect (Comp::assign (f, 1500, 100, "A")[3].fade == -1, "the new cut gets the default fade");
+
+    auto d2 = createNewSong();
+    SongEditor e2 (*d2);
+    auto s2 = d2->getSong();
+    const auto v2 = e2.addTrack (TrackType::vocal, "Vox");
+    const auto ta = e2.recordPass (v2, { "Audio/a.wav", "ha", 1, 480000 }, { { 0, 0, 480000 } }, e2.allocatePass());
+    const auto tb = e2.recordPass (v2, { "Audio/b.wav", "hb", 1, 480000 }, { { 96000, 96000, 96000 } }, e2.allocatePass());
+    e2.moveCompBoundary (v2, 1, 120000);
+    expect (s2.findTrack (v2).getComp()[1].start == 120000 && s2.findTrack (v2).getComp()[0].length == 120000, "editor moves a boundary");
+    e2.moveCompBoundary (v2, 1, 1000000);
+    expect (s2.findTrack (v2).getComp()[1].length == 240, "each side keeps 5 ms");
+    d2->undoLast(); d2->undoLast();
+    expect (s2.findTrack (v2).getComp()[1].start == 96000, "boundary moves undo");
+    e2.setCompFade (v2, 1, 999999999);
+    expect (s2.findTrack (v2).getComp()[1].fade == 48000, "comp fade clamps to 1 s");
+    e2.setCompFade (v2, 0, 100);
+    expect (s2.findTrack (v2).getComp()[0].fade == -1, "segment 0 has no boundary to fade");
+    e2.renameTake (tb[0], "  Hook fix ");
+    expect (Take (s2.findById (tb[0])).getName() == "Hook fix", "take renamed, trimmed");
+    e2.renameTake (tb[0], "");
+    expect (! s2.findById (tb[0]).hasProperty (P::name), "empty name = default name");
+    e2.setPunch (3840, 7680, true);
+    auto punch = d2->getTree().getChildWithName (NodeType::Punch);
+    expect (punch.isValid() && (bool) punch[P::enabled] && (juce::int64) punch[P::end] == 7680, "punch markers saved in the song");
+    juce::ignoreUnused (ta);
+
+    BoothOptions bo;
+    bo.name = "Vocal 2";
+    bo.input = "in2";
+    bo.vstripPreset = "Rap Lead";
+    auto* params = new juce::DynamicObject();
+    params->setProperty ("air_air", 35.0);
+    bo.vstripParams = juce::var (params);
+    bo.directMonitoring = true;
+    const auto booth = e2.addVocalBooth (bo);
+    auto bt = s2.findTrack (booth);
+    auto vs = bt.getStrip().getInsertInSlot (0);
+    expect (bt.isArmed() && bt.state[P::monitor].toString() == "off" && bt.state[P::input].toString() == "in2",
+            "booth: armed, input, direct monitor = monitor off");
+    expect (vs.getType() == InsertType::vstrip && (double) vs.getParams()["air_air"] == 35.0
+            && vs.getExtra()["preset"].toString() == "Rap Lead", "booth: VStrip on the chosen preset");
+    d2->undoLast();
+    expect (! s2.findTrack (booth).isValid(), "booth undoes in one step");
+    bo.vstripOff = true;
+    expect (s2.findTrack (e2.addVocalBooth (bo)).getStrip().getInsertInSlot (0).isBypassed(), "VStrip preset Off = bypassed");
+    expect (checkIntegrity (s2).isEmpty(), "integrity clean: " + checkIntegrity (s2).joinIntoString ("; "));
 }
 
 static void testTimeAndClips()
@@ -507,7 +590,7 @@ static void testSongFolder()
 
     auto loaded = folder.load();
     expect (loaded.result.wasOk(), "loads: " + loaded.result.getErrorMessage());
-    expect (loaded.missingAudio.size() == 2, "two audio files flagged missing (they were never written)");
+    expect (loaded.missingAudio.size() == 3, "three audio files flagged missing (they were never written)");
     expect (loaded.doc != nullptr && loaded.doc->getSong().findAudioFile (loaded.doc->getSong().getAudioFiles()[0].getId()).isMissing(), "missing flag on the pool entry");
     expect (loaded.doc != nullptr && ! loaded.doc->isDirty(), "a loaded song starts clean");
     auto loadedVerb = trackNamed (loaded.doc->getSong(), "Reverb").getStrip().getInsertInSlot (0);
@@ -539,14 +622,14 @@ static void testSongFolder()
     expect (! folder.wasLeftOpen(), "clean close removes the marker");
 
     juce::Thread::sleep (1100); // file times have 1 s resolution on some file systems
-    auto orphan = folder.newTakeFile ("Lead Vox", 2, 1);
+    auto orphan = folder.newTakeFile ("Lead Vox", 3, 1);
     orphan.replaceWithText ("not really a wav");
     auto orphans = folder.findOrphanTakeFiles (loaded.doc->getSong());
     expect (orphans.size() == 1 && orphans[0] == orphan, "take file newer than the session and unknown to it is found");
 
     // Names never replace an existing file.
-    expect (orphan.getFileName() == "Lead Vox P002 T1.wav", "take file name: " + orphan.getFileName());
-    expect (folder.newTakeFile ("Lead Vox", 2, 1).getFileName() == "Lead Vox P002 T1 2.wav", "taken name gets a number: " + folder.newTakeFile ("Lead Vox", 2, 1).getFileName());
+    expect (orphan.getFileName() == "Lead Vox P003 T1.wav", "take file name: " + orphan.getFileName());
+    expect (folder.newTakeFile ("Lead Vox", 3, 1).getFileName() == "Lead Vox P003 T1 2.wav", "taken name gets a number: " + folder.newTakeFile ("Lead Vox", 3, 1).getFileName());
     expect (folder.newTakeFile ("Vox: \"A/B\"?", 3, 2).getFileName().containsAnyOf (":\"/?") == false, "Windows-forbidden characters replaced");
 
     // Clean up unused audio moves, never deletes.
@@ -571,7 +654,7 @@ static void testSongFolder()
     expect (folder.getFolder() == newFolder && loaded.doc->getSong().getName() == "Late Night v2", "document now belongs to the new folder");
 
     // A file from a newer Campus opens read-only and is never saved over.
-    auto newerText = session.loadFileAsString().replace ("\"formatVersion\": 1", "\"formatVersion\": 2");
+    auto newerText = session.loadFileAsString().replace ("\"formatVersion\": 2", "\"formatVersion\": 3");
     writeFileAtomically (session, newerText);
     auto newer = SongFolder (folderFile).load();
     expect (newer.result.wasOk() && newer.readOnly && newer.doc->isReadOnly(), "newer file opens read-only");
@@ -581,7 +664,7 @@ static void testSongFolder()
 
 static int writeFixtures (const juce::File& dir)
 {
-    auto v1 = dir.getChildFile ("format-v1");
+    auto v1 = dir.getChildFile ("format-v" + juce::String (currentFormatVersion));
     v1.createDirectory();
     auto doc = fixtureSong();
     auto r = writeFileAtomically (v1.getChildFile ("Late Night.campus"), SessionJson::write (doc->getTree(), "Campus 0.0.1"));

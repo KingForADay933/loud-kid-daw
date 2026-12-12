@@ -209,14 +209,31 @@ void finishNotes (std::vector<NoteEvent>& notes)
     segments (Spec 8). Each side reaches half the fade into the other, using the take file's
     handles where it has them. */
 void compRegions (std::vector<Region>& out, const Track& track, SessionSnapshot& snap, std::map<juce::String, int>& files,
-                  const Song& song, const juce::File& folder, juce::int64 xfade)
+                  const Song& song, const juce::File& folder, juce::int64 xfade, const juce::String& listenTake)
 {
     std::map<juce::String, Take> takes;
     for (auto& t : track.getTakes())
         takes[t.getId()] = t;
 
+    // Listen: the whole take, as recorded, instead of the comp.
+    if (listenTake.isNotEmpty())
+    {
+        auto it = takes.find (listenTake);
+        if (it == takes.end()) return;
+        const int fi = fileIndexFor (snap, files, song, folder, it->second.getAudioId());
+        if (fi < 0) return;
+        Region r;
+        r.file = fi;
+        r.start = it->second.getStart();
+        r.length = it->second.getLength();
+        r.fileOffset = it->second.getOffset();
+        if (r.length > 0) out.push_back (r);
+        return;
+    }
+
     const auto comp = track.getComp();
-    const auto half = xfade / 2;
+    // The crossfade at the start of segment i (format 2 keeps a length per boundary, X2).
+    auto fadeAt = [&] (size_t i) { return comp[i].fade >= 0 ? comp[i].fade : xfade; };
     for (size_t i = 0; i < comp.size(); ++i)
     {
         const auto& seg = comp[i];
@@ -236,18 +253,20 @@ void compRegions (std::vector<Region>& out, const Track& track, SessionSnapshot&
         const auto fileLength = snap.files[(size_t) fi].length;
         const bool prevSounds = i > 0 && comp[i - 1].end() == seg.start;
         const bool nextSounds = i + 1 < comp.size() && comp[i + 1].start == seg.end();
-        if (prevSounds && half > 0)
+        const auto halfIn = prevSounds ? fadeAt (i) / 2 : 0;
+        const auto halfOut = nextSounds ? fadeAt (i + 1) / 2 : 0;
+        if (halfIn > 0)
         {
-            const auto ext = juce::jmin (half, r.fileOffset); // handle available before
+            const auto ext = juce::jmin (halfIn, r.fileOffset); // handle available before
             r.start -= ext; r.fileOffset -= ext; r.length += ext;
-            r.fadeIn = { ext + juce::jmin (half, seg.length / 2), 1.0f };
+            r.fadeIn = { ext + juce::jmin (halfIn, seg.length / 2), 1.0f };
         }
-        if (nextSounds && half > 0)
+        if (halfOut > 0)
         {
-            const auto avail = fileLength > 0 ? fileLength - (r.fileOffset + r.length) : half;
-            const auto ext = juce::jlimit<juce::int64> (0, half, avail);
+            const auto avail = fileLength > 0 ? fileLength - (r.fileOffset + r.length) : halfOut;
+            const auto ext = juce::jlimit<juce::int64> (0, halfOut, avail);
             r.length += ext;
-            r.fadeOut = { ext + juce::jmin (half, seg.length / 2), 1.0f };
+            r.fadeOut = { ext + juce::jmin (halfOut, seg.length / 2), 1.0f };
         }
         if (r.length > 0)
             out.push_back (r);
@@ -383,7 +402,11 @@ SessionSnapshot makeSnapshot (const Song& song, const juce::File& folder, const 
 
         // Content
         if (info.type == TrackType::vocal)
-            compRegions (info.regions, t, snap, files, song, folder, xfade);
+        {
+            auto listen = options.listenTakes.find (t.getId());
+            compRegions (info.regions, t, snap, files, song, folder, xfade,
+                         listen != options.listenTakes.end() ? listen->second : juce::String());
+        }
         if (info.type == TrackType::audio || info.type == TrackType::vocal)
             clipRegions (info.regions, t, snap, files, song, folder, snap.tempo);
         std::sort (info.regions.begin(), info.regions.end(), [] (auto& a, auto& b) { return a.start < b.start; });

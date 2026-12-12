@@ -42,6 +42,20 @@ struct NoteData
     }
 };
 
+/** Everything the "Add vocal booth" panel decides (Spec 8). */
+struct BoothOptions
+{
+    juce::String name;               // "Vocal 1"
+    juce::String input = "in1";      // Spec 4 input names: "in1", "in1+2"
+    bool withCueBus = false;         // only on interfaces with a second output pair
+    bool directMonitoring = false;   // ticked: monitor Off instead of Auto
+    bool arm = true;
+    juce::var vstripParams;          // the preset's values by LoudKidCore id; void = defaults
+    juce::String vstripPreset;       // shown in the mixer; empty = VStrip's default chain
+    bool vstripOff = false;          // "Off": VStrip stays in slot 1, bypassed
+    juce::String colour;             // empty = the next track colour
+};
+
 class SongEditor
 {
 public:
@@ -53,6 +67,8 @@ public:
     void setPatternLink (bool on);
     void setPlayMode (PlayMode);
     void setLoop (juce::int64 startTick, juce::int64 endTick, bool enabled);
+    /** Punch markers (Spec 8): the flags in the ruler's lower half; ticks. Format 2. */
+    void setPunch (juce::int64 startTick, juce::int64 endTick, bool enabled);
     juce::String addMarker (juce::int64 tick, const juce::String& name = {});
     void removeMarker (const juce::String& markerId);
 
@@ -83,6 +99,7 @@ public:
         from every track when the interface has a second output pair. One undo step. */
     juce::String addVocalBooth (const juce::String& name, const juce::String& input,
                                 bool withCueBus, bool directMonitoring);
+    juce::String addVocalBooth (const BoothOptions&);
 
     // ---- Mixer --------------------------------------------------------------------------
     void setFader (const juce::String& trackId, double db);     // -inf to +6 dB
@@ -178,6 +195,13 @@ public:
                                   const std::vector<TakeRange>&, const juce::String& passId);
     /** A swipe: `takeId` plays over the range (empty takeId = silence). */
     void swipeComp (const juce::String& trackId, juce::int64 start, juce::int64 length, const juce::String& takeId);
+    /** Drags the cut between comp segments `index - 1` and `index` (Spec 8). Each side keeps at
+        least 5 ms. Merges inside a gesture. */
+    void moveCompBoundary (const juce::String& trackId, int index, juce::int64 position);
+    /** The crossfade at the start of comp segment `index`, 0 to 1 s; -1 = default (X2). */
+    void setCompFade (const juce::String& trackId, int index, juce::int64 lengthSamples);
+    /** Empty name = back to the default "T<n>". */
+    void renameTake (const juce::String& takeId, const juce::String& name);
     void rateTake (const juce::String& takeId, int rating); // 0 = unrated, 1 to 5
     void setTakeColour (const juce::String& takeId, const juce::String& colour);
     /** Removes the take; its comp ranges become silence. The audio file is never touched. */

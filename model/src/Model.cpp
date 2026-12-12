@@ -96,7 +96,8 @@ std::vector<CompSegment> Track::getComp() const
 {
     std::vector<CompSegment> out;
     for (auto& s : listItems (state, P::comp))
-        out.push_back ({ (juce::int64) s[P::start], (juce::int64) s[P::length], s[P::take].toString() });
+        out.push_back ({ (juce::int64) s[P::start], (juce::int64) s[P::length], s[P::take].toString(),
+                         s.hasProperty (P::fade) ? (juce::int64) s[P::fade] : (juce::int64) -1 });
     return out;
 }
 

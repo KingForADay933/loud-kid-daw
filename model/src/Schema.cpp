@@ -29,6 +29,7 @@ std::map<juce::String, std::vector<Field>> buildTable()
         { P::timeSignature, K::list, N::TimeSig },
         { P::key, K::child, N::Key },
         { P::loop, K::child, N::Loop },
+        { P::punch, K::child, N::Punch },
         { P::markers, K::list, N::Marker },
         { P::patternLink, K::boolean },
         { P::playMode, K::string },
@@ -41,6 +42,7 @@ std::map<juce::String, std::vector<Field>> buildTable()
     t[N::TimeSig.toString()] = { { P::bar, K::integer }, { P::numerator, K::integer }, { P::denominator, K::integer } };
     t[N::Key.toString()] = { { P::root, K::string }, { P::scale, K::string } };
     t[N::Loop.toString()] = { { P::enabled, K::boolean }, { P::start, K::integer }, { P::end, K::integer } };
+    t[N::Punch.toString()] = t[N::Loop.toString()]; // format 2: punch markers (Spec 8), ticks
     t[N::Marker.toString()] = { { P::id, K::string }, { P::number, K::integer }, { P::name, K::string }, { P::tick, K::integer } };
 
     t[N::AudioFile.toString()] = {
@@ -87,11 +89,12 @@ std::map<juce::String, std::vector<Field>> buildTable()
     t[N::FadeOut.toString()] = fade;
 
     t[N::Take.toString()] = {
-        { P::id, K::string }, { P::audio, K::string }, { P::pass, K::string },
+        { P::id, K::string }, { P::name, K::string }, { P::audio, K::string }, { P::pass, K::string },
         { P::start, K::integer }, { P::offset, K::integer }, { P::length, K::integer },
         { P::rating, K::integer }, { P::color, K::string }, { P::created, K::string },
     };
-    t[N::CompSegment.toString()] = { { P::start, K::integer }, { P::length, K::integer }, { P::take, K::string } };
+    t[N::CompSegment.toString()] = { { P::start, K::integer }, { P::length, K::integer }, { P::take, K::string },
+                                                   { P::fade, K::integer } }; // fade: format 2
 
     t[N::Strip.toString()] = {
         { P::fader, K::level }, { P::pan, K::pan },
