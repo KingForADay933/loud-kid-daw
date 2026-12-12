@@ -13,6 +13,12 @@ void TimelineState::setDocument (SongDocument& d)
     lastAudioSource.clear();
     trackHeights.clear();
     foldedGroups.clear();
+    foldedTakes.clear();
+    takeFilters.clear();
+    selectedTake.clear();
+    selectedTakeTrack.clear();
+    selectedCompSegment = -1;
+    listening.clear();
     verticalScroll = 0;
     zoomHistory.clear();
     view.setScrollTick (0);
@@ -42,8 +48,19 @@ std::vector<TimelineRow> TimelineState::layoutRows() const
             r.laneId = lanes.empty() ? juce::String() : lanes.front().getId();
         }
         auto h = trackHeights.find (t.getId());
-        r.height = r.isGroup ? groupHeight : (h != trackHeights.end() ? h->second : defaultTrackHeight);
+        r.mainHeight = r.isGroup ? groupHeight : (h != trackHeights.end() ? h->second : defaultTrackHeight);
+        r.height = r.mainHeight;
         r.y = y;
+        if (t.getType() == TrackType::vocal)
+        {
+            r.hasTakes = ! t.getTakes().empty();
+            if (foldedTakes.count (t.getId()) == 0)
+                for (auto& take : vocal::laneTakes (t, filterFor (t.getId())))
+                {
+                    r.takeLanes.push_back ({ take.getId(), y + r.height, takeLaneHeight });
+                    r.height += takeLaneHeight;
+                }
+        }
         y += r.height;
         rows.push_back (r);
     };

@@ -27,7 +27,7 @@ cmake --build --preset app-tests
 build\app\CampusTimelineTests_artefacts\Release\CampusTimelineTests.exe
 ```
 
-The last line should read `207 checks, 0 failed`.
+The last line should read `345 checks, 0 failed`.
 
 ## What is here
 
@@ -39,6 +39,18 @@ The last line should read `207 checks, 0 failed`.
 | `src/mixer/` | Headless mixer logic (Spec 10): fader scale, strip order, labels, which routes the routing view offers, cables, Add FX bus / Add bus, Sidechain to this |
 | `src/ui/` | The app: top bar, sound browser, tool bar, ruler, track headers, lanes, overview strip, help strip, menus, keymap, files |
 | `tests/` | `CampusTimelineTests` (timeline and mixer) |
+
+## Spec 8 coverage (vocal booth, take lanes, comping)
+
+**Add vocal booth** (top bar, Track menu, Ctrl+Shift+B) opens a panel over the timeline: track name, mic input (each input mono, then stereo pairs), headphones (only on interfaces with a second output pair; on a 2-output interface like the Scarlett 2i2 it says the headphones play the main mix and makes no cue bus), "direct monitor is on" (sets monitoring Off), VStrip preset (VStrip's factory presets, the default chain, or Off = bypassed), buffer size (the device's, for the whole app) with the round-trip latency and a warning above 12 ms, Arm now. Create is one undo step. With a booth already set up it offers "Add another vocal track on this booth".
+
+**Take lanes** sit under each vocal track, newest on top: colour swatch, name (double-click to rename), 1-5 stars (click; same star clears; or select a take and press 1-5), Listen (plays that take whole instead of the comp). Right-click: rename, colour, delete (its comp ranges go silent, undoable), reveal the file. The arrow on the track header folds them; "Show" cycles All / 3 and up / 4 and up / 5 only (view only; a take the comp plays always shows). Monitor and input pickers are on the header.
+
+**Comping**, in every tool: drag across a take lane = that range plays that take; click a take lane = the comp segment under the click switches take, edges kept; click a comp segment then Up / Down = the take above or below; drag a boundary = move the cut; drag the square on a boundary = its crossfade length (10 ms default, up to 1 s; Alt-click resets); Alt-drag on the comp lane = silence. Swipes follow snap (Alt = no snap); each is one undo.
+
+**Recording**: Ctrl+Space / F12 / numpad 3. Stopped: punch markers if on, else the selection (it stays after the pass, so press again for another take), else from the playhead; pre- and post-roll from the "Roll" chip (2|1 bars; Ctrl+K toggles). Playing: punches in, then out (QuickPunch). Nothing armed: arms the selected vocal or audio track, else opens Add vocal booth. Ctrl+Period discards the pass (kept as unused audio). Alt+L loop record. Punch markers: Shift-drag the ruler's lower half, drag the pink flags, Ctrl+Shift+P or the Punch chip. Screenshot scenes 10 (take lanes) and 11 (booth panel); the demo song has a "Hook Vox" track with three takes.
+
+Not yet: dragging the comp lane to move the comp and its takes together, routing the cue bus to a chosen headphone pair (only matters on 4+ output interfaces), the disk-light and gap flags in the transport bar, count-in.
 
 ## Spec 10 coverage (the mixer)
 

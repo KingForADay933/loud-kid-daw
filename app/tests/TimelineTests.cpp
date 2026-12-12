@@ -10,6 +10,7 @@
 using namespace campus;
 
 int runPatternTests (int& checks, int& failures); // PatternTests.cpp
+int runVocalTests (int& checks, int& failures);   // VocalTests.cpp
 void testMixer (int& checks, int& failures);   // MixerTests.cpp (Spec 10)
 
 namespace
@@ -496,6 +497,7 @@ int main()
     testTransport();
     runPatternTests (checks, failures);
     testMixer (checks, failures);
+    runVocalTests (checks, failures);
     std::printf ("\n%d checks, %d failed\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }

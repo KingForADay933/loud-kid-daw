@@ -41,7 +41,8 @@ public:
 
 private:
     enum class Drag { none, move, copy, trimStart, trimEnd, fadeIn, fadeOut, fadeCurveIn, fadeCurveOut,
-                      range, box, slice, slip, paint, muteSweep, eraseSweep, audition, pan, zoomBox };
+                      range, box, slice, slip, paint, muteSweep, eraseSweep, audition, pan, zoomBox,
+                      compSwipe, compBoundary, compFade, compSilence };
 
     struct Hit
     {
@@ -76,6 +77,21 @@ private:
     void drawWaveform (juce::Graphics&, const Clip&, juce::Rectangle<float>, juce::int64 start, juce::int64 end, juce::Colour);
     void drawFades (juce::Graphics&, const Clip&, juce::Rectangle<float>, const Preview*);
     void drawComp (juce::Graphics&, const Track&, const TimelineRow&);
+
+    // Take lanes and swipe comping (Spec 8): LaneCanvasComp.cpp
+    void drawTakeLanes (juce::Graphics&, const TimelineRow&);
+    void drawAudioWaveform (juce::Graphics&, const juce::String& audioId, juce::Rectangle<float>, juce::int64 fileStartOnTimeline, juce::Colour);
+    juce::Rectangle<float> takeLaneRect (const TakeLaneRow&, juce::int64 startSample, juce::int64 endSample) const;
+    juce::int64 sampleAt (float x, bool noSnap) const;
+    int compBoundaryAt (const TimelineRow&, juce::Point<float>, bool& onFadeHandle) const;
+    bool compHover (juce::Point<float>, juce::MouseCursor&, juce::String& help);
+    bool compMouseDown (const juce::MouseEvent&);
+    bool compMouseDrag (const juce::MouseEvent&);
+    bool compMouseUp (const juce::MouseEvent&);
+    juce::String compTrack, compTake;
+    int compIndex = -1;
+    juce::int64 compA = 0, compB = 0, compDownExact = 0;
+    std::pair<juce::String, int> hoverBoundary;
 
     TimelineState& state;
     WaveformCache& waveforms;

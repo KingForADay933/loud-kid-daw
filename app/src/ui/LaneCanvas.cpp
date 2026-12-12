@@ -76,7 +76,7 @@ juce::Rectangle<float> LaneCanvas::clipRect (const TimelineRow& r, juce::int64 s
     const float x0 = (float) state.view.tickToX ((double) start);
     const float x1 = (float) state.view.tickToX ((double) end);
     const float y = (float) (r.y - state.verticalScroll) + clipInset;
-    return { x0, y, juce::jmax (2.0f, x1 - x0), (float) r.height - 2.0f * clipInset - 1.0f };
+    return { x0, y, juce::jmax (2.0f, x1 - x0), (float) r.mainHeight - 2.0f * clipInset - 1.0f };
 }
 
 LaneCanvas::Hit LaneCanvas::hitTestClip (juce::Point<float> p) const
@@ -85,6 +85,7 @@ LaneCanvas::Hit LaneCanvas::hitTestClip (juce::Point<float> p) const
     auto rs = rows();
     const int ri = rowIndexAtY (rs, p.y);
     if (ri < 0 || rs[(size_t) ri].isGroup) return h;
+    if ((int) p.y + state.verticalScroll >= rs[(size_t) ri].y + rs[(size_t) ri].mainHeight) { h.row = ri; return h; } // a take lane
     const auto map = state.map();
     auto lane = Lane (state.getDocument().getSong().findById (rs[(size_t) ri].laneId));
     auto clips = lane.getClips();
@@ -155,6 +156,7 @@ void LaneCanvas::paint (juce::Graphics& g)
         }
         g.setColour (Pal::outline());
         g.fillRect (0, y + r.height - 1, w, 1);
+        if (r.mainHeight != r.height) g.fillRect (0, y + r.mainHeight - 1, w, 1);
     }
     const int contentBottom = juce::jmin (getHeight(), state.contentHeight() - state.verticalScroll);
     for (auto t = first; t <= view.visibleEnd(); t += grid)
@@ -173,13 +175,25 @@ void LaneCanvas::paint (juce::Graphics& g)
         g.setColour (Pal::yellow().withAlpha (0.04f));
         g.fillRect (x0, 0.0f, x1 - x0, (float) contentBottom);
     }
+    // Punch markers' range (Spec 8), faint pink while punch is on
+    auto punch = state.getDocument().getTree().getChildWithName (NodeType::Punch);
+    if (punch.isValid() && (bool) punch[P::enabled])
+    {
+        const float x0 = (float) view.tickToX ((double) (juce::int64) punch[P::start]);
+        const float x1 = (float) view.tickToX ((double) (juce::int64) punch[P::end]);
+        g.setColour (Pal::pink().withAlpha (0.06f));
+        g.fillRect (x0, 0.0f, x1 - x0, (float) contentBottom);
+        g.setColour (Pal::pink().withAlpha (0.5f));
+        g.fillRect (x0, 0.0f, 1.0f, (float) contentBottom);
+        g.fillRect (x1, 0.0f, 1.0f, (float) contentBottom);
+    }
     // Clips
     bool anyClip = false;
     for (auto& r : rs)
     {
         const int y = r.y - state.verticalScroll;
         if (r.isGroup || y > getHeight() || y + r.height < 0) continue;
-        if (r.track.getType() == TrackType::vocal) drawComp (g, r.track, r);
+        if (r.track.getType() == TrackType::vocal) { drawComp (g, r.track, r); drawTakeLanes (g, r); }
         auto lane = Lane (song.findById (r.laneId));
         for (auto& c : lane.getClips())
         {
@@ -460,26 +474,6 @@ void LaneCanvas::drawFades (juce::Graphics& g, const Clip& c, juce::Rectangle<fl
     }
 }
 
-void LaneCanvas::drawComp (juce::Graphics& g, const Track& track, const TimelineRow& row)
-{
-    // Read-only for now: comping gestures arrive with the vocal booth (Spec 8).
-    const auto map = state.map();
-    auto takes = track.getTakes();
-    for (auto& seg : track.getComp())
-    {
-        if (seg.take.isEmpty()) continue;
-        int number = 0;
-        for (size_t i = 0; i < takes.size(); ++i)
-            if (takes[i].getId() == seg.take) number = (int) i + 1;
-        auto r = clipRect (row, map.samplesToTicks (seg.start), map.samplesToTicks (seg.end()));
-        g.setColour (colourFromHex (track.getColour()).withAlpha (0.85f));
-        g.fillRoundedRectangle (r, 6.0f);
-        g.setColour (Pal::ink());
-        g.setFont (lkc::Fonts::body (11.0f, true));
-        g.drawText ("Comp: T" + juce::String (number), r.reduced (6, 2).withHeight (14), juce::Justification::centredLeft, true);
-    }
-}
-
 // ---- Mouse -------------------------------------------------------------------------------------
 
 void LaneCanvas::updateCursorAndHelp (juce::Point<float> p, const juce::ModifierKeys& mods)
@@ -496,6 +490,7 @@ void LaneCanvas::updateCursorAndHelp (juce::Point<float> p, const juce::Modifier
         newCursor = juce::MouseCursor::IBeamCursor;
         help = "Ctrl-drag: select a time range across tracks (works in every tool). Ctrl+E splits it, L loops it, Delete clears it.";
     }
+    else if (compHover (p, newCursor, help)) {}
     else if (hit.isValid())
     {
         bool fadeIn = false;
@@ -625,6 +620,7 @@ void LaneCanvas::mouseDown (const juce::MouseEvent& e)
     auto& doc = state.getDocument();
 
     if (e.mods.isMiddleButtonDown()) { drag = Drag::pan; state.followPaused = true; return; }
+    if (compMouseDown (e)) return;
 
     auto hit = hitTestClip (e.position);
     const auto clipId = hit.isValid() ? hit.clip[P::id].toString() : juce::String();
@@ -965,6 +961,7 @@ void LaneCanvas::mouseDrag (const juce::MouseEvent& e)
     const auto delta = e.position - lastPos;
     lastPos = e.position;
     if (e.getDistanceFromDragStart() > 2) dragMoved = true;
+    if (compMouseDrag (e)) return;
     const auto map = state.map();
     switch (drag)
     {
@@ -1061,6 +1058,7 @@ void LaneCanvas::mouseDrag (const juce::MouseEvent& e)
 
 void LaneCanvas::mouseUp (const juce::MouseEvent& e)
 {
+    if (compMouseUp (e)) return;
     auto& edits = state.getEdits();
     auto& doc = state.getDocument();
     switch (drag)

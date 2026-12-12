@@ -10,6 +10,7 @@
 #include "StubTransport.h"
 #include "TimelinePanel.h"
 #include "TopBar.h"
+#include "VocalBoothPanel.h"
 
 namespace campus
 {
@@ -28,6 +29,8 @@ public:
     MixerPanel& getMixer() { return mixer; }
     /** The mixer tab of the bottom panel (F9), optionally maximised over the timeline. */
     void setMixerOpen (bool open, bool maximise = false);
+    /** "Add vocal booth" (Spec 8): the panel over the timeline. */
+    void showBoothPanel();
     TimelineState& getState() { return state; }
     PatternUi& getPatternUi() { return patternUi; }
     BottomPanel& getBottomPanel() { return bottom; }
@@ -78,6 +81,8 @@ private:
     void pushCurrentPatterns();
     void zoomTo (juce::int64 start, juce::int64 end);
     juce::String helpText() const;
+    void startRecording();
+    void stepCompTake (int dir);
 
     SongSession session;
     std::unique_ptr<Transport> transport;
@@ -92,6 +97,7 @@ private:
     StepGridPanel grid { patternUi };
     PianoRollPanel piano { patternUi };
     MixerPanel mixer;
+    VocalBoothPanel booth { state };
     static constexpr int mixerTab = 2;
     int lastPatternTab = 0;
     ClipClipboard clipboard;

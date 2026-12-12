@@ -282,6 +282,28 @@ private:
             main.setMixerOpen (true, scene == 9);
             m.selectStrip (find (scene == 8 ? "Vocal 1" : "Kit"));
         }
+        else if (scene == 10 || scene == 11)
+        {
+            // 10: Hook Vox's take lanes and comp (Spec 8), a comp segment selected and a boundary's
+            // crossfade showing. 11: the Add vocal booth panel over the same view.
+            for (auto& r : rows)
+                if (r.track.getName() != "Hook Vox") s.trackHeights[r.track.getId()] = 40;
+            main.getBottomPanel().setPanelHeight (BottomPanel::minHeight);
+            s.view.showRange (bar * 3 + ticksPerQuarter * 2, bar * 9);
+            s.setPlayheadTick (bar * 6 + ticksPerQuarter);
+            for (auto& r : s.layoutRows())
+                if (r.track.getName() == "Hook Vox")
+                {
+                    s.selectedTracks = { r.track.getId() };
+                    s.selectedTakeTrack = r.track.getId();
+                    s.selectedCompSegment = 1;
+                    auto comp = r.track.getComp();
+                    if (comp.size() > 1) s.selectedTake = comp[1].take;
+                    SongEditor (s.getDocument()).setPunch (bar * 6, bar * 7, true);
+                }
+            main.resized();
+            if (scene == 11) main.showBoothPanel();
+        }
         else if (scene >= 5 && scene <= 7)
         {
             // 5: the step grid on Beat 2. 6: the piano roll on its Keys row. 7: the grid maximised.
