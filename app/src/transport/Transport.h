@@ -50,6 +50,11 @@ public:
     /** Pattern mode (Spec 6): the pattern an instrument track plays when the song is in Pattern. */
     virtual void setCurrentPattern (const juce::String& /*trackId*/, const juce::String& /*patternId*/) {}
 
+    /** Plays one note of a grid row through its track's instrument, briefly, whether or not the
+        transport runs: clicking a row name, a piano key, or drawing a note (Specs 6, 13).
+        `note` is the pitch for note rows and ignored for hit rows. */
+    virtual void previewNote (const juce::String& /*trackId*/, const juce::String& /*rowId*/, int /*note*/, int /*velocity*/) {}
+
     /** The metronome (Spec 8: one switch, plays in playback and recording when on). */
     virtual void setMetronome (bool) {}
     virtual bool getMetronome() const { return false; }

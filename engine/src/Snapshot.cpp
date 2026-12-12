@@ -117,9 +117,15 @@ struct TickNote { juce::int64 tick, length; int channel, note, velocity; bool sl
 
 std::vector<TickNote> patternNotes (const Pattern& pattern, const Track& track, const std::optional<InsertInfo>& instrument)
 {
+    // Row mute and solo are the grid's own (Spec 6): a muted row, or any row while another is
+    // soloed, plays nothing.
     std::map<juce::String, Row> rows;
+    bool anySolo = false;
     for (auto& r : track.getRows())
-        rows[r.getId()] = r;
+        anySolo = anySolo || (bool) r.state[P::solo];
+    for (auto& r : track.getRows())
+        if (! (bool) r.state[P::mute] && (! anySolo || (bool) r.state[P::solo]))
+            rows[r.getId()] = r;
 
     const auto step = juce::jmax<juce::int64> (1, pattern.getStepTicks());
     const double swing = juce::jlimit (0.0, 100.0, pattern.getSwing()) / 100.0;

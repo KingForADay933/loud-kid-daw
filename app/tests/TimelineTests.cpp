@@ -9,6 +9,8 @@
 
 using namespace campus;
 
+int runPatternTests (int& checks, int& failures); // PatternTests.cpp
+
 namespace
 {
 int failures = 0, checks = 0;
@@ -491,6 +493,7 @@ int main()
     testRangeEdits();
     testClipboard();
     testTransport();
+    runPatternTests (checks, failures);
     std::printf ("\n%d checks, %d failed\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }

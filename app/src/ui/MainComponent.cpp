@@ -27,6 +27,15 @@ MainComponent::MainComponent (std::unique_ptr<Transport> t)
     addAndMakeVisible (topBar);
     addAndMakeVisible (browser);
     addAndMakeVisible (timeline);
+    addAndMakeVisible (bottom);
+
+    // The step grid and piano roll, docked under the timeline (Specs 6, 13).
+    bottom.addTab ("Step grid", grid, "Step grid (F6): left-click steps on, right-click off, drag to paint, scroll for velocity. Ctrl+D clones, Ctrl+Shift+D doubles.");
+    bottom.addTab ("Piano roll", piano, "Piano roll (F7): P draws, drag to move, right edge stretches, right-click deletes. Up / Down move in key. Q quantizes.");
+    bottom.onLayoutChanged = [this] { resized(); };
+    patternUi.onOpenPianoRoll = [this] { bottom.showTab (1); piano.frameNotes(); piano.grabKeyboardFocus(); };
+    patternUi.onOpenGrid = [this] { bottom.showTab (0); grid.grabKeyboardFocus(); };
+    piano.onToggleMaximise = [this] { bottom.setMaximised (! bottom.isMaximised()); };
 
     state.onChanged = [this] { refresher.triggerAsyncUpdate(); };
     session.onSongReplaced = [this] { songReplaced(); };
@@ -54,11 +63,7 @@ MainComponent::MainComponent (std::unique_ptr<Transport> t)
         return juce::File();
     };
     canvas.onFilesDropped = [this] (const juce::StringArray& files, juce::String lane, juce::int64 tick) { importFiles (files, lane, tick); };
-    canvas.onOpenPattern = [this] (const juce::String&)
-    {
-        state.transientMessage = "The step grid opens here in the bottom panel; it is the next piece being built.";
-        state.changed();
-    };
+    canvas.onOpenPattern = [this] (const juce::String& patternId) { openPattern (patternId); };
     browser.onImportAudio = [this] { importWithChooser(); };
     topBar.onAddVocalBooth = [this]
     {
@@ -114,6 +119,8 @@ void MainComponent::refreshAll()
     topBar.refresh();
     browser.refresh();
     timeline.refresh();
+    grid.refresh();
+    piano.refresh();
     if (onTitleChanged)
         onTitleChanged (session.getSongName() + (session.getDocument().isDirty() ? " *" : "") + " - Campus");
     menuItemsChanged();
@@ -144,8 +151,37 @@ void MainComponent::resized()
     if (state.helpStripOn) r.removeFromBottom (helpHeight);
     topBar.setBounds (r.removeFromTop (topHeight));
     browser.setVisible (browserOpen);
-    if (browserOpen) browser.setBounds (r.removeFromLeft (browserWidth));
+    // Maximise gives the bottom panel the whole window below the transport bar (Specs 6, 13).
+    const bool maxed = bottom.isMaximised();
+    browser.setVisible (browserOpen && ! maxed);
+    if (browserOpen && ! maxed) browser.setBounds (r.removeFromLeft (browserWidth));
+    timeline.setVisible (! maxed);
+    if (maxed) { bottom.setBounds (r); return; }
+    const int h = juce::jlimit (BottomPanel::minHeight, juce::jmax (BottomPanel::minHeight, r.getHeight() - 160), bottom.getPanelHeight());
+    bottom.setBounds (r.removeFromBottom (h));
     timeline.setBounds (r);
+}
+
+void MainComponent::openPattern (const juce::String& patternId)
+{
+    auto p = session.getDocument().getSong().findPattern (patternId);
+    if (! p.isValid()) return;
+    patternUi.selectTrack (p.getTrackId());
+    patternUi.setCurrentPattern (p.getTrackId(), patternId);
+    bottom.showTab (0);
+    grid.grabKeyboardFocus();
+    state.changed();
+}
+
+void MainComponent::openPianoRoll (const juce::String& patternId, const juce::String& rowId)
+{
+    auto p = session.getDocument().getSong().findPattern (patternId);
+    if (! p.isValid()) return;
+    patternUi.selectTrack (p.getTrackId());
+    patternUi.setCurrentPattern (p.getTrackId(), patternId);
+    patternUi.pianoRow = rowId;
+    if (patternUi.onOpenPianoRoll) patternUi.onOpenPianoRoll();
+    state.changed();
 }
 
 juce::String MainComponent::helpText() const
@@ -169,6 +205,8 @@ void MainComponent::timerCallback()
         topBar.refresh();
         timeline.refresh();
     }
+    grid.playheadMoved();
+    piano.playheadMoved();
     if (state.helpStripOn)
     {
         const auto h = helpText();
@@ -291,7 +329,18 @@ void MainComponent::perform (Command c)
 
     switch (c)
     {
-        case Command::playStop: state.togglePlay(); break;
+        case Command::playStop:
+        {
+            // Spec 6: play with the grid focused and an empty timeline plays the pattern.
+            const bool panelFocused = bottom.isParentOf (juce::Component::getCurrentlyFocusedComponent());
+            if (! transport->isPlaying() && panelFocused && doc.getSong().getPlayMode() == PlayMode::song && edits.songEndTick() == 0)
+            {
+                editor.setPlayMode (PlayMode::pattern);
+                say ("The timeline is empty, so Space plays the pattern (Pattern mode).");
+            }
+            state.togglePlay();
+            break;
+        }
         case Command::record:
             if (transport->isRecording()) { state.togglePlay(); break; }
             state.playStartedAt = transport->getPositionSamples();
@@ -475,6 +524,20 @@ void MainComponent::perform (Command c)
         case Command::toggleBrowser: browserOpen = ! browserOpen; resized(); break;
         case Command::toggleHelp: state.helpStripOn = ! state.helpStripOn; resized(); repaint(); break;
         case Command::toggleSnap: state.snap.enabled = ! state.snap.enabled; break;
+        case Command::insertPattern:
+        {
+            // Insert drops the current pattern at the playhead on the selected instrument track.
+            auto t = patternUi.track();
+            auto p = patternUi.pattern();
+            if (! p.isValid()) { say ("No pattern to insert yet. Make one in the step grid (F6)."); break; }
+            auto clip = edits.placeClip (edits.firstLaneOf (t.getId()), p.getId(), playhead);
+            if (clip.isEmpty()) say ("Couldn't place " + p.getName() + " there.");
+            else { state.selectedClips = { clip }; say (p.getName() + " placed at " + formatBarsBeats (playhead, map) + "."); }
+            break;
+        }
+        case Command::showStepGrid: bottom.showTab (0); grid.grabKeyboardFocus(); break;
+        case Command::showPianoRoll: bottom.showTab (1); piano.frameNotes(); piano.grabKeyboardFocus(); break;
+        case Command::maximisePanel: bottom.setMaximised (! bottom.isMaximised()); break;
     }
     state.changed();
 }
@@ -680,6 +743,9 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
             item (Command::stayWhereStopped, true, state.stayWhereStopped); m.addSeparator();
             item (Command::toggleSnap, true, state.snap.enabled);
             item (Command::toggleBrowser, true, browserOpen);
+            item (Command::showStepGrid, true, bottom.getCurrentTab() == 0);
+            item (Command::showPianoRoll, true, bottom.getCurrentTab() == 1);
+            item (Command::maximisePanel, true, bottom.isMaximised());
             item (Command::toggleHelp, true, state.helpStripOn);
             break;
         case 3:
@@ -689,6 +755,7 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
             m.addItem (addBus, "Add bus");
             m.addItem (addFxBus, "Add FX bus");
             m.addSeparator();
+            item (Command::insertPattern);
             item (Command::groupTracks, ! state.selectedTracks.isEmpty());
             item (Command::muteTrack, ! state.selectedTracks.isEmpty());
             break;
