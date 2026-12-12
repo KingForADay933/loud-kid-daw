@@ -16,7 +16,8 @@ juce::String withKey (Command c) { return bindingFor (c).keyText.upToFirstOccurr
 
 MainComponent::MainComponent (std::unique_ptr<Transport> t)
     : transport (std::move (t)), state (session.getDocument(), *transport),
-      topBar (state), browser (state), timeline (state, waveforms)
+      topBar (state), browser (state), timeline (state, waveforms),
+      mixer (state, dynamic_cast<MixerAudio*> (transport.get()))
 {
     refresher.fn = [this] { refreshAll(); };
     juce::LookAndFeel::setDefaultLookAndFeel (&look.laf);
@@ -36,6 +37,25 @@ MainComponent::MainComponent (std::unique_ptr<Transport> t)
     patternUi.onOpenPianoRoll = [this] { bottom.showTab (1); piano.frameNotes(); piano.grabKeyboardFocus(); };
     patternUi.onOpenGrid = [this] { bottom.showTab (0); grid.grabKeyboardFocus(); };
     piano.onToggleMaximise = [this] { bottom.setMaximised (! bottom.isMaximised()); };
+    bottom.addTab ("Mixer", mixer, "Mixer (F9): click a strip's name for its routing. Inserts: click to open, dot to bypass. Faders: double-click for 0 dB.");
+    mixer.onMessage = [this] (const juce::String& text)
+    {
+        state.transientMessage = text;
+        messageShownAt = 0;
+        repaint (0, getHeight() - helpHeight, getWidth(), helpHeight);
+    };
+    topBar.onToggleMixer = [this] { perform (Command::toggleMixer); };
+    bottom.onTabChanged = [this] (int tab)
+    {
+        // The mixer's strips need more height than the grid: grow the panel when it shows.
+        if (tab == mixerTab && bottom.getPanelHeight() < MixerPanel::defaultHeight + BottomPanel::tabHeight)
+        {
+            bottom.setPanelHeight (MixerPanel::defaultHeight + BottomPanel::tabHeight);
+            juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<MainComponent> (this)] { if (sp) sp->resized(); });
+        }
+        if (tab != mixerTab) lastPatternTab = tab;
+        topBar.setMixerOpen (tab == mixerTab);
+    };
 
     state.onChanged = [this] { refresher.triggerAsyncUpdate(); };
     session.onSongReplaced = [this] { songReplaced(); };
@@ -99,6 +119,7 @@ void MainComponent::songReplaced()
     waveforms.clear();
     clipboard = {};
     state.setDocument (doc);
+    mixer.songReplaced();
     pushCurrentPatterns();
     refreshAll();
 }
@@ -121,6 +142,8 @@ void MainComponent::refreshAll()
     timeline.refresh();
     grid.refresh();
     piano.refresh();
+    mixer.refresh();
+    topBar.setMixerOpen (bottom.getCurrentTab() == mixerTab);
     if (onTitleChanged)
         onTitleChanged (session.getSongName() + (session.getDocument().isDirty() ? " *" : "") + " - Campus");
     menuItemsChanged();
@@ -182,6 +205,23 @@ void MainComponent::openPianoRoll (const juce::String& patternId, const juce::St
     patternUi.pianoRow = rowId;
     if (patternUi.onOpenPianoRoll) patternUi.onOpenPianoRoll();
     state.changed();
+}
+
+void MainComponent::setMixerOpen (bool open, bool maximise)
+{
+    // The mixer is the bottom panel's third tab (beside Step grid and Piano roll, as in the
+    // mockups). It needs more height than the grid, so the panel grows to fit when it opens.
+    if (open)
+    {
+        bottom.showTab (mixerTab);
+        if (mixer.getSelectedStrip().isEmpty() && ! state.selectedTracks.isEmpty())
+            mixer.selectStrip (state.selectedTracks[0]);
+    }
+    else if (bottom.getCurrentTab() == mixerTab)
+        bottom.showTab (lastPatternTab);
+    bottom.setMaximised (open && maximise);
+    topBar.setMixerOpen (open);
+    resized();
 }
 
 juce::String MainComponent::helpText() const
@@ -523,6 +563,7 @@ void MainComponent::perform (Command c)
             break;
         case Command::toggleBrowser: browserOpen = ! browserOpen; resized(); break;
         case Command::toggleHelp: state.helpStripOn = ! state.helpStripOn; resized(); repaint(); break;
+        case Command::toggleMixer: setMixerOpen (bottom.getCurrentTab() != mixerTab, bottom.isMaximised()); break;
         case Command::toggleSnap: state.snap.enabled = ! state.snap.enabled; break;
         case Command::insertPattern:
         {
@@ -746,6 +787,7 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
             item (Command::showStepGrid, true, bottom.getCurrentTab() == 0);
             item (Command::showPianoRoll, true, bottom.getCurrentTab() == 1);
             item (Command::maximisePanel, true, bottom.isMaximised());
+            item (Command::toggleMixer, true, bottom.getCurrentTab() == mixerTab);
             item (Command::toggleHelp, true, state.helpStripOn);
             break;
         case 3:
@@ -780,8 +822,8 @@ void MainComponent::menuItemSelected (int id, int)
         case addInstrument: ed.addTrack (TrackType::instrument, "Instrument"); break;
         case addAudio: ed.addTrack (TrackType::audio, "Audio"); break;
         case addVocal: topBar.onAddVocalBooth(); break;
-        case addBus: ed.addTrack (TrackType::bus, "Bus", BusKind::plain); break;
-        case addFxBus: ed.addTrack (TrackType::bus, "FX bus", BusKind::fx); break;
+        case addBus: mixer.selectStrip (mixer::addPlainBus (session.getDocument())); break;
+        case addFxBus: mixer.selectStrip (mixer::addFxBus (session.getDocument())); break;
         default: break;
     }
     state.changed();

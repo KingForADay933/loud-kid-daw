@@ -180,9 +180,13 @@ juce::String SongEditor::insertTrack (juce::ValueTree track, juce::UndoManager* 
 
 bool SongEditor::wouldLoop (const juce::String& from, const juce::String& to) const
 {
+    return routeWouldLoop (song(), from, to);
+}
+
+bool routeWouldLoop (const Song& s, const juce::String& from, const juce::String& to)
+{
     if (from == to)
         return true;
-    auto s = song();
     std::set<juce::String> seen;
     std::vector<juce::String> todo { to };
     while (! todo.empty())
@@ -641,7 +645,11 @@ juce::String SongEditor::addSend (const juce::String& trackId, const juce::Strin
     auto s = song();
     auto t = s.findTrack (trackId);
     auto target = s.findTrack (targetId);
-    if (! canEdit() || ! t.isValid() || ! target.isBus() || t.getType() == TrackType::master)
+    // A normal send feeds a bus; a sidechain-only send can feed any strip's plug-in (Spec 10:
+    // "a plug-in's sidechain picker lists every strip"), e.g. the kit ducking an 808 track.
+    if (! canEdit() || ! t.isValid() || ! target.isValid() || t.getType() == TrackType::master)
+        return {};
+    if (! sidechainOnly && ! target.isBus())
         return {};
     // A sidechain-only send is not heard on the target, so it cannot make an audible loop,
     // but the graph would still have a cycle; refuse both.

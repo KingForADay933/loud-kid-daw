@@ -28,6 +28,7 @@ void BottomPanel::showTab (int index)
         tabs[(size_t) i].content->setVisible (i == current);
     resized();
     repaint();
+    if (onTabChanged) onTabChanged (current);
 }
 
 juce::Component* BottomPanel::getCurrentContent() const

@@ -21,7 +21,7 @@ enum class Command
     undo, redo, split, heal, deleteSelection, duplicate, copy, cut, paste, muteClips, muteTrack,
     nudgeLeft, nudgeRight, crossfade, insertTime, deleteTime, addMarker, groupTracks, selectAll,
     // view
-    zoomIn, zoomOut, zoom1, zoom2, zoom3, zoomSong, zoomSelection, toggleBrowser, toggleHelp, toggleSnap,
+    zoomIn, zoomOut, zoom1, zoom2, zoom3, zoomSong, zoomSelection, toggleBrowser, toggleHelp, toggleSnap, toggleMixer,
     // patterns (Specs 6, 13)
     insertPattern, showStepGrid, showPianoRoll, maximisePanel,
 };

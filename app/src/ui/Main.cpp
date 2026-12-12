@@ -5,7 +5,7 @@
 //   Campus --demo                  writes the "Late Bus" sample song to a temp folder and opens it
 //   Campus --screenshot out.png [--scene N] [--size 1600x900]
 //                                  scenes: 1-3 timeline tools, 4 new song, 5 step grid,
-//                                  6 piano roll, 7 step grid maximised
+//                                  6 piano roll, 7 step grid maximised, 8 mixer, 9 mixer maximised
 //                                  opens the demo, saves a picture of the window, then quits
 //   Campus --no-audio              runs without the audio engine (silent; the playhead still moves)
 //   Campus --bounce out.wav [--seconds N] [--pattern] [song.campus]
@@ -255,6 +255,32 @@ private:
         {
             // A new, empty song.
             main.getSession().newSong();
+        }
+        else if (scene == 8 || scene == 9)
+        {
+            // The mixer (Spec 10): a Reverb FX bus with vocal sends, Duck on the guitar loop
+            // sidechained from the kit. 8: bottom panel, Vocal 1's routing. 9: maximised, the kit's.
+            auto& doc = s.getDocument();
+            SongEditor ed (doc);
+            auto song = doc.getSong();
+            auto find = [&] (const char* name) { for (auto& t : doc.getSong().getTracks()) if (t.getName() == name) return t.getId(); return juce::String(); };
+            const auto reverb = mixer::addFxBus (doc);
+            ed.renameTrack (reverb, "Room Verb");
+            for (auto& [name, db, fader, pan] : std::vector<std::tuple<const char*, double, double, double>> {
+                     { "Vocal 1", -12.0, 0.0, 0.0 }, { "Ad-libs", -8.5, -6.5, -0.36 }, { "Guitar loop", -14.0, -11.0, 0.4 }, { "Kit", -100.0, -2.0, 0.0 } })
+            {
+                const auto id = find (name);
+                for (auto& snd : doc.getSong().findTrack (id).getStrip().getSends())
+                    if (snd.getTarget() == reverb && db > -99.0) ed.setSendLevel (id, snd.getId(), db);
+                ed.setFader (id, fader);
+                ed.setPan (id, pan);
+            }
+            ed.setFader (reverb, -4.0);
+            mixer::sidechainTo (doc, find ("Kit"), find ("Guitar loop"));
+            auto& m = main.getMixer();
+            m.setDemoMeters (true);
+            main.setMixerOpen (true, scene == 9);
+            m.selectStrip (find (scene == 8 ? "Vocal 1" : "Kit"));
         }
         else if (scene >= 5 && scene <= 7)
         {

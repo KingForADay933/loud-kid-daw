@@ -27,6 +27,8 @@ public:
 
     /** Maximise, Restore or a height drag: the window lays itself out again. */
     std::function<void()> onLayoutChanged;
+    /** A tab was picked (by its button or by code). */
+    std::function<void (int)> onTabChanged;
 
     void paint (juce::Graphics&) override;
     void resized() override;

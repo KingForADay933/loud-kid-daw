@@ -48,9 +48,11 @@ TopBar::TopBar (TimelineState& s) : state (s)
     stayButton.onClick = [this] { state.stayWhereStopped = ! state.stayWhereStopped; state.changed(); };
     snapButton.onClick = [this] { state.snap.enabled = ! state.snap.enabled; state.changed(); };
     boothButton.onClick = [this] { if (onAddVocalBooth) onAddVocalBooth(); };
+    mixerButton.onClick = [this] { if (onToggleMixer) onToggleMixer(); };
+    help (mixerButton, "Show or hide the mixer (F9): strips, inserts, sends and routing (Spec 10).");
 
     for (auto* b : { &stopButton, &playButton, &recordButton, &loopButton, &patternButton, &songButton, &tempoButton,
-                     &keyButton, &stayButton, &snapButton, &boothButton })
+                     &keyButton, &stayButton, &snapButton, &mixerButton, &boothButton })
     {
         b->setWantsKeyboardFocus (false);
         addAndMakeVisible (b);
@@ -146,6 +148,8 @@ void TopBar::resized()
 
     auto right = r;
     boothButton.setBounds (right.removeFromRight (boothButton.idealWidth()).withSizeKeepingCentre (boothButton.idealWidth(), 34));
+    right.removeFromRight (10);
+    mixerButton.setBounds (right.removeFromRight (mixerButton.idealWidth()).withSizeKeepingCentre (mixerButton.idealWidth(), 30));
     right.removeFromRight (10);
     statusArea = right.removeFromRight (juce::jmin (150, right.getWidth())).withSizeKeepingCentre (juce::jmin (150, right.getWidth()), 34);
 }

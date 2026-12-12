@@ -5,10 +5,11 @@
 #pragma once
 #include "Transport.h"
 #include "DeviceHost.h"
+#include "MixerAudio.h"
 
 namespace campus
 {
-class EngineTransport final : public Transport, private juce::Timer
+class EngineTransport final : public Transport, public MixerAudio, private juce::Timer
 {
 public:
     explicit EngineTransport (engine::ProcessorFactory factory);
@@ -33,6 +34,16 @@ public:
     bool getMetronome() const override { return engine.getMetronome(); }
 
     juce::String getStatusText() const override;
+
+    // MixerAudio
+    Meter readMeter (const juce::String& trackId) override
+    {
+        const auto m = engine.readMeter (trackId);
+        return { m.left, m.right, m.rmsLeft, m.rmsRight };
+    }
+    int readMasterTap (float* l, float* r, int n) override { return engine.readMasterTap (l, r, n); }
+    std::shared_ptr<engine::Processor> findProcessor (const juce::String& id) override { return engine.findProcessor (id); }
+    double getSampleRate() const override { return engine.core().getSampleRate() > 0 ? engine.core().getSampleRate() : 48000.0; }
 
     juce::AudioDeviceManager& deviceManager() { return device.manager(); }
     /** Writes the device settings to Campus.settings (after the Audio settings window closes). */

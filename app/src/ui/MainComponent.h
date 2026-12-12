@@ -4,6 +4,7 @@
 #include "BrowserPanel.h"
 #include "PianoRollPanel.h"
 #include "StepGridPanel.h"
+#include "MixerPanel.h"
 #include "Keymap.h"
 #include "SongSession.h"
 #include "StubTransport.h"
@@ -24,6 +25,9 @@ public:
     ~MainComponent() override;
 
     SongSession& getSession() { return session; }
+    MixerPanel& getMixer() { return mixer; }
+    /** The mixer tab of the bottom panel (F9), optionally maximised over the timeline. */
+    void setMixerOpen (bool open, bool maximise = false);
     TimelineState& getState() { return state; }
     PatternUi& getPatternUi() { return patternUi; }
     BottomPanel& getBottomPanel() { return bottom; }
@@ -87,6 +91,9 @@ private:
     BottomPanel bottom;
     StepGridPanel grid { patternUi };
     PianoRollPanel piano { patternUi };
+    MixerPanel mixer;
+    static constexpr int mixerTab = 2;
+    int lastPatternTab = 0;
     ClipClipboard clipboard;
     std::unique_ptr<juce::FileChooser> chooser;
     bool browserOpen = true;

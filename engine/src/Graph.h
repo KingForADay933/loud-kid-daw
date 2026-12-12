@@ -33,6 +33,7 @@ struct TrackState
 
     // Meters (audio thread -> UI): peak since the UI last read them.
     std::atomic<float> peakL { 0.0f }, peakR { 0.0f };
+    std::atomic<float> rmsL { 0.0f }, rmsR { 0.0f };   // loudest block RMS since the UI last read it
 
     // Live MIDI from a keyboard (message thread -> audio thread): status | data1 << 8 | data2 << 16.
     SpscQueue<juce::uint32> liveMidi { 512 };

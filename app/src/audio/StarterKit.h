@@ -26,9 +26,9 @@ struct PadSound
     bool poly = false;       // chords (keys) or one note that slides (808)
 };
 
-/** Every kit sound is mastered near 0 dBFS; a kick and an 808 on the same step would clip
-    before the master limiter (Honor Roll, the mixer piece) exists. Pads start this much lower. */
-inline constexpr double padGainDb = -12.0;
+/** Every kit sound is mastered near 0 dBFS. Pads start 6 dB down so a kick and an 808 on the
+    same step leave Assembly some headroom on the mix bus; Honor Roll limits the master. */
+inline constexpr double padGainDb = -6.0;
 
 /** The first sound for each of pads A1 to A8 (the hybrid defaults from the starter kit review). */
 const std::vector<PadSound>& defaultPads();

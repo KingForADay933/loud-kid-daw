@@ -171,7 +171,7 @@ jobs:
         run: |
           exe=build/app/Campus_artefacts/Release/Campus.exe
           mkdir -p screenshots
-          for scene in 1 2 3 4; do
+          for scene in 1 2 3 4 5 6 7 8 9; do
             timeout 120 "$exe" --screenshot "screenshots/campus-scene-$scene.png" --scene $scene --size 1600x900 || echo "scene $scene failed"
           done
           ls -la screenshots

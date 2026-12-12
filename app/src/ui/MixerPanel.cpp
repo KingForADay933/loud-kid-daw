@@ -1,0 +1,1235 @@
+// LKA Campus mixer panel. AGPLv3.
+#include "MixerPanel.h"
+#include "BuiltinInserts.h"
+#include "Ducker.h"
+#include <cmath>
+
+namespace campus
+{
+using namespace mixer;
+
+namespace
+{
+juce::Font font (float size, bool bold = false) { return lkc::Fonts::body (size, bold); }
+
+float gainToMeterPos (float gain)
+{
+    // Meters share the fader's scale so a strip reads straight across (0 dBFS at 0.8).
+    const double db = juce::Decibels::gainToDecibels ((double) gain, -100.0);
+    return (float) dbToFaderPos (db <= -100.0 ? -std::numeric_limits<double>::infinity() : juce::jmin (db, faderMaxDb));
+}
+
+/** Gesture helper: one undo step per drag (fader, pan, send). */
+struct GestureScope
+{
+    SongDocument* doc = nullptr;
+    void begin (SongDocument& d, const juce::String& name) { end(); doc = &d; d.beginGesture (name); }
+    void end() { if (doc != nullptr) { doc->endGesture(); doc = nullptr; } }
+};
+} // namespace
+
+// ================================================================================================
+// Plug-in windows: the product's own editor (VStrip, Assembly, Honor Roll) or Duck's small panel.
+
+class MixerPanel::DuckEditor final : public juce::Component, private juce::Timer
+{
+public:
+    DuckEditor (MixerPanel& p, std::shared_ptr<Ducker> d, juce::String insert)
+        : panel (p), duck (std::move (d)), insertId (std::move (insert))
+    {
+        for (auto& par : Ducker::params())
+        {
+            auto s = std::make_unique<juce::Slider> (juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::TextBoxBelow);
+            s->setRange (par.min, par.max, par.max - par.min > 100 ? 1.0 : 0.1);
+            if (juce::String (par.id) == "attack" || juce::String (par.id) == "release") s->setSkewFactorFromMidPoint (par.id[0] == 'a' ? 5.0 : 150.0);
+            s->setTextValueSuffix (juce::String (" ") + par.unit);
+            s->setValue (duck->getParameter (par.id), juce::dontSendNotification);
+            s->setDoubleClickReturnValue (true, par.def);
+            const juce::String id (par.id);
+            s->onDragStart = [this] { panel.doc().beginGesture ("Duck"); };
+            s->onDragEnd = [this] { panel.doc().endGesture(); };
+            s->onValueChange = [this, id, sl = s.get()]
+            {
+                auto [trackId, slot] = locateInsert (panel.doc().getSong(), insertId);
+                if (trackId.isNotEmpty()) SongEditor (panel.doc()).setInsertParam (trackId, slot, id, sl->getValue());
+            };
+            addAndMakeVisible (*s);
+            sliders.push_back (std::move (s));
+        }
+        setSize (440, 190);
+        startTimerHz (30);
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        g.fillAll (Pal::bg());
+        auto r = getLocalBounds().reduced (12);
+        auto top = r.removeFromTop (26);
+        g.setColour (Pal::text());
+        g.setFont (font (16.0f, true));
+        g.drawText ("Duck", top.removeFromLeft (60), juce::Justification::centredLeft);
+        g.setColour (Pal::muted());
+        g.setFont (font (12.0f));
+        g.drawText ("Sidechain compressor: ducks this strip under the strips sidechained to it",
+                    top, juce::Justification::centredLeft, true);
+        // Gain reduction meter along the bottom.
+        auto m = getLocalBounds().reduced (12).removeFromBottom (8).toFloat();
+        g.setColour (juce::Colours::black);
+        g.fillRoundedRectangle (m, 3.0f);
+        const float w = juce::jlimit (0.0f, 1.0f, -shownReduction / 24.0f);
+        g.setColour (Pal::tangerine());
+        g.fillRoundedRectangle (m.withWidth (m.getWidth() * w), 3.0f);
+        auto& ps = Ducker::params();
+        for (size_t i = 0; i < sliders.size(); ++i)
+        {
+            g.setColour (Pal::muted());
+            g.setFont (font (11.0f, true));
+            g.drawText (ps[i].name, sliders[i]->getBounds().withHeight (14).translated (0, -14), juce::Justification::centred);
+        }
+    }
+
+    void resized() override
+    {
+        auto r = getLocalBounds().reduced (12);
+        r.removeFromTop (44);
+        r.removeFromBottom (14);
+        const int w = r.getWidth() / (int) sliders.size();
+        for (auto& s : sliders)
+            s->setBounds (r.removeFromLeft (w).reduced (4, 0));
+    }
+
+private:
+    void timerCallback() override
+    {
+        const float r = duck->takeReductionDb();
+        shownReduction = juce::jmin (r, shownReduction * 0.8f);
+        // Follow undo and redo.
+        auto& ps = Ducker::params();
+        for (size_t i = 0; i < sliders.size(); ++i)
+            if (! sliders[i]->isMouseButtonDown())
+                sliders[i]->setValue (duck->getParameter (ps[i].id), juce::dontSendNotification);
+        repaint (getLocalBounds().removeFromBottom (24));
+    }
+
+    MixerPanel& panel;
+    std::shared_ptr<Ducker> duck;
+    juce::String insertId;
+    std::vector<std::unique_ptr<juce::Slider>> sliders;
+    float shownReduction = 0.0f;
+};
+
+class MixerPanel::PluginWindow final : public juce::DocumentWindow
+{
+public:
+    PluginWindow (const juce::String& title, std::shared_ptr<engine::Processor> p, juce::Component* editor, bool canResize)
+        : juce::DocumentWindow (title, Pal::bg(), juce::DocumentWindow::closeButton), processor (std::move (p))
+    {
+        setUsingNativeTitleBar (true);
+        setContentOwned (editor, true);
+        setResizable (canResize, false);
+        setAlwaysOnTop (true);   // Spec 11: plug-in windows float over Campus
+        centreWithSize (getWidth(), getHeight());
+        setVisible (true);
+    }
+    ~PluginWindow() override
+    {
+        if (auto* pi = dynamic_cast<PluginInsert*> (processor.get()))
+        {
+            pi->onUserChange = nullptr;
+            pi->onUserGesture = nullptr;
+        }
+        clearContentComponent();   // the editor goes before its processor
+    }
+    void closeButtonPressed() override { if (onClose) onClose(); }
+
+    std::shared_ptr<engine::Processor> processor;
+    std::function<void()> onClose;
+};
+
+// ================================================================================================
+// One channel strip, drawn by hand (Spec 10 table, top to bottom).
+
+class MixerPanel::Strip final : public juce::Component, public juce::SettableTooltipClient
+{
+public:
+    Strip (MixerPanel& p, juce::String id) : trackId (std::move (id)), panel (p) {}
+
+    const juce::String trackId;
+
+    Track track() const { return panel.doc().getSong().findTrack (trackId); }
+    bool isMaster() const { return track().getType() == TrackType::master; }
+
+    struct Layout
+    {
+        juce::Rectangle<int> title, insertsLabel, sendsLabel, sendsArea, pan, fader, meter, db, buttons, output;
+        std::array<juce::Rectangle<int>, insertSlotsPerStrip> slots;
+    };
+
+    Layout layout() const
+    {
+        Layout l;
+        auto r = getLocalBounds().reduced (6, 5);
+        l.title = r.removeFromTop (22);
+        r.removeFromTop (3);
+        l.insertsLabel = r.removeFromTop (13);
+        for (auto& s : l.slots) { s = r.removeFromTop (17); r.removeFromTop (1); }
+        r.removeFromTop (3);
+        l.sendsLabel = r.removeFromTop (13);
+        l.sendsArea = r.removeFromTop (4 * 18);
+        r.removeFromTop (2);
+        l.pan = r.removeFromTop (26);
+        l.output = r.removeFromBottom (20);
+        r.removeFromBottom (3);
+        l.buttons = r.removeFromBottom (20);
+        r.removeFromBottom (2);
+        l.db = r.removeFromBottom (15);
+        auto f = r.reduced (0, 2);
+        const int meterW = 18, gap = 8, faderW = 30;
+        auto row = f.withSizeKeepingCentre (faderW + gap + meterW, f.getHeight());
+        l.fader = row.removeFromLeft (faderW);
+        row.removeFromLeft (gap);
+        l.meter = row;
+        return l;
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        auto t = track();
+        if (! t.isValid()) return;
+        auto song = panel.doc().getSong();
+        const auto colour = colourFromHex (t.getColour());
+        const auto l = layout();
+        const bool sel = panel.getSelectedStrip() == trackId;
+
+        auto bounds = getLocalBounds().toFloat().reduced (0.5f);
+        g.setColour (Pal::surface());
+        g.fillRoundedRectangle (bounds, 9.0f);
+        g.setColour (sel ? colour : Pal::outline());
+        g.drawRoundedRectangle (bounds, 9.0f, sel ? 2.0f : 1.0f);
+
+        // Title: swatch, name, colour underline.
+        {
+            auto r = l.title;
+            g.setColour (colour);
+            g.fillRoundedRectangle (r.removeFromLeft (10).withSizeKeepingCentre (10, 10).toFloat(), 3.0f);
+            r.removeFromLeft (6);
+            g.setColour (Pal::text());
+            g.setFont (font (13.0f, true));
+            g.drawText (t.getName(), r, juce::Justification::centredLeft, true);
+            g.setColour (colour);
+            g.fillRect (l.title.getX(), l.title.getBottom() - 2, l.title.getWidth(), 3);
+        }
+
+        auto label = [&] (juce::Rectangle<int> r, const juce::String& text, const juce::String& extra = {})
+        {
+            g.setColour (Pal::muted());
+            g.setFont (font (10.0f, true));
+            g.drawText (text, r, juce::Justification::centredLeft);
+            if (extra.isNotEmpty())
+            {
+                g.setFont (font (10.0f));
+                g.drawText (extra, r, juce::Justification::centredRight);
+            }
+        };
+
+        // Inserts: all 8 slots, always shown (owner, 11 Dec 2026).
+        label (l.insertsLabel, "INSERTS", isSoloSafe (t) ? "solo-safe" : "");
+        auto strip = t.getStrip();
+        bool firstEmptyShown = false;
+        for (int i = 0; i < insertSlotsPerStrip; ++i)
+        {
+            auto r = l.slots[(size_t) i].toFloat();
+            auto ins = strip.getInsertInSlot (i);
+            g.setColour (juce::Colours::black);
+            g.fillRoundedRectangle (r, 4.0f);
+            if (! ins.isValid())
+            {
+                g.setColour (Pal::outline());
+                g.drawRoundedRectangle (r.reduced (0.5f), 4.0f, 1.0f);
+                if (! firstEmptyShown)
+                {
+                    firstEmptyShown = true;
+                    g.setColour (juce::Colour (0xff6a6a6a));
+                    g.setFont (font (11.0f));
+                    g.drawText ("+ Add", r.reduced (6, 0), juce::Justification::centredLeft);
+                }
+                continue;
+            }
+            const bool byp = ins.isBypassed();
+            const bool builtin = ins.isBuiltIn();
+            g.setColour ((builtin ? colour : Pal::outline()).withMultipliedAlpha (byp ? 0.45f : 1.0f));
+            g.drawRoundedRectangle (r.reduced (0.5f), 4.0f, 1.0f);
+            auto rr = l.slots[(size_t) i].reduced (5, 0);
+            auto dot = rr.removeFromLeft (8).withSizeKeepingCentre (6, 6).toFloat();
+            g.setColour (byp ? juce::Colour (0xff666666) : juce::Colour (0xff7ce38b));
+            g.fillEllipse (dot);
+            rr.removeFromLeft (4);
+            g.setColour (Pal::text().withMultipliedAlpha (byp ? 0.45f : 1.0f));
+            g.setFont (font (11.0f, builtin));
+            g.drawText (builtinName (ins.getType()), rr, juce::Justification::centredLeft, true);
+        }
+
+        // Sends (or the master's loudness readout, which has no sends).
+        if (isMaster())
+        {
+            label (l.sendsLabel, "LOUDNESS", "after Honor Roll");
+            auto r = l.sendsArea.toFloat();
+            g.setColour (juce::Colours::black);
+            g.fillRoundedRectangle (r, 6.0f);
+            g.setColour (Pal::outline());
+            g.drawRoundedRectangle (r.reduced (0.5f), 6.0f, 1.0f);
+            const auto lo = panel.getLoudness();
+            auto fmt = [] (float v, const char* unit) { return v <= -99.0f ? juce::String ("-inf") : juce::String (v, 1) + unit; };
+            const std::array<std::pair<const char*, juce::String>, 4> rows { {
+                { "Momentary", fmt (lo.momentary, "") }, { "Short-term", fmt (lo.shortTerm, "") },
+                { "Integrated", fmt (lo.integrated, " LUFS") }, { "True peak", fmt (lo.truePeak, " dBTP") } } };
+            auto a = l.sendsArea.reduced (7, 3);
+            const int h = a.getHeight() / 4;
+            for (auto& [name, value] : rows)
+            {
+                auto row = a.removeFromTop (h);
+                g.setColour (Pal::muted());
+                g.setFont (font (11.0f));
+                g.drawText (name, row, juce::Justification::centredLeft);
+                const bool hot = juce::String (name) == "True peak" && lo.truePeak > -1.0f;
+                g.setColour (hot ? Pal::pink() : Pal::text());
+                g.setFont (font (11.0f, true));
+                g.drawText (value, row, juce::Justification::centredRight);
+            }
+        }
+        else
+        {
+            auto sends = strip.getSends();
+            label (l.sendsLabel, "SENDS", sends.size() > 4 ? juce::String (sendScroll + 1) + "-" + juce::String (juce::jmin ((int) sends.size(), sendScroll + 4)) + " of " + juce::String ((int) sends.size()) : juce::String());
+            if (sends.empty())
+            {
+                auto r = l.sendsArea.withHeight (17).toFloat();
+                g.setColour (juce::Colours::black);
+                g.fillRoundedRectangle (r, 4.0f);
+                g.setColour (juce::Colour (0xff6a6a6a));
+                g.setFont (font (11.0f));
+                g.drawText (t.getBusKind() == BusKind::mix ? "Feeds the master" : "None", r.reduced (6, 0), juce::Justification::centredLeft);
+            }
+            for (int i = 0; i < 4 && sendScroll + i < (int) sends.size(); ++i)
+            {
+                const auto& s = sends[(size_t) (sendScroll + i)];
+                auto r = sendRow (l, i).toFloat();
+                const bool hot = panel.hoveredSend == s.getId();
+                g.setColour (juce::Colours::black);
+                g.fillRoundedRectangle (r, 4.0f);
+                const double pos = dbToFaderPos (s.getLevelDb()) / 1.0;
+                auto target = song.findTrack (s.getTarget());
+                const auto tc = target.isValid() ? colourFromHex (target.getColour()) : Pal::muted();
+                g.setColour (tc.withAlpha (s.isSidechainOnly() ? 0.25f : 0.35f));
+                g.fillRoundedRectangle (r.withWidth ((float) (r.getWidth() * juce::jlimit (0.0, 1.0, pos))), 4.0f);
+                g.setColour (hot ? Pal::text() : Pal::outline());
+                g.drawRoundedRectangle (r.reduced (0.5f), 4.0f, 1.0f);
+                auto rr = r.toNearestInt().reduced (6, 0);
+                g.setColour (Pal::text());
+                g.setFont (font (11.0f));
+                const auto value = formatDb (s.getLevelDb()) + (s.isPreFader() ? " pre" : "");
+                g.drawText (value, rr, juce::Justification::centredRight);
+                rr.removeFromRight (juce::GlyphArrangement::getStringWidthInt (g.getCurrentFont(), value) + 4);
+                g.setColour (s.isSidechainOnly() ? Pal::tangerine() : Pal::text());
+                g.drawText (sendLabel (song, s), rr, juce::Justification::centredLeft, true);
+            }
+        }
+
+        // Pan.
+        {
+            auto r = l.pan;
+            g.setColour (Pal::muted());
+            g.setFont (font (11.0f));
+            g.drawText ("Pan", r.removeFromLeft (30), juce::Justification::centredLeft);
+            g.drawText (panText (strip.getPan()), r.removeFromRight (30), juce::Justification::centredRight);
+            auto k = r.withSizeKeepingCentre (24, 24).toFloat();
+            g.setColour (Pal::raised());
+            g.fillEllipse (k);
+            g.setColour (Pal::outline());
+            g.drawEllipse (k.reduced (0.5f), 1.0f);
+            const float a = (float) strip.getPan() * juce::MathConstants<float>::pi * 0.75f;
+            const auto c = k.getCentre();
+            g.setColour (Pal::text());
+            g.drawLine (c.x + std::sin (a) * 4.0f, c.y - std::cos (a) * 4.0f, c.x + std::sin (a) * 10.0f, c.y - std::cos (a) * 10.0f, 2.0f);
+        }
+
+        // Fader with the 0 dB line.
+        {
+            auto f = l.fader.toFloat();
+            auto groove = f.withSizeKeepingCentre (5.0f, f.getHeight() - 12.0f);
+            g.setColour (juce::Colours::black);
+            g.fillRoundedRectangle (groove, 2.0f);
+            g.setColour (Pal::outline());
+            g.drawRoundedRectangle (groove, 2.0f, 1.0f);
+            const float y0 = posToY (l, 0.8);
+            g.setColour (Pal::muted().withAlpha (0.6f));
+            g.drawHorizontalLine ((int) y0, f.getX(), f.getX() + 6.0f);
+            g.drawHorizontalLine ((int) y0, f.getRight() - 6.0f, f.getRight());
+            const float y = posToY (l, dbToFaderPos (strip.getFaderDb()));
+            auto cap = juce::Rectangle<float> (f.getX() + 1.0f, y - 8.0f, f.getWidth() - 2.0f, 16.0f);
+            g.setColour (juce::Colours::black.withAlpha (0.5f));
+            g.fillRoundedRectangle (cap.translated (0, 2), 4.0f);
+            g.setColour (Pal::text());
+            g.fillRoundedRectangle (cap, 4.0f);
+            g.setColour (Pal::bg());
+            g.fillRect (cap.reduced (4.0f, 7.0f));
+        }
+
+        // Meter: peak (bright) over RMS (body), 2 s peak hold, clip light on top.
+        {
+            const auto& m = panel.meterFor (trackId);
+            auto r = l.meter;
+            auto clipR = r.removeFromTop (6).toFloat();
+            g.setColour (m.clip ? Pal::pink() : juce::Colour (0xff2a2a2a));
+            g.fillRoundedRectangle (clipR, 2.0f);
+            r.removeFromTop (2);
+            auto body = r.toFloat();
+            g.setColour (juce::Colours::black);
+            g.fillRoundedRectangle (body, 3.0f);
+            g.setColour (Pal::outline());
+            g.drawRoundedRectangle (body.reduced (0.5f), 3.0f, 1.0f);
+            auto inner = body.reduced (2.0f);
+            const float half = (inner.getWidth() - 1.0f) * 0.5f;
+            juce::ColourGradient grad (Pal::pink(), 0, inner.getY(), juce::Colour (0xff7ce38b), 0, inner.getBottom(), false);
+            grad.addColour (0.18, Pal::yellow());
+            grad.addColour (0.35, juce::Colour (0xff7ce38b));
+            for (int c = 0; c < 2; ++c)
+            {
+                auto col = juce::Rectangle<float> (inner.getX() + (float) c * (half + 1.0f), inner.getY(), half, inner.getHeight());
+                const float pk = gainToMeterPos (m.peak[c]), rm = gainToMeterPos (m.rms[c]), hd = gainToMeterPos (m.hold[c]);
+                g.setGradientFill (grad);
+                g.setOpacity (0.45f);
+                g.fillRect (col.withTop (col.getBottom() - col.getHeight() * pk));
+                g.setOpacity (1.0f);
+                g.fillRect (col.withTop (col.getBottom() - col.getHeight() * rm));
+                if (hd > 0.01f)
+                    g.fillRect (col.getX(), col.getBottom() - col.getHeight() * hd, col.getWidth(), 1.5f);
+            }
+        }
+
+        g.setColour (Pal::muted());
+        g.setFont (font (11.0f));
+        g.drawText (formatDb (strip.getFaderDb()) + " dB", l.db, juce::Justification::centred);
+
+        // Mute, solo (none on the solo-safe mix bus, master and cue bus).
+        if (! isSoloSafe (t))
+        {
+            auto [mr, sr] = muteSoloRects (l);
+            auto button = [&] (juce::Rectangle<int> r, const char* text, bool on, juce::Colour c)
+            {
+                g.setColour (on ? c : Pal::raised());
+                g.fillRoundedRectangle (r.toFloat(), 5.0f);
+                g.setColour (on ? c : Pal::outline());
+                g.drawRoundedRectangle (r.toFloat().reduced (0.5f), 5.0f, 1.0f);
+                g.setColour (on ? Pal::ink() : Pal::text());
+                g.setFont (font (11.0f, true));
+                g.drawText (text, r, juce::Justification::centred);
+            };
+            button (mr, "M", t.isMuted(), Pal::pink());
+            button (sr, "S", t.isSoloed(), Pal::yellow());
+        }
+
+        // Output.
+        {
+            auto r = l.output.toFloat();
+            g.setColour (Pal::raised());
+            g.fillRoundedRectangle (r, 5.0f);
+            g.setColour (Pal::outline());
+            g.drawRoundedRectangle (r.reduced (0.5f), 5.0f, 1.0f);
+            g.setColour (Pal::muted());
+            g.setFont (font (11.0f));
+            g.drawText (juce::String (juce::CharPointer_UTF8 ("\xe2\x86\x92 ")) + outputLabel (song, t), l.output.reduced (6, 0),
+                        juce::Justification::centredLeft, true);
+        }
+    }
+
+    // ---- mouse ---------------------------------------------------------------------------------
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        auto t = track();
+        if (! t.isValid()) return;
+        const auto l = layout();
+        const auto p = e.getPosition();
+        drag = Drag::none;
+        SongEditor ed (panel.doc());
+
+        if (l.title.contains (p))
+        {
+            if (e.mods.isPopupMenu()) { panel.showStripMenu (trackId); return; }
+            panel.selectStrip (panel.getSelectedStrip() == trackId ? juce::String() : trackId);
+            return;
+        }
+        for (int i = 0; i < insertSlotsPerStrip; ++i)
+        {
+            if (! l.slots[(size_t) i].contains (p)) continue;
+            auto ins = t.getStrip().getInsertInSlot (i);
+            if (e.mods.isPopupMenu() || ! ins.isValid()) { panel.showInsertMenu (trackId, i); return; }
+            if (p.x < l.slots[(size_t) i].getX() + 16)   // the dot: bypass
+            {
+                ed.setInsertBypass (trackId, i, ! ins.isBypassed());
+                return;
+            }
+            drag = Drag::insert;
+            dragSlot = i;
+            return;
+        }
+        if (! isMaster())
+        {
+            const auto sends = t.getStrip().getSends();
+            for (int i = 0; i < 4 && sendScroll + i < (int) sends.size(); ++i)
+            {
+                if (! sendRow (l, i).contains (p)) continue;
+                const auto& s = sends[(size_t) (sendScroll + i)];
+                if (e.mods.isPopupMenu()) { panel.showSendMenu (trackId, s.getId()); return; }
+                drag = Drag::send;
+                dragSendId = s.getId();
+                startPos = dbToFaderPos (s.getLevelDb());
+                gesture.begin (panel.doc(), "Send level");
+                return;
+            }
+        }
+        if (l.pan.contains (p))
+        {
+            drag = Drag::pan;
+            startPos = t.getStrip().getPan();
+            gesture.begin (panel.doc(), "Pan");
+            return;
+        }
+        if (l.fader.expanded (6, 0).contains (p))
+        {
+            drag = Drag::fader;
+            startPos = dbToFaderPos (t.getStrip().getFaderDb());
+            gesture.begin (panel.doc(), "Fader");
+            // Click off the cap jumps there (FL and Ableton do this too).
+            const double clicked = yToPos (l, (float) p.y);
+            if (std::abs (posToY (l, startPos) - (float) p.y) > 9.0f)
+            {
+                startPos = clicked;
+                ed.setFader (trackId, faderPosToDb (clicked));
+            }
+            return;
+        }
+        if (l.meter.contains (p)) { panel.resetClip (trackId); repaint(); return; }
+        if (! isSoloSafe (t))
+        {
+            auto [mr, sr] = muteSoloRects (l);
+            if (mr.contains (p)) { ed.setMute (trackId, ! t.isMuted()); return; }
+            if (sr.contains (p)) { ed.setSolo (trackId, ! t.isSoloed()); return; }
+        }
+        if (l.output.contains (p) && ! isMaster()) { panel.showOutputMenu (trackId); return; }
+    }
+
+    void mouseDrag (const juce::MouseEvent& e) override
+    {
+        const auto l = layout();
+        const float fine = e.mods.isCtrlDown() ? 0.1f : 1.0f;   // Ctrl-drag for fine moves (Spec 10)
+        SongEditor ed (panel.doc());
+        switch (drag)
+        {
+            case Drag::fader:
+            {
+                const double travel = juce::jmax (40.0f, (float) l.fader.getHeight() - 12.0f);
+                const double pos = juce::jlimit (0.0, 1.0, startPos - e.getDistanceFromDragStartY() * fine / travel);
+                ed.setFader (trackId, faderPosToDb (pos));
+                break;
+            }
+            case Drag::pan:
+                ed.setPan (trackId, juce::jlimit (-1.0, 1.0, startPos + (e.getDistanceFromDragStartX() - e.getDistanceFromDragStartY()) * fine / 100.0));
+                break;
+            case Drag::send:
+            {
+                const double pos = juce::jlimit (0.0, 1.0, startPos + (e.getDistanceFromDragStartX() - e.getDistanceFromDragStartY()) * fine / 150.0);
+                ed.setSendLevel (trackId, dragSendId, faderPosToDb (pos));
+                break;
+            }
+            case Drag::insert:
+                if (e.getDistanceFromDragStart() > 4) setMouseCursor (juce::MouseCursor::DraggingHandCursor);
+                break;
+            case Drag::none: break;
+        }
+    }
+
+    void mouseUp (const juce::MouseEvent& e) override
+    {
+        gesture.end();
+        setMouseCursor (juce::MouseCursor::NormalCursor);
+        if (drag == Drag::insert)
+        {
+            const auto l = layout();
+            if (e.getDistanceFromDragStart() <= 4)
+                panel.openInsert (trackId, dragSlot);
+            else
+                for (int i = 0; i < insertSlotsPerStrip; ++i)
+                    if (i != dragSlot && l.slots[(size_t) i].contains (e.getPosition()))
+                        SongEditor (panel.doc()).moveInsert (trackId, dragSlot, i);   // drag to reorder (swaps if taken)
+        }
+        drag = Drag::none;
+    }
+
+    void mouseDoubleClick (const juce::MouseEvent& e) override
+    {
+        const auto l = layout();
+        SongEditor ed (panel.doc());
+        if (l.fader.expanded (6, 0).contains (e.getPosition())) ed.setFader (trackId, 0.0);   // Spec 10: 0 dB
+        else if (l.pan.contains (e.getPosition())) ed.setPan (trackId, 0.0);
+        else
+        {
+            auto t = track();
+            const auto sends = t.getStrip().getSends();
+            for (int i = 0; i < 4 && sendScroll + i < (int) sends.size(); ++i)
+                if (sendRow (l, i).contains (e.getPosition()))
+                    ed.setSendLevel (trackId, sends[(size_t) (sendScroll + i)].getId(), 0.0);
+        }
+    }
+
+    void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override
+    {
+        const auto l = layout();
+        const int n = (int) track().getStrip().getSends().size();
+        if (l.sendsArea.contains (e.getPosition()) && n > 4)
+        {
+            sendScroll = juce::jlimit (0, n - 4, sendScroll + (w.deltaY < 0 ? 1 : -1));
+            repaint();
+            return;
+        }
+        juce::Component::mouseWheelMove (e, w);   // the panel scrolls sideways
+    }
+
+    void mouseMove (const juce::MouseEvent& e) override
+    {
+        const auto l = layout();
+        juce::String hot;
+        juce::String tip;
+        auto t = track();
+        if (t.isValid() && ! isMaster())
+        {
+            const auto sends = t.getStrip().getSends();
+            for (int i = 0; i < 4 && sendScroll + i < (int) sends.size(); ++i)
+                if (sendRow (l, i).contains (e.getPosition()))
+                {
+                    hot = sends[(size_t) (sendScroll + i)].getId();
+                    tip = sendLabel (panel.doc().getSong(), sends[(size_t) (sendScroll + i)]) + ": drag to set, double-click for 0 dB, right-click for pre/post";
+                }
+        }
+        if (t.isValid())
+        {
+            for (int i = 0; i < insertSlotsPerStrip; ++i)
+                if (l.slots[(size_t) i].contains (e.getPosition()))
+                {
+                    auto ins = t.getStrip().getInsertInSlot (i);
+                    tip = ins.isValid() ? builtinName (ins.getType()) + ": click to open, dot to bypass, drag to reorder, right-click for more"
+                                        : juce::String ("Click to add a plug-in");
+                }
+            if (l.title.contains (e.getPosition())) tip = t.getName() + ": click to show its routing";
+            if (l.fader.expanded (6, 0).contains (e.getPosition())) tip = "Fader: double-click for 0 dB, Ctrl-drag for fine moves";
+        }
+        setTooltip (tip);
+        if (hot != panel.hoveredSend)
+        {
+            panel.hoveredSend = hot;
+            panel.repaint();
+        }
+    }
+
+    void mouseExit (const juce::MouseEvent&) override
+    {
+        if (panel.hoveredSend.isNotEmpty()) { panel.hoveredSend = {}; panel.repaint(); }
+    }
+
+private:
+    enum class Drag { none, fader, pan, send, insert };
+
+    juce::Rectangle<int> sendRow (const Layout& l, int i) const { return l.sendsArea.withHeight (17).translated (0, i * 18); }
+    std::pair<juce::Rectangle<int>, juce::Rectangle<int>> muteSoloRects (const Layout& l) const
+    {
+        auto r = l.buttons.withSizeKeepingCentre (64, l.buttons.getHeight());
+        auto m = r.removeFromLeft (30);
+        r.removeFromLeft (4);
+        return { m, r };
+    }
+    float posToY (const Layout& l, double pos) const
+    {
+        const auto f = l.fader.toFloat().reduced (0, 6.0f);
+        return f.getBottom() - (float) pos * f.getHeight();
+    }
+    double yToPos (const Layout& l, float y) const
+    {
+        const auto f = l.fader.toFloat().reduced (0, 6.0f);
+        return juce::jlimit (0.0, 1.0, (double) ((f.getBottom() - y) / f.getHeight()));
+    }
+
+    MixerPanel& panel;
+    Drag drag = Drag::none;
+    int dragSlot = -1, sendScroll = 0;
+    juce::String dragSendId;
+    double startPos = 0.0;
+    GestureScope gesture;
+};
+
+// ================================================================================================
+
+MixerPanel::MixerPanel (TimelineState& s, MixerAudio* a) : state (s), audio (a)
+{
+    viewport.setViewedComponent (&content, false);
+    viewport.setScrollBarsShown (false, true);
+    viewport.setScrollBarThickness (8);
+    viewport.onScroll = [this] { repaint(); };
+    addAndMakeVisible (viewport);
+    addAndMakeVisible (pinnedArea);
+
+    addFxButton.onClick = [this]
+    {
+        const auto id = addFxBus (doc());
+        selectStrip (id);
+        say ("FX bus added: every strip now has a send knob for it, at -inf dB. Turn one up to use it.");
+    };
+    addBusButton.onClick = [this]
+    {
+        selectStrip (addPlainBus (doc()));
+        say ("Bus added. Route strips to it with their output box, or click its arrow after selecting a strip.");
+    };
+    for (auto* b : { &addFxButton, &addBusButton })
+        addAndMakeVisible (*b);
+
+    tapL.resize (8192);
+    tapR.resize (8192);
+    refresh();
+    startTimerHz (30);
+}
+
+MixerPanel::~MixerPanel()
+{
+    windows.clear();
+}
+
+void MixerPanel::songReplaced()
+{
+    windows.clear();
+    meters.clear();
+    selected = {};
+    resetLoudness();
+    refresh();
+}
+
+void MixerPanel::refresh()
+{
+    const auto order = stripOrder (doc().getSong());
+    auto sync = [this] (std::vector<std::unique_ptr<Strip>>& list, const std::vector<Track>& tracks, juce::Component& parent)
+    {
+        bool same = list.size() == tracks.size();
+        for (size_t i = 0; same && i < tracks.size(); ++i)
+            same = list[i]->trackId == tracks[i].getId();
+        if (same) return;
+        std::map<juce::String, std::unique_ptr<Strip>> old;
+        for (auto& st : list) old[st->trackId] = std::move (st);
+        list.clear();
+        for (auto& t : tracks)
+        {
+            auto it = old.find (t.getId());
+            list.push_back (it != old.end() ? std::move (it->second) : std::make_unique<Strip> (*this, t.getId()));
+            parent.addAndMakeVisible (*list.back());
+        }
+    };
+    sync (strips, order.scrolling, content);
+    sync (pinned, order.pinned, pinnedArea);
+    if (selected.isNotEmpty() && ! doc().getSong().findTrack (selected).isValid())
+        selected = {};
+    closeStaleWindows();
+    resized();
+    repaint();
+}
+
+void MixerPanel::selectStrip (const juce::String& trackId)
+{
+    selected = trackId;
+    repaint();
+    for (auto& s : strips) s->repaint();
+    for (auto& s : pinned) s->repaint();
+}
+
+juce::Rectangle<int> MixerPanel::band() const
+{
+    return getLocalBounds().withTrimmedTop (headerHeight).withHeight (bandHeight);
+}
+
+void MixerPanel::resized()
+{
+    auto r = getLocalBounds();
+    auto header = r.removeFromTop (headerHeight).reduced (8, 3);
+    addBusButton.setBounds (header.removeFromRight (addBusButton.idealWidth()));
+    header.removeFromRight (6);
+    addFxButton.setBounds (header.removeFromRight (addFxButton.idealWidth()));
+    r.removeFromTop (bandHeight);
+
+    const int gap = 6;
+    int pinnedW = gap;
+    for (auto& p : pinned) pinnedW += (p->isMaster() ? masterWidth : stripWidth) + gap;
+    pinnedArea.setBounds (r.removeFromRight (pinnedW + 4));
+    int x = gap;
+    for (auto& p : pinned)
+    {
+        const int w = p->isMaster() ? masterWidth : stripWidth;
+        p->setBounds (x + 4, 0, w, pinnedArea.getHeight() - viewport.getScrollBarThickness() - 6);
+        x += w + gap;
+    }
+
+    viewport.setBounds (r);
+    const int h = r.getHeight() - viewport.getScrollBarThickness() - 6;
+    x = gap;
+    for (auto& s : strips)
+    {
+        s->setBounds (x, 0, stripWidth, h);
+        x += stripWidth + gap;
+    }
+    content.setSize (juce::jmax (x, r.getWidth()), h);
+}
+
+void MixerPanel::paint (juce::Graphics& g)
+{
+    g.fillAll (Pal::bg());
+    auto header = getLocalBounds().removeFromTop (headerHeight);
+    g.setColour (Pal::surface());
+    g.fillRect (header);
+    g.setColour (Pal::outline());
+    g.fillRect (header.removeFromTop (1));
+    g.setColour (Pal::text());
+    g.setFont (font (13.0f, true));
+    g.drawText ("Mixer", header.reduced (10, 0), juce::Justification::centredLeft);
+    g.setColour (Pal::muted());
+    g.setFont (font (11.0f));
+    g.drawText (selected.isEmpty() ? "Click a strip's name to see and change its routing"
+                                   : "Arrow: click = send at 0 dB, Ctrl-click = output, right-click = sidechain",
+                header.reduced (64, 0).withTrimmedRight (260), juce::Justification::centredLeft, true);
+
+    auto pa = pinnedArea.getBounds();
+    g.setColour (juce::Colour (0xff0a0a0a));
+    g.fillRect (pa.withTop (headerHeight));
+    g.setColour (Pal::outline());
+    g.fillRect (pa.getX(), headerHeight, 2, getHeight() - headerHeight);
+}
+
+int MixerPanel::stripCentreX (const juce::String& id) const
+{
+    for (auto& s : strips)
+        if (s->trackId == id)
+        {
+            const int x = viewport.getX() + s->getBounds().getCentreX() - viewport.getViewPositionX();
+            return juce::jlimit (viewport.getX() + 4, viewport.getRight() - 4, x);
+        }
+    for (auto& s : pinned)
+        if (s->trackId == id)
+            return pinnedArea.getX() + s->getBounds().getCentreX();
+    return -1;
+}
+
+std::vector<MixerPanel::Arrow> MixerPanel::arrows() const
+{
+    std::vector<Arrow> v;
+    if (selected.isEmpty()) return v;
+    auto song = state.getDocument().getSong();
+    const auto b = band();
+    std::set<juce::String> sendable;
+    for (auto& t : arrowTargets (song, selected))
+    {
+        sendable.insert (t.getId());
+        const int x = stripCentreX (t.getId());
+        if (x >= 0) v.push_back ({ t.getId(), { x - 8, b.getBottom() - 14, 16, 12 }, false });
+    }
+    // Strips that cannot take a send (tracks) can still take a sidechain: a hollow arrow.
+    auto sel = song.findTrack (selected);
+    for (auto& t : sidechainTargets (song, selected))
+    {
+        if (sendable.count (t.getId()) || t.isBus()) continue;
+        bool already = false;
+        for (auto& s : sel.getStrip().getSends()) already = already || s.getTarget() == t.getId();
+        const int x = stripCentreX (t.getId());
+        if (! already && x >= 0) v.push_back ({ t.getId(), { x - 8, b.getBottom() - 14, 16, 12 }, true });
+    }
+    return v;
+}
+
+void MixerPanel::paintOverChildren (juce::Graphics& g)
+{
+    if (selected.isEmpty()) return;
+    auto song = doc().getSong();
+    const auto b = band();
+    const int sx = stripCentreX (selected);
+    if (sx < 0) return;
+    const auto selColour = colourFromHex (song.findTrack (selected).getColour());
+    g.saveState();
+    g.reduceClipRegion (b.withBottom (b.getBottom() + 4));
+
+    for (auto& c : cablesFor (song, selected))
+    {
+        if (c.kind == Cable::Kind::send && ! std::isfinite (c.levelDb)) continue;   // a knob at -inf sends nothing
+        const int x1 = stripCentreX (c.from), x2 = stripCentreX (c.to);
+        if (x1 < 0 || x2 < 0) continue;
+        const float y = (float) b.getBottom() + 2.0f;
+        const float lift = juce::jlimit (8.0f, (float) b.getHeight() - 4.0f, 6.0f + std::abs ((float) (x2 - x1)) * 0.05f);
+        juce::Path p;
+        p.startNewSubPath ((float) x1, y);
+        p.cubicTo ((float) x1, y - lift * 1.3f, (float) x2, y - lift * 1.3f, (float) x2, y);
+        float alpha = c.incoming ? 0.35f : 1.0f;
+        if (c.kind != Cable::Kind::output)
+            alpha *= 0.3f + 0.7f * (float) dbToFaderPos (c.levelDb);   // brighter when the level is higher
+        const bool hot = c.sendId.isNotEmpty() && c.sendId == hoveredSend;
+        const auto colour = c.incoming ? colourFromHex (song.findTrack (c.from).getColour()) : selColour;
+        g.setColour (colour.withAlpha (hot ? 1.0f : alpha));
+        const float thick = hot ? 3.0f : (c.kind == Cable::Kind::output ? 2.2f : 1.6f);
+        if (c.kind == Cable::Kind::sidechain)
+        {
+            juce::Path dashed;
+            const float dashes[] { 5.0f, 4.0f };
+            juce::PathStrokeType (thick).createDashedStroke (dashed, p, dashes, 2);
+            g.fillPath (dashed);
+        }
+        else
+            g.strokePath (p, juce::PathStrokeType (thick, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        g.fillEllipse ((float) x2 - 3.0f, y - 3.0f, 6.0f, 6.0f);
+    }
+
+    for (auto& a : arrows())
+    {
+        auto r = a.area.toFloat();
+        juce::Path tri;
+        tri.addTriangle (r.getX(), r.getY(), r.getRight(), r.getY(), r.getCentreX(), r.getBottom());
+        if (a.sidechainOnly)
+        {
+            g.setColour (Pal::tangerine().withAlpha (0.8f));
+            g.strokePath (tri, juce::PathStrokeType (1.2f));
+        }
+        else
+        {
+            g.setColour (Pal::text().withAlpha (0.85f));
+            g.fillPath (tri);
+        }
+    }
+    g.restoreState();
+}
+
+void MixerPanel::mouseDown (const juce::MouseEvent& e)
+{
+    if (! band().contains (e.getPosition())) return;
+    for (auto& a : arrows())
+        if (a.area.expanded (4).contains (e.getPosition()))
+        {
+            arrowClicked (a, e);
+            return;
+        }
+}
+
+void MixerPanel::mouseMove (const juce::MouseEvent& e)
+{
+    bool overArrow = false;
+    for (auto& a : arrows())
+        if (a.area.expanded (4).contains (e.getPosition()))
+            overArrow = true;
+    setMouseCursor (overArrow ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
+}
+
+void MixerPanel::mouseExit (const juce::MouseEvent&) { setMouseCursor (juce::MouseCursor::NormalCursor); }
+
+void MixerPanel::arrowClicked (const Arrow& a, const juce::MouseEvent& e)
+{
+    auto song = doc().getSong();
+    const auto targetName = song.findTrack (a.target).getName();
+    const auto fromName = song.findTrack (selected).getName();
+    if (e.mods.isPopupMenu())
+    {
+        const auto id = sidechainTo (doc(), selected, a.target);
+        if (id.isEmpty()) { say ("That sidechain would make a loop."); return; }
+        auto t = doc().getSong().findTrack (a.target);
+        say (sidechainInserts (t).empty() ? fromName + " now feeds " + targetName + "'s sidechain; add a plug-in with a sidechain input to use it."
+                                          : fromName + " now ducks " + targetName + " (Duck). Open Duck to set how far.");
+        return;
+    }
+    if (a.sidechainOnly)
+    {
+        say (targetName + " is a track, so it takes no sends. Right-click the arrow to sidechain to it.");
+        return;
+    }
+    if (e.mods.isCtrlDown())
+    {
+        auto r = SongEditor (doc()).setOutput (selected, a.target);
+        say (r.wasOk() ? fromName + " now outputs to " + targetName + "." : r.getErrorMessage());
+        return;
+    }
+    if (addSendAt0dB (doc(), selected, a.target).isEmpty())
+        say ("That send would make a loop.");
+    else
+        say ("Send from " + fromName + " to " + targetName + " at 0 dB.");
+}
+
+// ---- menus --------------------------------------------------------------------------------------
+
+void MixerPanel::showInsertMenu (const juce::String& trackId, int slot)
+{
+    auto t = doc().getSong().findTrack (trackId);
+    auto ins = t.getStrip().getInsertInSlot (slot);
+    juce::PopupMenu m, replace;
+    const auto types = builtinInsertTypes();
+    auto addTypes = [&] (juce::PopupMenu& menu, int base)
+    {
+        for (int i = 0; i < types.size(); ++i)
+            menu.addItem (base + i, builtinName (types[i]) + (types[i] == InsertType::duck ? " (sidechain compressor)" : ""));
+        menu.addSeparator();
+        menu.addItem (-1, "VST3 plug-ins (coming with plug-in hosting)", false);
+    };
+    if (! ins.isValid())
+    {
+        m.addSectionHeader ("Insert " + juce::String (slot + 1));
+        addTypes (m, 100);
+    }
+    else
+    {
+        m.addSectionHeader (builtinName (ins.getType()));
+        m.addItem (1, "Open");
+        m.addItem (2, ins.isBypassed() ? "Turn on" : "Bypass");
+        addTypes (replace, 200);
+        m.addSubMenu ("Replace with", replace);
+        if (ins.getType() == InsertType::duck)
+        {
+            juce::PopupMenu sc;
+            auto song = doc().getSong();
+            int k = 0;
+            for (auto& src : song.getTracks())
+            {
+                ++k;
+                if (src.getId() == trackId || src.getType() == TrackType::master) continue;
+                bool on = false;
+                for (auto& s : src.getStrip().getSends()) on = on || (s.isSidechainOnly() && s.getTarget() == trackId);
+                sc.addItem (1000 + k, src.getName(), on || ! routeWouldLoop (song, src.getId(), trackId), on);
+            }
+            m.addSubMenu ("Sidechain from", sc);   // Spec 10: the plug-in's picker lists every strip
+        }
+        m.addSeparator();
+        m.addItem (3, "Remove");
+    }
+    m.showMenuAsync (juce::PopupMenu::Options(), [this, trackId, slot, types] (int r)
+    {
+        SongEditor ed (doc());
+        if (r == 1) openInsert (trackId, slot);
+        else if (r == 2)
+        {
+            auto now = doc().getSong().findTrack (trackId).getStrip().getInsertInSlot (slot);
+            ed.setInsertBypass (trackId, slot, ! now.isBypassed());
+        }
+        else if (r == 3) ed.removeInsert (trackId, slot);
+        else if (r >= 100 && r < 100 + types.size()) { ed.setInsert (trackId, slot, types[r - 100]); }
+        else if (r >= 200 && r < 200 + types.size()) { ed.setInsert (trackId, slot, types[r - 200]); }
+        else if (r > 1000)
+        {
+            auto song = doc().getSong();
+            auto tracks = song.getTracks();
+            const int k = r - 1001;
+            if (! juce::isPositiveAndBelow (k, (int) tracks.size())) return;
+            auto src = tracks[(size_t) k];
+            for (auto& s : src.getStrip().getSends())
+                if (s.isSidechainOnly() && s.getTarget() == trackId) { ed.removeSend (src.getId(), s.getId()); return; }
+            if (ed.addSend (src.getId(), trackId, true).isEmpty()) say ("That sidechain would make a loop.");
+        }
+    });
+}
+
+void MixerPanel::showOutputMenu (const juce::String& trackId)
+{
+    auto song = doc().getSong();
+    auto t = song.findTrack (trackId);
+    auto targets = outputTargets (song, trackId);
+    juce::PopupMenu m;
+    m.addSectionHeader ("Output");
+    for (size_t i = 0; i < targets.size(); ++i)
+        m.addItem ((int) i + 1, targets[i].getType() == TrackType::master ? juce::String ("Master") : targets[i].getName(),
+                   true, targets[i].getId() == t.getOutput());
+    m.showMenuAsync (juce::PopupMenu::Options(), [this, trackId, targets] (int r)
+    {
+        if (r <= 0) return;
+        auto res = SongEditor (doc()).setOutput (trackId, targets[(size_t) r - 1].getId());
+        if (res.failed()) say (res.getErrorMessage());
+    });
+}
+
+void MixerPanel::showSendMenu (const juce::String& trackId, const juce::String& sendId)
+{
+    auto song = doc().getSong();
+    Send send;
+    for (auto& s : song.findTrack (trackId).getStrip().getSends())
+        if (s.getId() == sendId) send = s;
+    if (! send.isValid()) return;
+    const bool fx = song.findTrack (send.getTarget()).getBusKind() == BusKind::fx;
+    juce::PopupMenu m;
+    m.addSectionHeader (sendLabel (song, send));
+    m.addItem (1, "Pre fader", true, send.isPreFader());
+    m.addItem (2, "Set to 0 dB");
+    m.addItem (3, "Set to -inf");
+    m.addSeparator();
+    m.addItem (4, fx ? "Remove (FX bus sends come back on new tracks)" : "Remove", ! fx);
+    m.showMenuAsync (juce::PopupMenu::Options(), [this, trackId, sendId, pre = send.isPreFader()] (int r)
+    {
+        SongEditor ed (doc());
+        if (r == 1) ed.setSendPreFader (trackId, sendId, ! pre);
+        if (r == 2) ed.setSendLevel (trackId, sendId, 0.0);
+        if (r == 3) ed.setSendLevel (trackId, sendId, -std::numeric_limits<double>::infinity());
+        if (r == 4) ed.removeSend (trackId, sendId);
+    });
+}
+
+void MixerPanel::showStripMenu (const juce::String& trackId)
+{
+    auto t = doc().getSong().findTrack (trackId);
+    juce::PopupMenu m;
+    m.addSectionHeader (t.getName());
+    m.addItem (1, "Show routing", true, selected == trackId);
+    m.addItem (2, "Reset fader to 0 dB");
+    m.addItem (3, "Delete " + juce::String (t.getType() == TrackType::group ? "group" : "bus"), isDeletable (t) && t.isBus());
+    m.showMenuAsync (juce::PopupMenu::Options(), [this, trackId] (int r)
+    {
+        if (r == 1) selectStrip (selected == trackId ? juce::String() : trackId);
+        if (r == 2) SongEditor (doc()).setFader (trackId, 0.0);
+        if (r == 3) SongEditor (doc()).deleteTrack (trackId);
+    });
+}
+
+// ---- plug-in windows ----------------------------------------------------------------------------
+
+void MixerPanel::openInsert (const juce::String& trackId, int slot)
+{
+    auto song = doc().getSong();
+    auto t = song.findTrack (trackId);
+    auto ins = t.getStrip().getInsertInSlot (slot);
+    if (! ins.isValid()) return;
+    const auto insertId = ins.getId();
+    if (auto it = windows.find (insertId); it != windows.end())
+    {
+        it->second->toFront (true);
+        return;
+    }
+    auto proc = audio != nullptr ? audio->findProcessor (insertId) : nullptr;
+    if (proc == nullptr && ins.getType() == InsertType::duck)
+    {
+        // No engine (screenshots): a stand-alone Duck that shows the saved settings.
+        engine::InsertInfo info;
+        info.params = ins.getParams();
+        proc = std::make_shared<Ducker> (info.params);
+    }
+    if (proc == nullptr)
+    {
+        say (audio == nullptr ? "Plug-in windows open when the audio engine is running." : "That plug-in is still loading; try again in a moment.");
+        return;
+    }
+
+    juce::Component* editor = nullptr;
+    bool resizable = false;
+    if (auto* pi = dynamic_cast<PluginInsert*> (proc.get()))
+    {
+        auto* ed = pi->getAudioProcessor().createEditorAndMakeActive();
+        if (ed == nullptr) return;
+        editor = ed;
+        resizable = ed->isResizable();
+        pi->onUserChange = [this, insertId] (const juce::String& paramId, double v)
+        {
+            auto [tid, s] = locateInsert (doc().getSong(), insertId);
+            if (tid.isNotEmpty()) SongEditor (doc()).setInsertParam (tid, s, paramId, v);
+        };
+        pi->onUserGesture = [this] (bool starting)
+        {
+            if (starting && ! doc().isInGesture()) doc().beginGesture ("Plug-in");
+            else if (! starting && doc().isInGesture()) doc().endGesture();
+        };
+    }
+    else if (auto duck = std::dynamic_pointer_cast<Ducker> (proc))
+        editor = new DuckEditor (*this, duck, insertId);
+    if (editor == nullptr) return;
+
+    auto w = std::make_unique<PluginWindow> (t.getName() + ": " + builtinName (ins.getType()), proc, editor, resizable);
+    w->onClose = [this, insertId] { juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<MixerPanel> (this), insertId] { if (sp) sp->windows.erase (insertId); }); };
+    windows[insertId] = std::move (w);
+}
+
+void MixerPanel::closeStaleWindows()
+{
+    auto song = doc().getSong();
+    for (auto it = windows.begin(); it != windows.end();)
+    {
+        const bool exists = song.findById (it->first).isValid();
+        const bool sameProcessor = audio == nullptr || audio->findProcessor (it->first) == nullptr
+                                || audio->findProcessor (it->first) == it->second->processor;
+        it = exists && sameProcessor ? std::next (it) : windows.erase (it);
+    }
+}
+
+// ---- meters -------------------------------------------------------------------------------------
+
+void MixerPanel::timerCallback()
+{
+    updateMeters();
+    updateLoudness();
+    for (auto& s : strips) s->repaint();
+    for (auto& s : pinned) s->repaint();
+}
+
+void MixerPanel::updateMeters()
+{
+    const auto now = juce::Time::getMillisecondCounter();
+    auto apply = [&] (const juce::String& id, MixerAudio::Meter m)
+    {
+        auto& st = meters[id];
+        const float in[2] { m.peakL, m.peakR }, rin[2] { m.rmsL, m.rmsR };
+        for (int c = 0; c < 2; ++c)
+        {
+            st.peak[c] = juce::jmax (in[c], st.peak[c] * 0.84f);    // about 20 dB a second fall
+            st.rms[c] = juce::jmax (rin[c], st.rms[c] * 0.88f);
+            if (in[c] >= st.hold[c] || now - st.holdAt[c] > 2000)  // 2 s peak hold (Spec 10)
+            {
+                st.hold[c] = in[c];
+                st.holdAt[c] = now;
+            }
+            if (in[c] >= 1.0f) st.clip = true;                     // clip light at 0 dBFS
+        }
+    };
+    auto all = [this] { std::vector<juce::String> ids; for (auto& s : strips) ids.push_back (s->trackId); for (auto& s : pinned) ids.push_back (s->trackId); return ids; };
+    if (demoMeters)
+    {
+        juce::Random r (42);
+        for (auto& id : all())
+        {
+            const float base = 0.25f + 0.5f * r.nextFloat();
+            apply (id, { base, base * 0.92f, base * 0.45f, base * 0.42f });
+            meters[id].hold[0] = meters[id].hold[1] = juce::jmin (1.0f, base * 1.15f);
+        }
+        loud = { -9.8f, -10.6f, -11.2f, -1.2f };
+        return;
+    }
+    if (audio == nullptr) return;
+    for (auto& id : all())
+        apply (id, audio->readMeter (id));
+}
+
+void MixerPanel::resetLoudness()
+{
+    loudnessRate = 0.0;   // re-prepared (which resets) on the next tick
+    loud = {};
+}
+
+void MixerPanel::updateLoudness()
+{
+    if (audio == nullptr || demoMeters) return;
+    const bool playing = audio->isPlaying();
+    if (playing && ! wasPlaying) resetLoudness();   // each play measures afresh
+    wasPlaying = playing;
+    const double rate = audio->getSampleRate();
+    if (! juce::exactlyEqual (rate, loudnessRate))
+    {
+        loudness.prepare (rate, 2);
+        loudnessRate = rate;
+    }
+    for (int guard = 0; guard < 16; ++guard)
+    {
+        const int n = audio->readMasterTap (tapL.data(), tapR.data(), (int) tapL.size());
+        if (n <= 0) break;
+        float* chans[2] { tapL.data(), tapR.data() };
+        loudness.process (juce::dsp::AudioBlock<const float> (chans, 2, (size_t) n));
+    }
+    loud = { loudness.getMomentary(), loudness.getShortTerm(), loudness.getIntegrated(), loudness.getTruePeak() };
+}
+} // namespace campus

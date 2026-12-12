@@ -89,7 +89,8 @@ public:
     void setPan (const juce::String& trackId, double pan);      // -1 to 1
     void setSendLevel (const juce::String& trackId, const juce::String& sendId, double db);
     void setSendPreFader (const juce::String& trackId, const juce::String& sendId, bool pre);
-    /** A send made in the routing view, or a sidechain-only send. Refuses loops. */
+    /** A send made in the routing view (to a bus), or a sidechain-only send (to any strip but
+        itself). Refuses loops. Normal sends start at -inf dB, sidechain sends at 0 dB. */
     juce::String addSend (const juce::String& trackId, const juce::String& targetTrackId, bool sidechainOnly);
     void removeSend (const juce::String& trackId, const juce::String& sendId);
 
@@ -204,6 +205,10 @@ private:
 
     SongDocument& doc;
 };
+
+/** True when routing `from` into `to` (output, send or sidechain) would make a loop: `to`
+    already feeds `from`, directly or through other strips, or they are the same strip. */
+bool routeWouldLoop (const Song&, const juce::String& fromTrackId, const juce::String& toTrackId);
 
 /** Gives a copy of a subtree new ids for every object in it, and points references inside the
     copy at the new ids. References to things outside the copy (pool items) stay as they were. */
