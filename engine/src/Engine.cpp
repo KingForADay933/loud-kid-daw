@@ -472,6 +472,7 @@ void Engine::attach (SongDocument& d, const juce::File& songFolder)
     lastTracks.clear();
     soloFlags.clear();
     options.currentPatterns.clear();
+    options.listenTakes.clear();
     if (engineCore.getMaxBlock() > 0)
         rebuildNow();
 }
@@ -484,6 +485,20 @@ void Engine::detach()
     chainedStructure = nullptr;
     chainedParameter = nullptr;
     doc = nullptr;
+}
+
+void Engine::setListenTake (const juce::String& trackId, const juce::String& takeId)
+{
+    if (getListenTake (trackId) == takeId) return;
+    if (takeId.isEmpty()) options.listenTakes.erase (trackId);
+    else options.listenTakes[trackId] = takeId;
+    songChanged();
+}
+
+juce::String Engine::getListenTake (const juce::String& trackId) const
+{
+    auto it = options.listenTakes.find (trackId);
+    return it != options.listenTakes.end() ? it->second : juce::String();
 }
 
 void Engine::setCurrentPattern (const juce::String& trackId, const juce::String& patternId)

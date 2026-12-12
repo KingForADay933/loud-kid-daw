@@ -10,9 +10,12 @@ struct CompSegment
 {
     juce::int64 start = 0, length = 0;
     juce::String take;
+    /** Length of the crossfade at this segment's start, in samples; -1 = the default (10 ms,
+        Spec 8). Set by dragging the boundary's fade handle (behavior study X2, up to 1 s). */
+    juce::int64 fade = -1;
 
     juce::int64 end() const { return start + length; }
-    bool operator== (const CompSegment& o) const { return start == o.start && length == o.length && take == o.take; }
+    bool operator== (const CompSegment& o) const { return start == o.start && length == o.length && take == o.take && fade == o.fade; }
 };
 
 namespace Comp
@@ -28,6 +31,14 @@ namespace Comp
     /** Sorts, fills inner gaps with silence, joins touching segments that play the same take,
         and drops silence at either end. The result is ordered, gapless and non-overlapping. */
     std::vector<CompSegment> normalise (std::vector<CompSegment> segments);
+
+    /** Moves the cut between segment `index - 1` and `index` to `position`, clamped so both keep
+        at least `minLength` samples. Returns the list unchanged for a bad index. */
+    std::vector<CompSegment> moveBoundary (std::vector<CompSegment> segments, size_t index, juce::int64 position,
+                                           juce::int64 minLength = 1);
+
+    /** Index of the segment playing at `position`, or -1. */
+    int segmentAt (const std::vector<CompSegment>& segments, juce::int64 position);
 
     /** True if the list is ordered, gapless, non-overlapping, has no zero-length pieces
         and no silence at either end. */

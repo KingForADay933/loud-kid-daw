@@ -6,7 +6,7 @@
 //   Campus --screenshot out.png [--scene N] [--size 1600x900]
 //                                  scenes: 1-3 timeline tools, 4 new song, 5 step grid,
 //                                  6 piano roll, 7 step grid maximised, 8 mixer, 9 mixer maximised,
-//                                  10 export panel, 11 Options > Plug-ins, 12 mixer with VST3 slots
+//                                  12 export panel, 13 Options > Plug-ins, 14 mixer with VST3 slots
 //                                  opens the demo, saves a picture of the window, then quits
 //   Campus --no-audio              runs without the audio engine (silent; the playhead still moves)
 //   Campus --bounce out.wav [--seconds N] [--pattern] [song.campus]
@@ -380,7 +380,7 @@ private:
             // A new, empty song.
             main.getSession().newSong();
         }
-        else if (scene == 10)
+        else if (scene == 12)
         {
             // File > Export (Spec 12), with a loop range set so "Loop range" is offered.
             SongEditor (s.getDocument()).setLoop (0, s.map().ticksPerBar() * 8, false);
@@ -391,11 +391,11 @@ private:
             c.loop = { 0, 48000 * 8 };
             shotComponent = std::make_unique<ExportPanel> (std::move (c));
         }
-        else if (scene == 11)
+        else if (scene == 13)
         {
             shotComponent = std::make_unique<PluginsPanel>();
         }
-        else if (scene == 12)
+        else if (scene == 14)
         {
             // VST3s in the mixer (Spec 11) on a PC that does not have them: the slots and their
             // settings are kept and marked "missing"; the Kit's instrument slot shows its name.
@@ -436,6 +436,28 @@ private:
             m.setDemoMeters (true);
             main.setMixerOpen (true, scene == 9);
             m.selectStrip (find (scene == 8 ? "Vocal 1" : "Kit"));
+        }
+        else if (scene == 10 || scene == 11)
+        {
+            // 10: Hook Vox's take lanes and comp (Spec 8), a comp segment selected and a boundary's
+            // crossfade showing. 11: the Add vocal booth panel over the same view.
+            for (auto& r : rows)
+                if (r.track.getName() != "Hook Vox") s.trackHeights[r.track.getId()] = 40;
+            main.getBottomPanel().setPanelHeight (BottomPanel::minHeight);
+            s.view.showRange (bar * 3 + ticksPerQuarter * 2, bar * 9);
+            s.setPlayheadTick (bar * 6 + ticksPerQuarter);
+            for (auto& r : s.layoutRows())
+                if (r.track.getName() == "Hook Vox")
+                {
+                    s.selectedTracks = { r.track.getId() };
+                    s.selectedTakeTrack = r.track.getId();
+                    s.selectedCompSegment = 1;
+                    auto comp = r.track.getComp();
+                    if (comp.size() > 1) s.selectedTake = comp[1].take;
+                    SongEditor (s.getDocument()).setPunch (bar * 6, bar * 7, true);
+                }
+            main.resized();
+            if (scene == 11) main.showBoothPanel();
         }
         else if (scene >= 5 && scene <= 7)
         {

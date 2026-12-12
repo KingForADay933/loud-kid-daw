@@ -20,6 +20,7 @@ namespace NodeType
     CAMPUS_ID (TimeSig)
     CAMPUS_ID (Key)
     CAMPUS_ID (Loop)
+    CAMPUS_ID (Punch)
     CAMPUS_ID (Marker)
     CAMPUS_ID (AudioFile)
     CAMPUS_ID (Pattern)
@@ -47,7 +48,7 @@ namespace P
     CAMPUS_P (id) CAMPUS_P (name) CAMPUS_P (color) CAMPUS_P (type)
     // song
     CAMPUS_P (sampleRate) CAMPUS_P (tempo) CAMPUS_P (timeSignature) CAMPUS_P (key) CAMPUS_P (loop)
-    CAMPUS_P (markers) CAMPUS_P (patternLink) CAMPUS_P (playMode) CAMPUS_P (passCount)
+    CAMPUS_P (punch) CAMPUS_P (markers) CAMPUS_P (patternLink) CAMPUS_P (playMode) CAMPUS_P (passCount)
     CAMPUS_P (audioPool) CAMPUS_P (patterns) CAMPUS_P (tracks)
     CAMPUS_P (bar) CAMPUS_P (bpm) CAMPUS_P (numerator) CAMPUS_P (denominator)
     CAMPUS_P (root) CAMPUS_P (scale) CAMPUS_P (enabled) CAMPUS_P (start) CAMPUS_P (end)
@@ -67,7 +68,7 @@ namespace P
     CAMPUS_P (muted) CAMPUS_P (fadeIn) CAMPUS_P (fadeOut) CAMPUS_P (curve) CAMPUS_P (crossover)
     CAMPUS_P (manual)
     // take, comp
-    CAMPUS_P (audio) CAMPUS_P (pass) CAMPUS_P (rating) CAMPUS_P (created) CAMPUS_P (take)
+    CAMPUS_P (audio) CAMPUS_P (pass) CAMPUS_P (rating) CAMPUS_P (created) CAMPUS_P (take) CAMPUS_P (fade)
     // strip, insert, send
     CAMPUS_P (fader) CAMPUS_P (pan) CAMPUS_P (inserts) CAMPUS_P (sends) CAMPUS_P (slot) CAMPUS_P (bypass)
     CAMPUS_P (stateVersion) CAMPUS_P (params) CAMPUS_P (extra) CAMPUS_P (classId) CAMPUS_P (vendor)
@@ -117,7 +118,7 @@ struct Field
 const std::vector<Field>* fieldsFor (const juce::Identifier& nodeType);
 
 /** The current session format version (Spec 2, "Versioning and migration"). */
-inline constexpr int currentFormatVersion = 1;
+inline constexpr int currentFormatVersion = 2; // 2: take names, comp fades, punch markers (Spec 8)
 inline constexpr const char* formatName = "campus-song";
 
 /** Ticks per quarter note for beat-locked positions (Spec 1). */

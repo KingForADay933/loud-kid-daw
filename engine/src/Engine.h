@@ -188,6 +188,9 @@ public:
     void detach();
     /** Pattern mode plays each instrument track's current pattern (Spec 6). */
     void setCurrentPattern (const juce::String& trackId, const juce::String& patternId);
+    /** Listen (Spec 8): this vocal track plays the whole take instead of its comp; empty = comp. */
+    void setListenTake (const juce::String& trackId, const juce::String& takeId);
+    juce::String getListenTake (const juce::String& trackId) const;
     /** Call after any structural change (attach() does this for you). Batched: rebuilds at most
         every 20 ms, from service(). */
     void songChanged();

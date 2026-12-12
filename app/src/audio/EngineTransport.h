@@ -24,6 +24,20 @@ public:
 
     void record() override;
     bool isRecording() const override { return engine.isRecording(); }
+    void recordRange (std::optional<std::pair<juce::int64, juce::int64>>) override;
+    void setPrePostRoll (double pre, double post) override { engine.setPrerollBars (pre); engine.setPostrollBars (post); }
+    void setLoopRecord (bool on) override { engine.setLoopRecord (on); }
+    void discardPass() override { engine.discardPass(); }
+    bool isPunchedIn() const override { return engine.isPunchedIn(); }
+    void setListenTake (const juce::String& trackId, const juce::String& takeId) override { engine.setListenTake (trackId, takeId); }
+
+    juce::StringArray getInputChannelNames() const override;
+    int getNumOutputPairs() const override;
+    juce::Array<int> getBufferSizes() const override;
+    int getBufferSize() const override;
+    void setBufferSize (int) override;
+    double getDeviceSampleRate() const override;
+    double getRoundTripMs() const override;
 
     juce::int64 getPositionSamples() const override { return engine.getAudiblePosition(); }
     void setPositionSamples (juce::int64 p) override { engine.locate (p); }

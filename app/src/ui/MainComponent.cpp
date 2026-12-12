@@ -89,16 +89,29 @@ MainComponent::MainComponent (std::unique_ptr<Transport> t)
     canvas.onFilesDropped = [this] (const juce::StringArray& files, juce::String lane, juce::int64 tick) { importFiles (files, lane, tick); };
     canvas.onOpenPattern = [this] (const juce::String& patternId) { openPattern (patternId); };
     browser.onImportAudio = [this] { importWithChooser(); };
-    topBar.onAddVocalBooth = [this]
+    topBar.onAddVocalBooth = [this] { showBoothPanel(); };
+    topBar.onCommand = [this] (Command c) { perform (c); };
+    state.onAddVocalBooth = [this] { showBoothPanel(); };
+    addChildComponent (booth);
+    booth.onClose = [this] (const juce::String& id)
     {
-        int n = 1;
-        for (auto& tr : session.getDocument().getSong().getTracks())
-            if (tr.getType() == TrackType::vocal) ++n;
-        auto id = SongEditor (session.getDocument()).addVocalBooth ("Vocal " + juce::String (n), {}, false, false);
-        state.selectedTracks = { id };
-        state.transientMessage = "Vocal track added with VStrip. The booth panel (input, headphones, preset) comes with recording.";
+        booth.setVisible (false);
+        if (id.isNotEmpty())
+        {
+            state.selectedTracks = { id };
+            auto t = session.getDocument().getSong().findTrack (id);
+            state.transientMessage = t.getName() + " is ready" + (t.isArmed() ? " and armed" : "")
+                                   + ". Select a range and press Ctrl+Space to record, or Ctrl+Space while the beat plays to punch in.";
+        }
+        grabKeyboardFocus();
         state.changed();
     };
+    timeline.getHeaders().onRevealAudio = [this] (const juce::String& audioId)
+    {
+        auto a = session.getDocument().getSong().findAudioFile (audioId);
+        if (auto* f = session.getFolder(); f != nullptr && a.isValid()) f->resolve (a.getFile()).revealToUser();
+    };
+    state.pushRecordSettings();
 
     songReplaced();
     startTimerHz (60);
@@ -224,6 +237,75 @@ void MainComponent::resized()
     const int h = juce::jlimit (BottomPanel::minHeight, juce::jmax (BottomPanel::minHeight, r.getHeight() - 160), bottom.getPanelHeight());
     bottom.setBounds (r.removeFromBottom (h));
     timeline.setBounds (r);
+    if (booth.isVisible())
+        booth.setBounds (juce::Rectangle<int> (VocalBoothPanel::panelWidth, VocalBoothPanel::panelHeight)
+                             .withCentre (getLocalBounds().getCentre()).withY (topHeight + 40));
+}
+
+void MainComponent::showBoothPanel()
+{
+    booth.prepare();
+    booth.setVisible (true);
+    booth.toFront (true);
+    resized();
+    booth.grabKeyboardFocus();
+}
+
+void MainComponent::startRecording()
+{
+    auto& doc = session.getDocument();
+    auto song = doc.getSong();
+    auto& t = *transport;
+    if (t.isPlaying())
+    {
+        // QuickPunch without a mode (R2): punch in, and on the next press out; Space stops.
+        t.record();
+        state.changed();
+        return;
+    }
+    // R1: nothing armed: arm the selected Vocal or Audio track, else open the booth panel.
+    if (! vocal::anyArmed (song))
+    {
+        const auto id = vocal::trackToArm (song, state.selectedTracks.isEmpty() ? juce::String() : state.selectedTracks[0]);
+        if (id.isEmpty()) { showBoothPanel(); return; }
+        SongEditor (doc).setArmed (id, true);
+    }
+    state.playStartedAt = t.getPositionSamples();
+    state.pushRecordSettings();
+    // Punch markers win, then the selection (it stays after the pass, R3), else from the playhead.
+    const auto map = state.map();
+    auto range = vocal::recordRange (song, { state.range.start, state.range.end });
+    if (range) t.recordRange (std::make_pair (map.ticksToSamples (range->start), map.ticksToSamples (range->end)));
+    else t.record();
+    state.changed();
+}
+
+void MainComponent::stepCompTake (int dir)
+{
+    auto& doc = session.getDocument();
+    auto track = doc.getSong().findTrack (state.selectedTakeTrack);
+    if (! track.isValid())
+    {
+        // No comp segment picked: the vocal track under the selection, at the playhead.
+        for (auto& id : state.selectedTracks)
+            if (doc.getSong().findTrack (id).getType() == TrackType::vocal) track = doc.getSong().findTrack (id);
+        if (! track.isValid()) return;
+        state.selectedTakeTrack = track.getId();
+        state.selectedCompSegment = -1;
+    }
+    auto comp = track.getComp();
+    int seg = state.selectedCompSegment;
+    if (seg < 0 || seg >= (int) comp.size())
+        seg = Comp::segmentAt (comp, transport->getPositionSamples());
+    if (seg < 0) { state.transientMessage = "Click a comp segment first (or put the playhead over one)."; state.changed(); return; }
+    const auto next = vocal::neighbourTake (track, seg, dir, state.filterFor (track.getId()));
+    if (next.isEmpty()) { state.transientMessage = dir < 0 ? "No take above covers this segment." : "No take below covers this segment."; state.changed(); return; }
+    const auto s = comp[(size_t) seg];
+    SongEditor (doc).swipeComp (track.getId(), s.start, s.length, next);
+    state.selectedCompSegment = Comp::segmentAt (doc.getSong().findTrack (track.getId()).getComp(), s.start);
+    state.selectedTake = next;
+    state.transientMessage = "Comp segment now plays " + vocal::takeName (track, Take (doc.getSong().findById (next))) + ".";
+    state.changed();
 }
 
 void MainComponent::openPattern (const juce::String& patternId)
@@ -349,8 +431,20 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
         markerEntry = false;
     }
 
-    // FL letters pick tools: tap to switch, hold to borrow.
     const auto mods = key.getModifiers();
+    // 1 to 5 rate the selected take (Spec 8); the same number again clears it.
+    if (! mods.isAnyModifierKeyDown() && state.selectedTake.isNotEmpty() && key.getKeyCode() >= '1' && key.getKeyCode() <= '5')
+    {
+        auto take = Take (session.getDocument().getSong().findById (state.selectedTake));
+        if (take.isValid())
+        {
+            const int n = key.getKeyCode() - '0';
+            SongEditor (session.getDocument()).rateTake (state.selectedTake, take.getRating() == n ? 0 : n);
+            return true;
+        }
+    }
+
+    // FL letters pick tools: tap to switch, hold to borrow.
     if (! mods.isCommandDown() && ! mods.isAltDown() && ! mods.isShiftDown())
         if (auto tool = toolForKey (key.getKeyCode()))
         {
@@ -423,27 +517,46 @@ void MainComponent::perform (Command c)
             break;
         }
         case Command::record:
-            if (transport->isRecording()) { state.togglePlay(); break; }
-            state.playStartedAt = transport->getPositionSamples();
-            if (! transport->isPlaying())
-            {
-                // R1: with nothing armed, Record arms the selected audio or vocal track.
-                bool anyArmed = false;
-                for (auto& t : session.getDocument().getSong().getTracks()) anyArmed = anyArmed || t.isArmed();
-                if (! anyArmed)
-                    for (auto& id : state.selectedTracks)
-                    {
-                        auto t = session.getDocument().getSong().findTrack (id);
-                        if (t.getType() == TrackType::audio || t.getType() == TrackType::vocal)
-                        {
-                            SongEditor (session.getDocument()).setArmed (id, true);
-                            break;
-                        }
-                    }
-            }
-            transport->record();
+            startRecording();
             if (transport->getStatusText().startsWith ("No audio engine")) say ("This window runs without the audio engine, so nothing is recorded.");
             break;
+        case Command::discardPass:
+            if (transport->isRecording())
+            {
+                transport->discardPass();
+                say ("Pass discarded. Its audio is kept as an unused take (Ctrl+Z to undo).");
+            }
+            break;
+        case Command::togglePrePostRoll:
+            state.roll.enabled = ! state.roll.enabled;
+            state.pushRecordSettings();
+            say (state.roll.enabled ? "Pre- and post-roll on: " + juce::String (state.roll.prerollBars, 0) + " bars before, "
+                                          + juce::String (state.roll.postrollBars, 0) + " after."
+                                    : "Pre- and post-roll off: recording starts and stops exactly on the range.");
+            break;
+        case Command::toggleLoopRecord:
+            state.loopRecord = ! state.loopRecord;
+            state.pushRecordSettings();
+            say (state.loopRecord ? "Loop record on: turn the loop on and press Ctrl+Space; each cycle becomes a take, the last full one wins the comp."
+                                  : "Loop record off.");
+            break;
+        case Command::togglePunch:
+        {
+            auto punch = doc.getTree().getChildWithName (NodeType::Punch);
+            if (punch.isValid())
+                editor.setPunch (punch[P::start], punch[P::end], ! (bool) punch[P::enabled]);
+            else if (! state.range.isEmpty())
+                editor.setPunch (state.range.start, state.range.end, true);
+            else
+                editor.setPunch (state.snapTick (playhead, false), state.snapTick (playhead, false) + map.ticksPerBar(), true);
+            punch = doc.getTree().getChildWithName (NodeType::Punch);
+            say ((bool) punch[P::enabled] ? "Punch markers on: Ctrl+Space records between the pink flags (drag them in the ruler)."
+                                          : "Punch markers off: Ctrl+Space uses the selection again.");
+            break;
+        }
+        case Command::addVocalBooth: showBoothPanel(); break;
+        case Command::compTakeUp: stepCompTake (-1); break;
+        case Command::compTakeDown: stepCompTake (1); break;
         case Command::toggleMetronome:
             transport->setMetronome (! transport->getMetronome());
             say (transport->getMetronome() ? "Metronome on (plays in playback and recording)." : "Metronome off.");
@@ -845,6 +958,12 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
             item (Command::muteTrack, ! state.selectedTracks.isEmpty());
             break;
         case 4:
+            item (Command::addVocalBooth);
+            item (Command::togglePrePostRoll, true, state.roll.enabled);
+            item (Command::toggleLoopRecord, true, state.loopRecord);
+            item (Command::togglePunch, true, (bool) doc.getTree().getChildWithName (NodeType::Punch)[P::enabled]);
+            item (Command::discardPass, transport->isRecording());
+            m.addSeparator();
             item (Command::toggleMetronome, true, transport->getMetronome());
             item (Command::audioSettings, onShowAudioSettings != nullptr);
             item (Command::pluginSettings);

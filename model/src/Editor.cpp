@@ -229,6 +229,8 @@ void SongEditor::writeComp (juce::ValueTree track, const std::vector<CompSegment
         n.setProperty (P::start, s.start, nullptr)
          .setProperty (P::length, s.length, nullptr)
          .setProperty (P::take, s.take.isEmpty() ? juce::var() : juce::var (s.take), nullptr);
+        if (s.fade >= 0)
+            n.setProperty (P::fade, s.fade, nullptr);
         comp.appendChild (n, um);
     }
 }
@@ -317,6 +319,22 @@ void SongEditor::setLoop (juce::int64 startTick, juce::int64 endTick, bool enabl
     loop.setProperty (P::enabled, enabled, cmd.um())
         .setProperty (P::start, startTick, cmd.um())
         .setProperty (P::end, endTick, cmd.um());
+}
+
+void SongEditor::setPunch (juce::int64 startTick, juce::int64 endTick, bool enabled)
+{
+    if (! canEdit() || endTick <= startTick) return;
+    ScopedCommand cmd (doc, enabled ? "Punch markers" : "Punch off");
+    auto punch = doc.getTree().getChildWithName (NodeType::Punch);
+    if (! punch.isValid())
+    {
+        punch = juce::ValueTree (NodeType::Punch);
+        // Saved right after the loop (Spec 2 key order comes from the schema, not the tree).
+        doc.getTree().appendChild (punch, cmd.um());
+    }
+    punch.setProperty (P::enabled, enabled, cmd.um())
+         .setProperty (P::start, startTick, cmd.um())
+         .setProperty (P::end, endTick, cmd.um());
 }
 
 juce::String SongEditor::addMarker (juce::int64 tick, const juce::String& name)
@@ -585,6 +603,19 @@ juce::String SongEditor::groupTracks (const juce::StringArray& trackIds, const j
 juce::String SongEditor::addVocalBooth (const juce::String& name, const juce::String& input,
                                         bool withCueBus, bool directMonitoring)
 {
+    BoothOptions o;
+    o.name = name;
+    o.input = input;
+    o.withCueBus = withCueBus;
+    o.directMonitoring = directMonitoring;
+    return addVocalBooth (o);
+}
+
+juce::String SongEditor::addVocalBooth (const BoothOptions& o)
+{
+    const auto& name = o.name;
+    const auto& input = o.input;
+    const bool withCueBus = o.withCueBus, directMonitoring = o.directMonitoring;
     if (! canEdit()) return {};
     ScopedCommand cmd (doc, "Add vocal booth");
     auto* um = cmd.um();
@@ -602,7 +633,28 @@ juce::String SongEditor::addVocalBooth (const juce::String& name, const juce::St
     auto t = song().findTrack (id);
     t.state.setProperty (P::input, input, um)
            .setProperty (P::monitor, directMonitoring ? "off" : "auto", um)
-           .setProperty (P::armed, true, um);
+           .setProperty (P::armed, o.arm, um);
+    if (o.colour.isNotEmpty())
+        t.state.setProperty (P::color, o.colour, um);
+
+    // VStrip in slot 1 on the chosen preset: its values replace the defaults, and the preset's
+    // name is kept in `extra` so the mixer can show it. "Off" leaves VStrip in place, bypassed.
+    auto vstrip = findInsert (id, 0);
+    if (vstrip.isValid() && vstrip[P::type].toString() == InsertType::vstrip)
+    {
+        if (o.vstripParams.getDynamicObject() != nullptr)
+            vstrip.setProperty (P::params, o.vstripParams.clone(), um);
+        if (o.vstripPreset.isNotEmpty())
+        {
+            auto* extra = new juce::DynamicObject();
+            if (auto* old = vstrip[P::extra].getDynamicObject())
+                for (auto& p : old->getProperties()) extra->setProperty (p.name, p.value);
+            extra->setProperty ("preset", o.vstripPreset);
+            vstrip.setProperty (P::extra, juce::var (extra), um);
+        }
+        if (o.vstripOff)
+            vstrip.setProperty (P::bypass, true, um);
+    }
     return id;
 }
 
@@ -1436,6 +1488,39 @@ void SongEditor::swipeComp (const juce::String& trackId, juce::int64 start, juce
         return;
     ScopedCommand cmd (doc, "Comp");
     writeComp (track.state, Comp::assign (track.getComp(), start, length, takeId), cmd.um());
+}
+
+void SongEditor::moveCompBoundary (const juce::String& trackId, int index, juce::int64 position)
+{
+    auto track = song().findTrack (trackId);
+    if (! canEdit() || track.getType() != TrackType::vocal) return;
+    const auto comp = track.getComp();
+    const auto moved = Comp::moveBoundary (comp, (size_t) juce::jmax (0, index), position,
+                                           (juce::int64) (0.005 * juce::jmax (1, song().getSampleRate())));
+    if (moved == comp) return;
+    ScopedCommand cmd (doc, "Move comp boundary");
+    writeComp (track.state, moved, cmd.um());
+}
+
+void SongEditor::setCompFade (const juce::String& trackId, int index, juce::int64 lengthSamples)
+{
+    auto track = song().findTrack (trackId);
+    auto comp = track.getComp();
+    if (! canEdit() || index <= 0 || index >= (int) comp.size()) return;
+    const auto maxLen = (juce::int64) juce::jmax (1, song().getSampleRate()); // up to 1 s (X2)
+    auto& seg = comp[(size_t) index];
+    seg.fade = lengthSamples < 0 ? -1 : juce::jlimit<juce::int64> (0, maxLen, lengthSamples);
+    ScopedCommand cmd (doc, "Comp crossfade");
+    writeComp (track.state, comp, cmd.um());
+}
+
+void SongEditor::renameTake (const juce::String& takeId, const juce::String& name)
+{
+    auto take = song().findById (takeId);
+    if (! canEdit() || ! take.hasType (NodeType::Take)) return;
+    ScopedCommand cmd (doc, "Rename take");
+    if (name.trim().isEmpty()) take.removeProperty (P::name, cmd.um());
+    else take.setProperty (P::name, name.trim(), cmd.um());
 }
 
 void SongEditor::rateTake (const juce::String& takeId, int rating)

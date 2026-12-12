@@ -139,12 +139,15 @@ struct SnapshotOptions
     /** Pattern mode plays each instrument track's current pattern (Spec 6). Tracks not listed use
         their first pattern. */
     std::map<juce::String, juce::String> currentPatterns;
-    /** Comp boundaries crossfade, equal power (Spec 8 default: 10 ms). */
+    /** Comp boundaries crossfade, equal power (Spec 8 default: 10 ms). A segment's own `fade`
+        (format 2, X2 handles) wins over this. */
     double compCrossfadeMs = 10.0;
     /** Export (Spec 12): "Mix only" leaves out the master's own inserts. */
     bool masterInserts = true;
     /** Export (Spec 12): renders straight through, whatever the song's loop says. */
     bool ignoreLoop = false;
+    /** Listen (Spec 8): vocal track id -> the take it plays whole instead of its comp. */
+    std::map<juce::String, juce::String> listenTakes;
 };
 
 /** Message thread. Reads the song; never changes it. */

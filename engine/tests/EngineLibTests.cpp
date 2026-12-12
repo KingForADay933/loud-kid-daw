@@ -338,6 +338,36 @@ void testCompPlayback()
     // At the boundary both takes are heard, each at -3 dB (equal power).
     const float both = take1At (20000) * fadeGain ((float) (240 - 1 - 0) / 480.0f, 1.0f) + take2At (20000) * fadeGain (240.0f / 480.0f, 1.0f);
     expect (std::abs (rig.left[20000] - both) < 1e-3f, "boundary sample is a crossfade of both takes");
+
+    auto replay = [&]
+    {
+        rig.engine.stop();
+        rig.run (1);
+        rig.engine.locate (0);
+        rig.rebuild();
+        rig.run (1);
+        rig.left.clear();
+        rig.engine.play();
+        rig.run (450);
+    };
+
+    section ("Playback: a comp boundary's own crossfade length (format 2, X2 handles)");
+    rig.ed->setCompFade (vox, 1, 0);
+    replay();
+    expect (std::abs (rig.left[19999] - take1At (19999)) < 1e-6f && std::abs (rig.left[20000] - take2At (20000)) < 1e-6f,
+            "fade 0 at the first boundary: a hard cut");
+    expect (std::abs (rig.left[30000] - take1At (30000)) > 1e-6f || std::abs (rig.left[30000] - take2At (30000)) > 1e-6f,
+            "the other boundary keeps the 10 ms default");
+
+    section ("Playback: Listen plays one whole take instead of the comp (Spec 8)");
+    rig.engine.setListenTake (vox, takes2[0]);
+    replay();
+    expect (rig.left[15000] == 0.0f && rig.left[40000] == 0.0f, "outside the take: silence, the comp is not heard");
+    expect (std::abs (rig.left[25000] - take2At (25000)) < 1e-6f, "inside the take: the take");
+    rig.engine.setListenTake (vox, {});
+    replay();
+    expect (std::abs (rig.left[40000] - take1At (40000)) < 1e-6f, "Listen off: the comp again");
+    juce::ignoreUnused (takes1);
 }
 
 void testLoop()
