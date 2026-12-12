@@ -80,15 +80,71 @@ void EngineTransport::play()
 
 void EngineTransport::stop() { engine.stop(); }
 
-void EngineTransport::record()
+void EngineTransport::record() { recordRange (std::nullopt); }
+
+void EngineTransport::recordRange (std::optional<std::pair<juce::int64, juce::int64>> range)
 {
     if (song != nullptr && (songFolder == nullptr || songFolder() == juce::File()))
     {
         if (onProblem) onProblem ("Save the song first: recordings are written into the song's folder.");
         return;
     }
-    auto r = engine.record();
+    std::optional<engine::Engine::RecordRange> sel;
+    if (range && range->second > range->first) sel = engine::Engine::RecordRange { range->first, range->second };
+    auto r = engine.record (sel);
     if (r.failed() && onProblem) onProblem (r.getErrorMessage());
+}
+
+juce::StringArray EngineTransport::getInputChannelNames() const
+{
+    if (auto* d = const_cast<engine::DeviceHost&> (device).manager().getCurrentAudioDevice())
+        return d->getInputChannelNames();
+    return {};
+}
+
+int EngineTransport::getNumOutputPairs() const
+{
+    if (auto* d = const_cast<engine::DeviceHost&> (device).manager().getCurrentAudioDevice())
+        return juce::jmax (1, d->getOutputChannelNames().size() / 2);
+    return 1;
+}
+
+juce::Array<int> EngineTransport::getBufferSizes() const
+{
+    if (auto* d = const_cast<engine::DeviceHost&> (device).manager().getCurrentAudioDevice())
+        return d->getAvailableBufferSizes();
+    return {};
+}
+
+int EngineTransport::getBufferSize() const
+{
+    if (auto* d = const_cast<engine::DeviceHost&> (device).manager().getCurrentAudioDevice())
+        return d->getCurrentBufferSizeSamples();
+    return 0;
+}
+
+void EngineTransport::setBufferSize (int samples)
+{
+    auto& dm = device.manager();
+    auto setup = dm.getAudioDeviceSetup();
+    if (setup.bufferSize == samples) return;
+    setup.bufferSize = samples;
+    const auto err = dm.setAudioDeviceSetup (setup, true);
+    if (err.isNotEmpty() && onProblem) onProblem ("The buffer size could not be changed: " + err);
+    cachedStatus.clear();
+    saveDeviceSettings();
+}
+
+double EngineTransport::getDeviceSampleRate() const
+{
+    if (auto* d = const_cast<engine::DeviceHost&> (device).manager().getCurrentAudioDevice())
+        return d->getCurrentSampleRate();
+    return 0.0;
+}
+
+double EngineTransport::getRoundTripMs() const
+{
+    return const_cast<engine::DeviceHost&> (device).status().running ? engine.liveLatencyMs() : 0.0;
 }
 
 void EngineTransport::setCurrentPattern (const juce::String& trackId, const juce::String& patternId)

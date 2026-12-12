@@ -15,7 +15,7 @@ struct MigrationStep
     std::function<juce::Result (juce::var& root)> apply;
 };
 
-/** Every step Campus ships, in order. Empty while the format is at version 1.
+/** Every step Campus ships, in order. 
     Each step must come with a fixture file of the old version in model/tests/fixtures,
     kept in the repo forever. */
 const std::vector<MigrationStep>& shippedMigrations();

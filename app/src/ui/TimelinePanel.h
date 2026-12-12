@@ -32,7 +32,7 @@ public:
 
 private:
     TimelineState& state;
-    enum class Mode { none, playhead, loop, loopStart, loopEnd } mode = Mode::none;
+    enum class Mode { none, playhead, loop, loopStart, loopEnd, punch, punchStart, punchEnd } mode = Mode::none;
     juce::int64 anchor = 0;
 };
 
@@ -53,10 +53,21 @@ public:
     static constexpr int addRowHeight = 36;
 
 private:
-    struct Buttons { juce::Rectangle<int> arm, mute, solo, fold; };
+    struct Buttons { juce::Rectangle<int> arm, mute, solo, fold, monitor, input, takesFold, filter; };
     Buttons buttonsFor (const TimelineRow&, int y) const;
+    /** A take lane's header (Spec 8): colour swatch, name, 1-5 stars, Listen. */
+    struct TakeParts { juce::Rectangle<int> swatch, name, listen; std::array<juce::Rectangle<int>, 5> stars; };
+    TakeParts takePartsFor (const TakeLaneRow&, int y) const;
+    void paintTakeLane (juce::Graphics&, const TimelineRow&, const TakeLaneRow&);
+    bool takeLaneMouseDown (const juce::MouseEvent&, const TimelineRow&, const TakeLaneRow&);
+    void renameTake (const juce::String& trackId, const juce::String& takeId, int y);
+    void showTakeMenu (const juce::String& trackId, const juce::String& takeId, int y);
     juce::Rectangle<int> addButtonArea() const;
     void renameTrack (const TimelineRow&, int y);
+public:
+    /** Asks the window to reveal a take's file (Explorer). */
+    std::function<void (const juce::String& audioId)> onRevealAudio;
+private:
 
     TimelineState& state;
     juce::String resizing;

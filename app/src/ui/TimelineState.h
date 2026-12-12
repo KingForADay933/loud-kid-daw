@@ -6,6 +6,7 @@
 #include "TimelineEdits.h"
 #include "Tools.h"
 #include "Transport.h"
+#include "VocalLogic.h"
 #include <map>
 #include <set>
 
@@ -13,14 +14,32 @@ namespace campus
 {
 enum class FollowMode { page, smooth };
 
-/** One row of the timeline: a track with lanes, or a group header. */
+/** A vocal track's take lane, under its comp row (Spec 8). */
+struct TakeLaneRow
+{
+    juce::String takeId;
+    int y = 0, height = 0; // content coordinates
+};
+
+/** One row of the timeline: a track with lanes, or a group header. A vocal track's row also
+    holds its take lanes under the main (comp) lane: `height` covers them all, `mainHeight` is
+    the clip and comp lane alone. */
 struct TimelineRow
 {
     Track track;
     juce::String laneId;   // empty for group headers
     int y = 0, height = 0; // in content coordinates (before vertical scroll)
+    int mainHeight = 0;
     int depth = 0;         // 1 for tracks folded under a group
     bool isGroup = false;
+    std::vector<TakeLaneRow> takeLanes;
+    bool hasTakes = false; // has takes, whether or not the lanes are folded or filtered
+    const TakeLaneRow* takeLaneAt (int contentY) const
+    {
+        for (auto& l : takeLanes)
+            if (contentY >= l.y && contentY < l.y + l.height) return &l;
+        return nullptr;
+    }
 };
 
 class TimelineState
@@ -49,12 +68,40 @@ public:
 
     // ---- Rows ---------------------------------------------------------------------------
     static constexpr int defaultTrackHeight = 70, minTrackHeight = 34, maxTrackHeight = 300, groupHeight = 30;
+    static constexpr int takeLaneHeight = 38;
     std::map<juce::String, int> trackHeights;
     std::set<juce::String> foldedGroups;
     std::vector<TimelineRow> layoutRows() const;
     int contentHeight() const;
     /** Row under a content-space y, or nullptr. */
     const TimelineRow* rowAt (const std::vector<TimelineRow>&, int contentY) const;
+
+    // ---- Take lanes and comping (Spec 8) ---------------------------------------------------
+    /** Vocal tracks whose take lanes are folded away (the arrow on the header). */
+    std::set<juce::String> foldedTakes;
+    std::map<juce::String, vocal::RatingFilter> takeFilters;
+    vocal::RatingFilter filterFor (const juce::String& trackId) const
+    {
+        auto it = takeFilters.find (trackId);
+        return it != takeFilters.end() ? it->second : vocal::RatingFilter::all;
+    }
+    /** The take keys 1 to 5 rate, and the comp segment Up / Down move. */
+    juce::String selectedTakeTrack, selectedTake;
+    int selectedCompSegment = -1;     // on selectedTakeTrack
+    /** Listen: track id -> the take it plays instead of its comp. */
+    std::map<juce::String, juce::String> listening;
+    void setListen (const juce::String& trackId, const juce::String& takeId)
+    {
+        if (takeId.isEmpty()) listening.erase (trackId); else listening[trackId] = takeId;
+        transport.setListenTake (trackId, takeId);
+    }
+
+    // ---- Recording controls (Spec 8) -------------------------------------------------------
+    vocal::RollSettings roll;
+    bool loopRecord = false;
+    /** Opens the "Add vocal booth" panel (the window sets it). */
+    std::function<void()> onAddVocalBooth;
+    void pushRecordSettings() { transport.setPrePostRoll (roll.pre(), roll.post()); transport.setLoopRecord (loopRecord); }
 
     // ---- Selection ----------------------------------------------------------------------
     std::set<juce::String> selectedClips;

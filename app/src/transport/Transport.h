@@ -15,6 +15,7 @@
 //     the window calls setPositionSamples() after stop() when that setting is on.
 #pragma once
 #include "SongDocument.h"
+#include <optional>
 
 namespace campus
 {
@@ -39,6 +40,33 @@ public:
     /** Ctrl+Space (Spec 8, R1). The engine decides which tracks record (armed ones). */
     virtual void record() = 0;
     virtual bool isRecording() const = 0;
+    /** Record with a range (selection or punch markers, samples): pre-roll, punch over it,
+        post-roll (Spec 4). Without one, the same as record(). */
+    virtual void recordRange (std::optional<std::pair<juce::int64, juce::int64>> rangeSamples) { juce::ignoreUnused (rangeSamples); record(); }
+    /** Pre- and post-roll lengths from the transport bar (0 = off; Ctrl+K). */
+    virtual void setPrePostRoll (double /*preBars*/, double /*postBars*/) {}
+    /** Alt+L: each loop cycle becomes a take (Spec 4). */
+    virtual void setLoopRecord (bool) {}
+    /** Ctrl+Period: stops and keeps the pass as an unused take (Spec 8). */
+    virtual void discardPass() {}
+    /** True while a QuickPunch is punched in (Spec 8, R2). */
+    virtual bool isPunchedIn() const { return false; }
+
+    /** Listen (Spec 8): a vocal track plays one take whole instead of its comp; empty = comp. */
+    virtual void setListenTake (const juce::String& /*trackId*/, const juce::String& /*takeId*/) {}
+
+    // ---- The audio device, as the vocal booth panel needs it (Spec 8) ----------------------
+    /** Physical input channel names (the Mic input menu). */
+    virtual juce::StringArray getInputChannelNames() const { return { "Input 1", "Input 2" }; }
+    /** Output pairs: 1 on a Scarlett 2i2 (no separate headphone send, Spec 8). */
+    virtual int getNumOutputPairs() const { return 1; }
+    virtual juce::Array<int> getBufferSizes() const { return { 32, 64, 128, 256, 512, 1024 }; }
+    virtual int getBufferSize() const { return 128; }
+    /** Changes the device setting for the whole app (Spec 8: Buffer size lives in the booth panel). */
+    virtual void setBufferSize (int) {}
+    virtual double getDeviceSampleRate() const { return 48000.0; }
+    /** The round trip the singer hears, ms; 0 when there is no device. */
+    virtual double getRoundTripMs() const { return 0.0; }
 
     virtual juce::int64 getPositionSamples() const = 0;
     virtual void setPositionSamples (juce::int64 position) = 0;

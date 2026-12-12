@@ -28,11 +28,19 @@ TopBar::TopBar (TimelineState& s) : state (s)
     help (keyButton, "Song key. Click to pick one.");
     help (stayButton, "Stay where stopped: Space stops without going back to where playback started. N");
     help (snapButton, "Snap to the grid. The grid follows zoom, from bars down to 1/16. Hold Alt to drag without snap.");
-    help (boothButton, "Add a vocal track with VStrip ready to record (Spec 8). The full booth panel comes with recording.");
+    help (boothButton, "Add vocal booth: a vocal track with VStrip, the mic input, monitoring and buffer size in one step (Spec 8). Ctrl+Shift+B");
+    help (rollButton, "Pre-roll | post-roll in bars for selection and punch recording. Click to choose; Ctrl+K turns both off and on.");
+    help (punchButton, "Punch markers: Ctrl+Space records between the pink flags in the ruler (Shift-drag there to set them). Ctrl+Shift+P");
+    help (loopRecButton, "Loop record: with the loop on, each cycle becomes a take; the last full one wins the comp. Alt+L");
+    help (clickButton, "Metronome: plays in playback and recording when on, never recorded. Numpad 7");
 
     stopButton.onClick = [this] { if (state.getTransport().isPlaying()) state.togglePlay(); else state.setPlayheadTick (0); };
     playButton.onClick = [this] { state.togglePlay(); };
-    recordButton.onClick = [this] { state.playStartedAt = state.getTransport().getPositionSamples(); state.getTransport().record(); state.changed(); };
+    recordButton.onClick = [this] { if (onCommand) onCommand (Command::record); };
+    rollButton.onClick = [this] { pickRoll(); };
+    punchButton.onClick = [this] { if (onCommand) onCommand (Command::togglePunch); };
+    loopRecButton.onClick = [this] { if (onCommand) onCommand (Command::toggleLoopRecord); };
+    clickButton.onClick = [this] { if (onCommand) onCommand (Command::toggleMetronome); };
     loopButton.onClick = [this]
     {
         auto loop = state.getDocument().getTree().getChildWithName (NodeType::Loop);
@@ -52,7 +60,8 @@ TopBar::TopBar (TimelineState& s) : state (s)
     help (mixerButton, "Show or hide the mixer (F9): strips, inserts, sends and routing (Spec 10).");
 
     for (auto* b : { &stopButton, &playButton, &recordButton, &loopButton, &patternButton, &songButton, &tempoButton,
-                     &keyButton, &stayButton, &snapButton, &mixerButton, &boothButton })
+                     &keyButton, &stayButton, &snapButton, &mixerButton, &boothButton,
+                     &rollButton, &punchButton, &loopRecButton, &clickButton })
     {
         b->setWantsKeyboardFocus (false);
         addAndMakeVisible (b);
@@ -65,7 +74,6 @@ void TopBar::refresh()
     auto song = state.getDocument().getSong();
     auto& t = state.getTransport();
     playButton.setToggleState (t.isPlaying() && ! t.isRecording(), juce::dontSendNotification);
-    recordButton.setToggleState (t.isRecording(), juce::dontSendNotification);
     auto loop = state.getDocument().getTree().getChildWithName (NodeType::Loop);
     loopButton.setToggleState (loop.isValid() && (bool) loop[P::enabled], juce::dontSendNotification);
     const bool songMode = song.getPlayMode() == PlayMode::song;
@@ -79,6 +87,18 @@ void TopBar::refresh()
     snapButton.setFilledWhenOn (false);
     stayButton.setFilledWhenOn (false);
     snapButton.setButtonText ("Snap " + gridName (state.gridTicks(), state.map().ticksPerBar()));
+    auto barsText = [] (double b) { return juce::String (b, juce::approximatelyEqual (b, std::floor (b)) ? 0 : 1); };
+    rollButton.setButtonText ("Roll " + barsText (state.roll.prerollBars) + "|" + barsText (state.roll.postrollBars));
+    rollButton.setToggleState (state.roll.enabled, juce::dontSendNotification);
+    rollButton.setFilledWhenOn (false);
+    auto punch = state.getDocument().getTree().getChildWithName (NodeType::Punch);
+    punchButton.setToggleState (punch.isValid() && (bool) punch[P::enabled], juce::dontSendNotification);
+    loopRecButton.setToggleState (state.loopRecord, juce::dontSendNotification);
+    clickButton.setToggleState (t.getMetronome(), juce::dontSendNotification);
+    clickButton.setFilledWhenOn (false);
+    // While punched in, the record button blinks pink (QuickPunch, R2).
+    recordButton.setToggleState (t.isRecording() && (t.isPunchedIn() || (juce::Time::getMillisecondCounter() / 400) % 2 == 0),
+                                 juce::dontSendNotification);
     resized();
     repaint (lcdArea);
     repaint (statusArea);
@@ -103,6 +123,7 @@ void TopBar::paint (juce::Graphics& g)
     g.setColour (Pal::outline());
     g.fillRect (stopButton.getX() - 8, 14, 1, 28);
     g.fillRect (stayButton.getX() - 8, 14, 1, 28);
+    g.fillRect (rollButton.getX() - 8, 14, 1, 28);
 
     // position display
     g.setColour (juce::Colours::black);
@@ -144,14 +165,19 @@ void TopBar::resized()
     place (tempoButton, tempoButton.idealWidth(), 30);
     place (keyButton, keyButton.idealWidth(), 30, 14);
     place (stayButton, stayButton.idealWidth(), 30);
-    place (snapButton, snapButton.idealWidth(), 30);
+    place (snapButton, snapButton.idealWidth(), 30, 14);
+    place (rollButton, rollButton.idealWidth(), 30);
+    place (punchButton, punchButton.idealWidth(), 30);
+    place (loopRecButton, loopRecButton.idealWidth(), 30);
+    place (clickButton, clickButton.idealWidth(), 30);
 
     auto right = r;
     boothButton.setBounds (right.removeFromRight (boothButton.idealWidth()).withSizeKeepingCentre (boothButton.idealWidth(), 34));
     right.removeFromRight (10);
     mixerButton.setBounds (right.removeFromRight (mixerButton.idealWidth()).withSizeKeepingCentre (mixerButton.idealWidth(), 30));
     right.removeFromRight (10);
-    statusArea = right.removeFromRight (juce::jmin (150, right.getWidth())).withSizeKeepingCentre (juce::jmin (150, right.getWidth()), 34);
+    const int statusW = juce::jmax (0, juce::jmin (150, right.getWidth()));
+    statusArea = right.removeFromRight (statusW).withSizeKeepingCentre (statusW, 34);
 }
 
 void TopBar::editTempo()
@@ -178,6 +204,32 @@ void TopBar::editTempo()
     tempoEditor->onReturnKey = [finish] { finish (true); };
     tempoEditor->onEscapeKey = [finish] { finish (false); };
     tempoEditor->onFocusLost = [finish] { finish (true); };
+}
+
+void TopBar::pickRoll()
+{
+    juce::PopupMenu m, pre, post;
+    const double choices[] { 0, 0.5, 1, 2, 4 };
+    for (int i = 0; i < 5; ++i)
+    {
+        const auto label = choices[i] == 0 ? juce::String ("None") : juce::String (choices[i], choices[i] < 1 ? 1 : 0) + (choices[i] == 1 ? " bar" : " bars");
+        pre.addItem (10 + i, label, true, juce::approximatelyEqual (state.roll.prerollBars, choices[i]));
+        post.addItem (20 + i, label, true, juce::approximatelyEqual (state.roll.postrollBars, choices[i]));
+    }
+    m.addItem (1, "Pre- and post-roll on", true, state.roll.enabled);
+    m.addSeparator();
+    m.addSubMenu ("Pre-roll", pre);
+    m.addSubMenu ("Post-roll", post);
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (rollButton), [this, choices] (int id)
+    {
+        if (id == 1) { if (onCommand) onCommand (Command::togglePrePostRoll); return; }
+        if (id >= 10 && id < 15) state.roll.prerollBars = choices[id - 10];
+        else if (id >= 20 && id < 25) state.roll.postrollBars = choices[id - 20];
+        else return;
+        state.roll.enabled = true;
+        state.pushRecordSettings();
+        state.changed();
+    });
 }
 
 void TopBar::pickKey()

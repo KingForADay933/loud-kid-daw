@@ -39,6 +39,7 @@ juce::File writeWav (const juce::File& file, double seconds, int kind)
         buf.setSample (0, i, v);
     }
     file.deleteFile();
+    file.getParentDirectory().createDirectory();
     juce::WavAudioFormat wav;
     std::unique_ptr<juce::OutputStream> out (file.createOutputStream());
     if (out == nullptr) return {};
@@ -109,6 +110,39 @@ juce::File writeDemoSong (const juce::File& parent)
     auto a1 = tl.placeClip (adlibLane, vocalId, bar * 8);
     tl.trimEnd (a1, bar * 10);
     tl.setFadeLength (a1, false, ticksPerQuarter * 3);
+
+    // Hook Vox: three recorded passes over the hook, rated and swipe-comped (Spec 8), so the take
+    // lanes have something to show. The files are written where recordings land (Audio/).
+    if (auto* folder = session.getFolder())
+    {
+        const auto hook = ed.addVocalBooth ("Hook Vox", "in1", false, false);
+        ed.setArmed (hook, false);
+        const auto from = map.ticksToSamples (bar * 4), to = map.ticksToSamples (bar * 8);
+        const auto pre = map.ticksToSamples (bar);
+        juce::StringArray takes;
+        for (int pass = 1; pass <= 3; ++pass)
+        {
+            int passNo = 0;
+            const auto passId = ed.allocatePass (&passNo);
+            auto file = writeWav (folder->newTakeFile ("Hook Vox", passNo, 1), (double) (to - from + pre * 2) / 48000.0, 1 + pass);
+            if (file == juce::File()) break;
+            RecordedFile rf { folder->relativePathOf (file), SongFolder::hashFile (file), 1, to - from + pre * 2 };
+            // Pass 2 was a punch over bars 6-7 only.
+            const auto start = pass == 2 ? map.ticksToSamples (bar * 6) : from;
+            const auto end = pass == 2 ? map.ticksToSamples (bar * 7) : to;
+            takes.add (ed.recordPass (hook, rf, { { start, pre + (start - from), end - start } }, passId)[0]);
+        }
+        if (takes.size() == 3)
+        {
+            ed.rateTake (takes[0], 4);
+            ed.rateTake (takes[1], 5);
+            ed.rateTake (takes[2], 3);
+            ed.swipeComp (hook, from, map.ticksToSamples (bar * 5) - from, takes[0]);          // bar 5 from T1
+            ed.swipeComp (hook, map.ticksToSamples (bar * 7 + ticksPerQuarter * 2),
+                          map.ticksToSamples (bar * 8) - map.ticksToSamples (bar * 7 + ticksPerQuarter * 2), takes[0]);
+            ed.renameTake (takes[1], "Punch");
+        }
+    }
 
     ed.addMarker (0, "Intro");
     ed.addMarker (bar * 4, "Hook");

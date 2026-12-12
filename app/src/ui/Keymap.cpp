@@ -16,6 +16,13 @@ std::vector<KeyBinding> makeKeymap()
     return {
         { Command::playStop,         "Play / stop",              "Space",            "FL Studio / Pro Tools", { key (K::spaceKey) } },
         { Command::record,           "Record",                   "Ctrl+Space, F12, numpad 3", "Pro Tools", { key (K::spaceKey, ctrl), key (K::F12Key), key (K::numberPad3) } },
+        { Command::discardPass,      "Stop and discard the pass", "Ctrl+Period",     "Pro Tools", { key ('.', ctrl) } },
+        { Command::togglePrePostRoll, "Pre- and post-roll on / off", "Ctrl+K",       "Pro Tools", { key ('K', ctrl) } },
+        { Command::toggleLoopRecord, "Loop record on / off",     "Alt+L",            "Pro Tools", { key ('L', alt) } },
+        { Command::togglePunch,      "Punch markers on / off",   "Ctrl+Shift+P",     "Campus", { key ('P', ctrl | shift) } },
+        { Command::addVocalBooth,    "Add vocal booth...",       "Ctrl+Shift+B",     "Campus", { key ('B', ctrl | shift) } },
+        { Command::compTakeUp,       "Comp: take above",         "Up",               "Campus", { key (K::upKey) } },
+        { Command::compTakeDown,     "Comp: take below",         "Down",             "Campus", { key (K::downKey) } },
         { Command::toggleMetronome,  "Metronome",                "Numpad 7",         "Pro Tools", { key (K::numberPad7) } },
         { Command::audioSettings,    "Audio settings...",        "",                 "Campus", {} },
         { Command::stayWhereStopped, "Stay where stopped",       "N",                "Campus", { key ('N') } },

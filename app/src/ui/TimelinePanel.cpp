@@ -115,7 +115,7 @@ void TimelineToolbar::resized()
 
 Ruler::Ruler (TimelineState& s) : state (s)
 {
-    help (*this, "Ruler: click to move the playhead. Drag in the top half to set the loop range. Markers: M adds one; numpad period, number, period jumps to it.");
+    help (*this, "Ruler: click to move the playhead. Top half: drag the loop range. Bottom half: drag a pink punch flag, or Shift-drag new punch markers. M adds a marker.");
 }
 
 void Ruler::paint (juce::Graphics& g)
@@ -162,6 +162,24 @@ void Ruler::paint (juce::Graphics& g)
                 g.fillRect ((int) view.tickToX ((double) t), h / 2 - 3, 1, 5);
             }
 
+    // Punch markers (bottom half, Spec 8): two pink flags, joined while punch is on.
+    auto punch = state.getDocument().getTree().getChildWithName (NodeType::Punch);
+    if (punch.isValid())
+    {
+        const bool on = punch[P::enabled];
+        const float x0 = (float) view.tickToX ((double) (juce::int64) punch[P::start]);
+        const float x1 = (float) view.tickToX ((double) (juce::int64) punch[P::end]);
+        const auto c = on ? Pal::pink() : Pal::track();
+        g.setColour (c.withAlpha (on ? 0.35f : 0.6f));
+        g.fillRect (x0, (float) h - 6.0f, x1 - x0, 3.0f);
+        g.setColour (c);
+        juce::Path in, out;
+        in.addTriangle (x0, (float) h / 2, x0, (float) h - 1.0f, x0 + 7.0f, (float) h - 1.0f);
+        out.addTriangle (x1, (float) h / 2, x1, (float) h - 1.0f, x1 - 7.0f, (float) h - 1.0f);
+        g.fillPath (in);
+        g.fillPath (out);
+    }
+
     // Markers (bottom half)
     for (auto mk : state.getDocument().getTree().getChildWithName (P::markers))
     {
@@ -186,9 +204,24 @@ void Ruler::paint (juce::Graphics& g)
     g.fillRect (0, h - 1, getWidth(), 1);
 }
 
+namespace
+{
+/** -1 = the punch-in flag, 1 = the punch-out flag, 0 = neither. */
+int punchFlagAt (TimelineState& state, float x)
+{
+    auto punch = state.getDocument().getTree().getChildWithName (NodeType::Punch);
+    if (! punch.isValid()) return 0;
+    if (std::abs (state.view.tickToX ((double) (juce::int64) punch[P::start]) - x) < 7) return -1;
+    if (std::abs (state.view.tickToX ((double) (juce::int64) punch[P::end]) - x) < 7) return 1;
+    return 0;
+}
+} // namespace
+
 void Ruler::mouseMove (const juce::MouseEvent& e)
 {
-    setMouseCursor (e.y < getHeight() / 2 ? juce::MouseCursor::LeftRightResizeCursor : juce::MouseCursor::NormalCursor);
+    const bool top = e.y < getHeight() / 2;
+    setMouseCursor (top || punchFlagAt (state, e.position.x) != 0 || e.mods.isShiftDown() ? juce::MouseCursor::LeftRightResizeCursor
+                                                                                          : juce::MouseCursor::NormalCursor);
 }
 
 void Ruler::mouseDown (const juce::MouseEvent& e)
@@ -207,6 +240,16 @@ void Ruler::mouseDown (const juce::MouseEvent& e)
             else if (std::abs (e.position.x - x1) < 6) { mode = Mode::loopEnd; anchor = loop[P::start]; }
         }
         state.getDocument().beginGesture ("Loop range");
+        return;
+    }
+    // Punch markers (Spec 8): drag a flag, or Shift-drag a new pair.
+    if (auto flag = punchFlagAt (state, e.position.x); flag != 0 || e.mods.isShiftDown())
+    {
+        auto punch = state.getDocument().getTree().getChildWithName (NodeType::Punch);
+        if (flag < 0) { mode = Mode::punchStart; anchor = punch[P::end]; }
+        else if (flag > 0) { mode = Mode::punchEnd; anchor = punch[P::start]; }
+        else { mode = Mode::punch; anchor = tick; }
+        state.getDocument().beginGesture ("Punch markers");
         return;
     }
     // Ctrl-click a marker: select from it to the next marker (Spec 9).
@@ -239,6 +282,13 @@ void Ruler::mouseDrag (const juce::MouseEvent& e)
     if (mode == Mode::playhead) { state.setPlayheadTick (tick); return; }
     if (mode == Mode::none) return;
     const auto a = juce::jmin (anchor, tick), b = juce::jmax (anchor, tick);
+    if (b > a && (mode == Mode::punch || mode == Mode::punchStart || mode == Mode::punchEnd))
+    {
+        auto punch = state.getDocument().getTree().getChildWithName (NodeType::Punch);
+        const bool enabled = mode == Mode::punch ? true : (punch.isValid() && (bool) punch[P::enabled]);
+        SongEditor (state.getDocument()).setPunch (a, b, enabled);
+        return;
+    }
     if (b > a)
     {
         auto loop = state.getDocument().getTree().getChildWithName (NodeType::Loop);
@@ -249,7 +299,8 @@ void Ruler::mouseDrag (const juce::MouseEvent& e)
 
 void Ruler::mouseUp (const juce::MouseEvent&)
 {
-    if (mode == Mode::loop || mode == Mode::loopStart || mode == Mode::loopEnd)
+    if (mode == Mode::loop || mode == Mode::loopStart || mode == Mode::loopEnd
+        || mode == Mode::punch || mode == Mode::punchStart || mode == Mode::punchEnd)
         state.getDocument().endGesture();
     mode = Mode::none;
 }
@@ -264,7 +315,7 @@ TrackHeaders::TrackHeaders (TimelineState& s) : state (s)
 TrackHeaders::Buttons TrackHeaders::buttonsFor (const TimelineRow& r, int y) const
 {
     Buttons b;
-    const int bx = 12 + r.depth * 12, by = y + r.height - 26;
+    const int bx = 12 + r.depth * 12, by = y + r.mainHeight - 26;
     if (r.isGroup)
     {
         b.fold = { 8 + r.depth * 12, y + 7, 16, 16 };
@@ -280,7 +331,169 @@ TrackHeaders::Buttons TrackHeaders::buttonsFor (const TimelineRow& r, int y) con
     }
     b.mute = { x, by, 22, 20 };
     b.solo = { x + 26, by, 22, 20 };
+    if (r.track.getType() == TrackType::vocal)
+    {
+        // Spec 8 track header: monitor and input beside arm; the take-lane arrow and Show filter.
+        b.monitor = { x + 52, by, 44, 20 };
+        b.input = { x + 100, by, juce::jmax (30, getWidth() - (x + 100) - 8), 20 };
+        if (r.hasTakes)
+        {
+            b.takesFold = { getWidth() - 24, y + 7, 16, 16 };
+            b.filter = { getWidth() - 84, y + 24, 76, 15 };
+        }
+    }
     return b;
+}
+
+TrackHeaders::TakeParts TrackHeaders::takePartsFor (const TakeLaneRow& l, int y) const
+{
+    juce::ignoreUnused (l);
+    TakeParts p;
+    const int cy = y + TimelineState::takeLaneHeight / 2;
+    p.swatch = { 14, cy - 6, 12, 12 };
+    p.name = { 30, cy - 9, 52, 18 };
+    for (int i = 0; i < 5; ++i) p.stars[(size_t) i] = { 84 + i * 13, cy - 7, 13, 14 };
+    p.listen = { getWidth() - 48, cy - 9, 40, 18 };
+    return p;
+}
+
+namespace
+{
+juce::Path starPath (juce::Rectangle<float> r)
+{
+    juce::Path p;
+    p.addStar (r.getCentre(), 5, r.getWidth() * 0.22f, r.getWidth() * 0.48f, -juce::MathConstants<float>::pi * 0.5f + juce::MathConstants<float>::pi);
+    return p;
+}
+
+juce::String monitorLabel (const juce::String& m) { return m == "on" ? "On" : m == "off" ? "Off" : "Auto"; }
+juce::String inputLabel (const juce::String& in)
+{
+    if (in.isEmpty()) return "No input";
+    return "In " + in.fromFirstOccurrenceOf ("in", false, false);
+}
+} // namespace
+
+void TrackHeaders::paintTakeLane (juce::Graphics& g, const TimelineRow& r, const TakeLaneRow& l)
+{
+    const int y = l.y - state.verticalScroll;
+    auto take = Take (state.getDocument().getSong().findById (l.takeId));
+    if (! take.isValid()) return;
+    const bool selected = state.selectedTake == l.takeId;
+    g.setColour (selected ? Pal::raised() : Pal::bg().interpolatedWith (Pal::surface(), 0.5f));
+    g.fillRect (3, y, getWidth() - 3, l.height);
+    const auto colour = colourFromHex (take.getColour());
+    auto p = takePartsFor (l, y);
+    g.setColour (colour);
+    g.fillRoundedRectangle (p.swatch.toFloat(), 3.0f);
+    g.setColour (Pal::text());
+    g.setFont (lkc::Fonts::body (12.0f, true));
+    g.drawText (vocal::takeName (r.track, take), p.name, juce::Justification::centredLeft, true);
+    for (int i = 0; i < 5; ++i)
+    {
+        const bool on = take.getRating() > i;
+        g.setColour (on ? Pal::yellow() : Pal::outline());
+        g.fillPath (starPath (p.stars[(size_t) i].toFloat()));
+    }
+    const bool listening = state.listening.count (r.track.getId()) > 0 && state.listening.at (r.track.getId()) == l.takeId;
+    g.setColour (listening ? colour : Pal::raised());
+    g.fillRoundedRectangle (p.listen.toFloat(), 4.0f);
+    g.setColour (listening ? colour : Pal::outline());
+    g.drawRoundedRectangle (p.listen.toFloat().reduced (0.5f), 4.0f, 1.0f);
+    g.setColour (listening ? Pal::ink() : Pal::text());
+    g.setFont (lkc::Fonts::body (10.0f, true));
+    g.drawText ("Listen", p.listen, juce::Justification::centred);
+    g.setColour (Pal::outline().withAlpha (0.6f));
+    g.fillRect (14, y + l.height - 1, getWidth() - 14, 1);
+}
+
+bool TrackHeaders::takeLaneMouseDown (const juce::MouseEvent& e, const TimelineRow& r, const TakeLaneRow& l)
+{
+    const int y = l.y - state.verticalScroll;
+    auto take = Take (state.getDocument().getSong().findById (l.takeId));
+    if (! take.isValid()) return false;
+    SongEditor ed (state.getDocument());
+    const auto trackId = r.track.getId();
+    state.selectedTakeTrack = trackId;
+    state.selectedTake = l.takeId;
+    if (e.mods.isPopupMenu()) { showTakeMenu (trackId, l.takeId, y); state.changed(); return true; }
+    auto p = takePartsFor (l, y);
+    const auto pos = e.getPosition();
+    for (int i = 0; i < 5; ++i)
+        if (p.stars[(size_t) i].contains (pos))
+        {
+            // Click a star; the same star again clears the rating (Spec 8).
+            ed.rateTake (l.takeId, take.getRating() == i + 1 ? 0 : i + 1);
+            return true;
+        }
+    if (p.listen.contains (pos))
+    {
+        const bool on = state.listening.count (trackId) > 0 && state.listening[trackId] == l.takeId;
+        state.setListen (trackId, on ? juce::String() : l.takeId);
+        state.transientMessage = on ? "Listen off: the track plays its comp again."
+                                    : "Listening to " + vocal::takeName (r.track, take) + " instead of the comp. Click Listen again to go back.";
+        state.changed();
+        return true;
+    }
+    if (p.swatch.contains (pos)) { showTakeMenu (trackId, l.takeId, y); state.changed(); return true; }
+    state.transientMessage = "Take " + vocal::takeName (r.track, take) + " selected: press 1 to 5 to rate it, double-click its name to rename.";
+    state.changed();
+    return true;
+}
+
+void TrackHeaders::renameTake (const juce::String& trackId, const juce::String& takeId, int y)
+{
+    auto track = state.getDocument().getSong().findTrack (trackId);
+    auto take = Take (state.getDocument().getSong().findById (takeId));
+    if (! take.isValid()) return;
+    nameEditor = std::make_unique<juce::TextEditor>();
+    nameEditor->setFont (lkc::Fonts::body (12.0f, true));
+    nameEditor->setText (vocal::takeName (track, take), false);
+    nameEditor->setBounds (28, y + 8, 110, 22);
+    addAndMakeVisible (*nameEditor);
+    nameEditor->selectAll();
+    nameEditor->grabKeyboardFocus();
+    auto finish = [this, takeId] (bool commit)
+    {
+        if (nameEditor == nullptr) return;
+        const auto text = nameEditor->getText().trim();
+        if (commit) SongEditor (state.getDocument()).renameTake (takeId, text);
+        juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<TrackHeaders> (this)] { if (sp) sp->nameEditor.reset(); });
+    };
+    nameEditor->onReturnKey = [finish] { finish (true); };
+    nameEditor->onEscapeKey = [finish] { finish (false); };
+    nameEditor->onFocusLost = [finish] { finish (true); };
+}
+
+void TrackHeaders::showTakeMenu (const juce::String& trackId, const juce::String& takeId, int y)
+{
+    juce::PopupMenu m, colours;
+    m.addItem (1, "Rename");
+    const juce::StringArray names { "Yellow", "Pink", "Violet", "Tangerine" };
+    for (int i = 0; i < Colours::accents.size(); ++i)
+        colours.addItem (10 + i, names[i]);
+    m.addSubMenu ("Colour", colours);
+    m.addItem (2, "Rate...", false);
+    m.addSeparator();
+    m.addItem (3, "Delete take (its comp ranges go silent)");
+    m.addItem (4, "Reveal the file");
+    m.showMenuAsync (juce::PopupMenu::Options(), [this, trackId, takeId, y] (int choice)
+    {
+        SongEditor ed (state.getDocument());
+        auto take = Take (state.getDocument().getSong().findById (takeId));
+        if (! take.isValid()) return;
+        if (choice == 1) renameTake (trackId, takeId, y);
+        if (choice >= 10 && choice < 10 + Colours::accents.size()) ed.setTakeColour (takeId, Colours::accents[choice - 10]);
+        if (choice == 3)
+        {
+            if (state.listening.count (trackId) > 0 && state.listening[trackId] == takeId) state.setListen (trackId, {});
+            ed.deleteTake (takeId);
+            state.selectedTake.clear();
+            state.transientMessage = "Take deleted (Ctrl+Z brings it back). Its file stays in the song folder.";
+        }
+        if (choice == 4 && onRevealAudio) onRevealAudio (take.getAudioId());
+        state.changed();
+    });
 }
 
 juce::Rectangle<int> TrackHeaders::addButtonArea() const
@@ -305,6 +518,7 @@ void TrackHeaders::paint (juce::Graphics& g)
         const auto colour = colourFromHex (r.track.getColour());
         g.setColour (colour);
         g.fillRect (0, y, 3, r.height - 1);
+        for (auto& lane : r.takeLanes) paintTakeLane (g, r, lane);
 
         const int x = 12 + r.depth * 12 + (r.isGroup ? 18 : 0);
         g.setColour (colour);
@@ -312,17 +526,18 @@ void TrackHeaders::paint (juce::Graphics& g)
         g.setColour (Pal::text());
         g.setFont (lkc::Fonts::body (13.0f, true));
         g.drawText (r.track.getName(), x + 16, y + 5, getWidth() - x - 24, 20, juce::Justification::centredLeft, true);
-        if (! r.isGroup && r.height >= 50)
+        auto b = buttonsFor (r, y);
+        if (! r.isGroup && r.mainHeight >= 50)
         {
             g.setColour (Pal::muted());
             g.setFont (lkc::Fonts::body (11.0f));
-            g.drawText (trackSubtitle (r.track), x, y + 24, getWidth() - x - 10, 14, juce::Justification::centredLeft, true);
+            const int right = b.filter.isEmpty() ? getWidth() - 10 : b.filter.getX() - 4;
+            g.drawText (trackSubtitle (r.track), x, y + 24, right - x, 14, juce::Justification::centredLeft, true);
         }
 
-        auto b = buttonsFor (r, y);
         auto drawButton = [&] (juce::Rectangle<int> area, const char* text, bool on, juce::Colour onColour)
         {
-            if (area.isEmpty() || (! r.isGroup && r.height < 46)) return;
+            if (area.isEmpty() || (! r.isGroup && r.mainHeight < 46)) return;
             g.setColour (on ? onColour : Pal::raised());
             g.fillRoundedRectangle (area.toFloat(), 4.0f);
             g.setColour (on ? onColour : Pal::outline());
@@ -334,6 +549,28 @@ void TrackHeaders::paint (juce::Graphics& g)
         drawButton (b.arm, "R", r.track.isArmed(), Pal::pink());
         drawButton (b.mute, "M", r.track.isMuted(), Pal::tangerine());
         drawButton (b.solo, "S", r.track.isSoloed(), Pal::yellow());
+        if (! b.monitor.isEmpty() && r.mainHeight >= 46)
+        {
+            const auto mon = r.track.state[P::monitor].toString();
+            drawButton (b.monitor, ("Mon " + monitorLabel (mon)).toRawUTF8(), mon == "on", Pal::violet());
+            drawButton (b.input, inputLabel (r.track.state[P::input].toString()).toRawUTF8(), false, Pal::violet());
+        }
+        if (! b.takesFold.isEmpty())
+        {
+            juce::Path arrow;
+            const bool folded = state.foldedTakes.count (r.track.getId()) > 0;
+            auto fa = b.takesFold.toFloat().reduced (4);
+            if (folded) arrow.addTriangle (fa.getX(), fa.getY(), fa.getX(), fa.getBottom(), fa.getRight(), fa.getCentreY());
+            else arrow.addTriangle (fa.getX(), fa.getY(), fa.getRight(), fa.getY(), fa.getCentreX(), fa.getBottom());
+            g.setColour (Pal::muted());
+            g.fillPath (arrow);
+            if (r.mainHeight >= 50)
+            {
+                g.setColour (Pal::muted());
+                g.setFont (lkc::Fonts::body (10.0f, true));
+                g.drawText ("Show: " + vocal::filterLabel (state.filterFor (r.track.getId())), b.filter, juce::Justification::centredRight, true);
+            }
+        }
         if (r.isGroup)
         {
             juce::Path arrow;
@@ -345,7 +582,8 @@ void TrackHeaders::paint (juce::Graphics& g)
             g.fillPath (arrow);
         }
         g.setColour (Pal::outline());
-        g.fillRect (0, y + r.height - 1, getWidth(), 1);
+        g.fillRect (0, y + r.mainHeight - 1, getWidth(), 1);
+        if (r.height != r.mainHeight) g.fillRect (0, y + r.height - 1, getWidth(), 1);
     }
 
     auto add = addButtonArea();
@@ -365,7 +603,7 @@ void TrackHeaders::mouseMove (const juce::MouseEvent& e)
 {
     for (auto& r : state.layoutRows())
     {
-        const int bottom = r.y - state.verticalScroll + r.height;
+        const int bottom = r.y - state.verticalScroll + r.mainHeight;
         if (! r.isGroup && std::abs (e.y - bottom) <= 3)
         {
             setMouseCursor (juce::MouseCursor::UpDownResizeCursor);
@@ -382,17 +620,58 @@ void TrackHeaders::mouseDown (const juce::MouseEvent& e)
     for (auto& r : state.layoutRows())
     {
         const int y = r.y - state.verticalScroll;
-        if (! r.isGroup && std::abs (e.y - (y + r.height)) <= 3)
+        if (! r.isGroup && std::abs (e.y - (y + r.mainHeight)) <= 3)
         {
             resizing = r.track.getId();
-            resizeStartHeight = r.height;
+            resizeStartHeight = r.mainHeight;
             resizeStartY = e.y;
             resizeAll = e.mods.isCtrlDown();
             return;
         }
         if (e.y < y || e.y >= y + r.height) continue;
+        if (auto* lane = r.takeLaneAt (e.y + state.verticalScroll))
+            if (takeLaneMouseDown (e, r, *lane)) return;
         auto b = buttonsFor (r, y);
         const auto id = r.track.getId();
+        if (b.takesFold.contains (e.getPosition()))
+        {
+            if (state.foldedTakes.count (id)) state.foldedTakes.erase (id); else state.foldedTakes.insert (id);
+            state.changed();
+            return;
+        }
+        if (b.filter.contains (e.getPosition()))
+        {
+            state.takeFilters[id] = vocal::nextFilter (state.filterFor (id));
+            state.transientMessage = "Show " + vocal::filterLabel (state.takeFilters[id]) + ": hides take lanes from view only. The comp is unchanged.";
+            state.changed();
+            return;
+        }
+        if (b.monitor.contains (e.getPosition()))
+        {
+            juce::PopupMenu m;
+            const auto mon = r.track.state[P::monitor].toString();
+            m.addItem (1, "Auto: hear the input when armed and stopped, or punched in", true, mon == "auto" || mon.isEmpty());
+            m.addItem (2, "On: always hear the input", true, mon == "on");
+            m.addItem (3, "Off: for the interface's direct monitor", true, mon == "off");
+            m.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea (localAreaToGlobal (b.monitor)), [this, id] (int c)
+            {
+                if (c > 0) SongEditor (state.getDocument()).setMonitor (id, c == 1 ? "auto" : c == 2 ? "on" : "off");
+            });
+            return;
+        }
+        if (b.input.contains (e.getPosition()))
+        {
+            juce::StringArray labels;
+            const auto ids = vocal::inputChoices (state.getTransport().getInputChannelNames(), &labels);
+            juce::PopupMenu m;
+            const auto current = r.track.state[P::input].toString();
+            for (int i = 0; i < ids.size(); ++i) m.addItem (i + 1, labels[i], true, ids[i] == current);
+            m.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea (localAreaToGlobal (b.input)), [this, id, ids] (int c)
+            {
+                if (c > 0) SongEditor (state.getDocument()).setInput (id, ids[c - 1]);
+            });
+            return;
+        }
         if (b.arm.contains (e.getPosition())) { editor.setArmed (id, ! r.track.isArmed()); return; }
         if (b.mute.contains (e.getPosition())) { editor.setMute (id, ! r.track.isMuted()); return; }
         if (b.solo.contains (e.getPosition())) { editor.setSolo (id, ! r.track.isSoloed()); return; }
@@ -467,6 +746,12 @@ void TrackHeaders::mouseDoubleClick (const juce::MouseEvent& e)
     for (auto& r : state.layoutRows())
     {
         const int y = r.y - state.verticalScroll;
+        if (auto* lane = r.takeLaneAt (e.y + state.verticalScroll))
+        {
+            const int ly = lane->y - state.verticalScroll;
+            if (takePartsFor (*lane, ly).name.contains (e.getPosition())) renameTake (r.track.getId(), lane->takeId, ly);
+            return;
+        }
         if (e.y >= y && e.y < y + 28) { renameTrack (r, y); return; }
     }
 }
@@ -519,7 +804,7 @@ void TrackHeaders::showAddTrackMenu()
         {
             case 1: made = ed.addTrack (TrackType::instrument, "Instrument " + juce::String (count (TrackType::instrument) + 1)); break;
             case 2: made = ed.addTrack (TrackType::audio, "Audio " + juce::String (count (TrackType::audio) + 1)); break;
-            case 3: made = ed.addVocalBooth ("Vocal " + juce::String (count (TrackType::vocal) + 1), {}, false, false); break;
+            case 3: if (state.onAddVocalBooth) state.onAddVocalBooth(); return;
             case 4: ed.addTrack (TrackType::bus, "Bus", BusKind::plain); state.transientMessage = "Bus added. Buses show in the mixer, not the timeline."; break;
             case 5: ed.addTrack (TrackType::bus, "FX bus", BusKind::fx); state.transientMessage = "FX bus added: every track now has a send to it in the mixer."; break;
             default: return;
