@@ -367,6 +367,35 @@ void testCompPlayback()
     rig.engine.setListenTake (vox, {});
     replay();
     expect (std::abs (rig.left[40000] - take1At (40000)) < 1e-6f, "Listen off: the comp again");
+
+    section ("Playback: take lanes hold clips; moved, gained and split clips play through the comp (format 3)");
+    rig.ed->setCompFade (vox, 1, -1);
+    auto song = rig.doc->getSong();
+    const auto c2 = Take (song.findById (takes2[0])).getClips()[0].getId();
+    // Move take 2's clip 2000 samples later on its own lane: its comp range goes with it.
+    rig.ed->moveClip (c2, 22000);
+    rig.ed->setCompFade (vox, 1, 0);
+    rig.ed->setCompFade (vox, 2, 0);
+    rig.ed->setCompFade (vox, 3, 0);
+    replay();
+    auto take2MovedAt = [&] (int t) { return noise (100000 + 15000 + (t - 22000), 0) * g; };
+    expect (std::abs (rig.left[26000] - take2MovedAt (26000)) < 1e-6f, "the moved clip plays at its new place");
+    expect (std::abs (rig.left[21000]) < 1e-9f, "where it was is now silent (its comp range moved with it)");
+    // Clip gain on a take lane's clip is heard.
+    rig.ed->setClipGain (c2, -6.0);
+    replay();
+    const float g6 = juce::Decibels::decibelsToGain (-6.0f);
+    expect (std::abs (rig.left[26000] - take2MovedAt (26000) * g6) < 1e-6f, "clip gain on a take clip");
+    // Moving take 1's clip onto another lane: the parts heard from take 1 now come from that lane.
+    const auto c1 = Take (song.findById (takes1[0])).getClips()[0].getId();
+    const auto t3 = rig.ed->addTake (vox);
+    rig.ed->moveClip (c1, 10000, t3);
+    for (int i = 1; i < (int) song.findTrack (vox).getComp().size(); ++i) rig.ed->setCompFade (vox, i, 0);
+    replay();
+    expect (std::abs (rig.left[15000] - take1At (15000)) < 1e-6f && std::abs (rig.left[40000] - take1At (40000)) < 1e-6f,
+            "take 1's audio still plays after moving lanes");
+    expect (Take (song.findById (takes1[0])).getClips().empty() && Take (song.findById (t3)).getClips().size() == 1,
+            "the clip sits on the new lane");
     juce::ignoreUnused (takes1);
 }
 

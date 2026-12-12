@@ -92,6 +92,54 @@ int segmentAt (const std::vector<CompSegment>& s, juce::int64 position)
     return -1;
 }
 
+std::vector<CompSegment> insertTime (const std::vector<CompSegment>& in, juce::int64 at, juce::int64 length)
+{
+    if (length <= 0) return in;
+    std::vector<CompSegment> out;
+    for (auto s : in)
+    {
+        if (s.end() <= at) out.push_back (s);
+        else if (s.start >= at) { s.start += length; out.push_back (s); }
+        else
+        {
+            out.push_back ({ s.start, at - s.start, s.take, s.fade });
+            out.push_back ({ at + length, s.end() - at, s.take, -1 });
+        }
+    }
+    return normalise (out);
+}
+
+std::vector<CompSegment> deleteTime (const std::vector<CompSegment>& in, juce::int64 start, juce::int64 end)
+{
+    if (end <= start) return in;
+    const auto len = end - start;
+    std::vector<CompSegment> out;
+    for (auto s : in)
+    {
+        const auto a = s.start, b = s.end();
+        // The parts before and after the deleted range, the after part pulled back.
+        if (a < start) out.push_back ({ a, juce::jmin (b, start) - a, s.take, s.fade });
+        if (b > end)
+        {
+            const auto from = juce::jmax (a, end);
+            out.push_back ({ from - len, b - from, s.take, from == a ? s.fade : -1 });
+        }
+    }
+    return normalise (out);
+}
+
+std::vector<CompSegment> copyRange (const std::vector<CompSegment>& in, juce::int64 start, juce::int64 end, juce::int64 to)
+{
+    auto out = assign (in, to, end - start, {});
+    for (auto& s : in)
+    {
+        const auto a = juce::jmax (start, s.start), b = juce::jmin (end, s.end());
+        if (b > a && s.take.isNotEmpty())
+            out = assign (out, to + (a - start), b - a, s.take);
+    }
+    return out;
+}
+
 bool isValid (const std::vector<CompSegment>& s)
 {
     for (size_t i = 0; i < s.size(); ++i)

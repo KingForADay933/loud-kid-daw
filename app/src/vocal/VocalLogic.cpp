@@ -79,8 +79,10 @@ Range swipeRange (const Take& take, juce::int64 a, juce::int64 b)
 
 Range clickRange (const Track& track, const Take& take, juce::int64 position)
 {
-    const auto tStart = take.getStart(), tEnd = take.getStart() + take.getLength();
-    if (position < tStart || position >= tEnd) return {};
+    // Take lanes hold clips (format 3): the click must land on one, and a gap fill stops at its edges.
+    const auto under = take.clipAt (position);
+    if (! under.isValid()) return {};
+    const auto tStart = under.getStart(), tEnd = under.getStart() + under.getLength();
     const auto comp = track.getComp();
     const int i = Comp::segmentAt (comp, position);
     if (i >= 0 && comp[(size_t) i].take.isNotEmpty())
@@ -111,7 +113,7 @@ juce::String neighbourTake (const Track& track, int segmentIndex, int dir, Ratin
     for (int i = at + dir; i >= 0 && i < (int) lanes.size(); i += dir)
     {
         const auto& t = lanes[(size_t) i];
-        if (t.getStart() <= seg.start && t.getStart() + t.getLength() >= seg.end())
+        if (t.covers (seg.start, seg.end()))
             return t.getId();
     }
     return {};

@@ -49,7 +49,9 @@ A trimmed example of a song with one vocal track:
         "type": "vocal",
         "name": "Lead Vox",
         "takes": [
-          { "id": "tak_0a7731c9e2d84b65", "audio": "aud_51d0e2b8c6a94f73", "pass": "pas_77e0", "rating": 4 }
+          { "id": "tak_0a7731c9e2d84b65", "pass": "pas_77e0", "rating": 4,
+            "clips": [{ "id": "clp_0a7731c9e2d84b65", "kind": "audio", "lock": "time", "start": 384000,
+                        "length": 1459200, "source": "aud_51d0e2b8c6a94f73", "offset": 0 }] }
         ],
         "comp": [
           { "start": 384000, "length": 1459200, "take": "tak_0a7731c9e2d84b65" }
@@ -95,6 +97,7 @@ Every song Campus has ever saved must open in every later version, the same prom
 
 1. On load, the file is checked for `"format": "campus-song"` and its `formatVersion` is read.
 2. If it is older, it is upgraded one version at a time by small migration steps (1 to 2, 2 to 3...), each with its own test file kept in the repo forever.
+   Format history: 2 added take names, comp crossfade lengths and punch markers (optional keys, nothing to change). 3 made each take a lane of ordinary clips: the take's `audio`, `start`, `offset` and `length` became one time-locked clip in the take's `clips`, with the id `clp_` plus the take id's hex, so the comp plays exactly the same samples.
 3. Keys this version does not know are kept and written back on save, so a song touched by an older build loses nothing a newer build added.
 4. If the file is newer than the app, it opens read-only with a message to update Campus. It is never silently down-converted.
 5. The first save after a migration first copies the original file into `Backups/` with its old version number in the name.

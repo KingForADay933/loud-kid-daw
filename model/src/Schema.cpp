@@ -89,10 +89,12 @@ std::map<juce::String, std::vector<Field>> buildTable()
     t[N::FadeIn.toString()] = fade;
     t[N::FadeOut.toString()] = fade;
 
+    // Format 3: a take is a take lane holding ordinary audio clips (format 2 kept one file range
+    // on the take itself: audio, start, offset, length; migration 2 -> 3 turns it into one clip).
     t[N::Take.toString()] = {
-        { P::id, K::string }, { P::name, K::string }, { P::audio, K::string }, { P::pass, K::string },
-        { P::start, K::integer }, { P::offset, K::integer }, { P::length, K::integer },
+        { P::id, K::string }, { P::name, K::string }, { P::pass, K::string },
         { P::rating, K::integer }, { P::color, K::string }, { P::created, K::string },
+        { P::clips, K::list, N::Clip },
     };
     t[N::CompSegment.toString()] = { { P::start, K::integer }, { P::length, K::integer }, { P::take, K::string },
                                                    { P::fade, K::integer } }; // fade: format 2

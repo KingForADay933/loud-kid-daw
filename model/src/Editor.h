@@ -182,6 +182,17 @@ public:
     void removeNotes (const juce::String& patternId, std::vector<int> indices);
 
     // ---- Clips --------------------------------------------------------------------------
+    //
+    // Take lanes (format 3) hold ordinary audio clips, so every clip command below works on a
+    // take's clips too. The comp keeps up with them:
+    //   - a clip that arrives on a take lane (dropped, pasted, duplicated, or moved in from
+    //     another track or the track's own lane) wins its range in the comp, as a new pass does;
+    //   - moving clips between a track's take lanes, or along one, carries the parts the comp
+    //     was playing with them, so what you heard is still what you hear;
+    //   - trimming a clip's edge outwards extends the comp with it when the comp played that edge.
+    // An audio clip put on a Vocal track's own lane goes on a new take lane instead, and clips on
+    // take lanes are always time-locked (Spec 1: recorded vocals never drift).
+
     /** Refuses a pattern that belongs to another track (Spec 6, M2). */
     juce::String addPatternClip (const juce::String& laneId, const juce::String& patternId, juce::int64 startTick);
     juce::String addAudioClip (const juce::String& laneId, const juce::String& audioId, juce::int64 start, LockMode);
@@ -189,8 +200,12 @@ public:
     juce::String duplicateClip (const juce::String& clipId, juce::int64 newStart);
     /** "Make unique": gives a linked clip its own copy of the pattern. */
     juce::String makeUnique (const juce::String& clipId);
-    /** Moves a clip; a pattern clip cannot leave its track's lanes. */
+    /** Moves a clip; a pattern clip cannot leave its track's lanes or go on a take lane.
+        `newStart` is in the clip's own units (ticks when beat-locked, samples when time-locked). */
     juce::Result moveClip (const juce::String& clipId, juce::int64 newStart, const juce::String& newLaneId = {});
+    struct ClipPlace { juce::String clipId; juce::int64 newStart = 0; juce::String newLaneId; };
+    /** Several moves as one step; the comp follows all of them together. */
+    juce::Result moveClips (const std::vector<ClipPlace>&);
     void setClipBounds (const juce::String& clipId, juce::int64 start, juce::int64 length, juce::int64 offset);
     void setClipLock (const juce::String& clipId, LockMode);
     void setClipGain (const juce::String& clipId, double db);
@@ -225,6 +240,15 @@ public:
     void setTakeColour (const juce::String& takeId, const juce::String& colour);
     /** Removes the take; its comp ranges become silence. The audio file is never touched. */
     void deleteTake (const juce::String& takeId);
+    /** An empty take lane on a Vocal track (newest, so it shows on top). Returns its id. */
+    juce::String addTake (const juce::String& trackId);
+    /** The lane a new clip on `laneId` really goes on: a Vocal track's own lane gives a new take
+        lane (made now, inside the open command); anything else is returned as it is. */
+    juce::String laneForNewAudioClip (const juce::String& laneId);
+    /** Makes the clip's take lane win the clip's range in the comp (no-op off take lanes). */
+    void compClipIn (const juce::String& clipId);
+    /** Replaces a vocal track's whole comp (insert and delete time use it). */
+    void setComp (const juce::String& trackId, const std::vector<CompSegment>&);
 
 private:
     Song song() const { return doc.getSong(); }
@@ -241,6 +265,10 @@ private:
     juce::String nextColour() const;
     juce::ValueTree copyPattern (const juce::ValueTree& pattern, const juce::String& newTrackId, juce::UndoManager*);
     void writeComp (juce::ValueTree track, const std::vector<CompSegment>&, juce::UndoManager*);
+    juce::ValueTree newTakeLane (juce::ValueTree track, juce::UndoManager*);
+    /** Where the comp plays this take inside [start, end), in samples. */
+    std::vector<std::pair<juce::int64, juce::int64>> heardRanges (const juce::ValueTree& take, juce::int64 start, juce::int64 end) const;
+    void toTimeLock (juce::ValueTree clip, juce::UndoManager*);
     juce::ValueTree findInsert (const juce::String& trackId, int slot) const;
     juce::ValueTree findRow (const juce::String& trackId, const juce::String& rowId) const;
     void writeNote (juce::ValueTree note, const NoteData&, const Pattern&, juce::UndoManager*);

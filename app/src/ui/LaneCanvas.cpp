@@ -80,30 +80,71 @@ juce::Rectangle<float> LaneCanvas::clipRect (const TimelineRow& r, juce::int64 s
     return { x0, y, juce::jmax (2.0f, x1 - x0), (float) r.mainHeight - 2.0f * clipInset - 1.0f };
 }
 
+std::vector<LaneCanvas::Slot> LaneCanvas::slotsOf (const std::vector<TimelineRow>& rs) const
+{
+    std::vector<Slot> out;
+    for (size_t i = 0; i < rs.size(); ++i)
+    {
+        const auto& r = rs[i];
+        if (r.isGroup || r.laneId.isEmpty()) continue;
+        out.push_back ({ (int) i, r.laneId, r.y, r.mainHeight, false });
+        for (auto& l : r.takeLanes)
+            out.push_back ({ (int) i, l.takeId, l.y, l.height, true });
+    }
+    return out;
+}
+
+int LaneCanvas::slotIndexAtY (const std::vector<Slot>& slots, float y) const
+{
+    const int contentY = (int) y + state.verticalScroll;
+    for (size_t i = 0; i < slots.size(); ++i)
+        if (contentY >= slots[i].y && contentY < slots[i].y + slots[i].height) return (int) i;
+    return -1;
+}
+
+int LaneCanvas::slotOfLane (const std::vector<Slot>& slots, const juce::String& laneId) const
+{
+    for (size_t i = 0; i < slots.size(); ++i)
+        if (slots[i].laneId == laneId) return (int) i;
+    return -1;
+}
+
+juce::Rectangle<float> LaneCanvas::slotRect (const std::vector<TimelineRow>& rs, const Slot& slot, juce::int64 start, juce::int64 end) const
+{
+    if (! slot.take) return clipRect (rs[(size_t) slot.row], start, end);
+    const float x0 = (float) state.view.tickToX ((double) start);
+    const float x1 = (float) state.view.tickToX ((double) end);
+    const float y = (float) (slot.y - state.verticalScroll) + 2.0f;
+    return { x0, y, juce::jmax (2.0f, x1 - x0), (float) slot.height - 5.0f };
+}
+
 LaneCanvas::Hit LaneCanvas::hitTestClip (juce::Point<float> p) const
 {
     Hit h;
     auto rs = rows();
     const int ri = rowIndexAtY (rs, p.y);
     if (ri < 0 || rs[(size_t) ri].isGroup) return h;
-    if ((int) p.y + state.verticalScroll >= rs[(size_t) ri].y + rs[(size_t) ri].mainHeight) { h.row = ri; return h; } // a take lane
+    h.row = ri;
+    const auto slots = slotsOf (rs);
+    const int si = slotIndexAtY (slots, p.y);
+    if (si < 0) return h;
+    h.slot = si;
+    h.take = slots[(size_t) si].take;
     const auto map = state.map();
-    auto lane = Lane (state.getDocument().getSong().findById (rs[(size_t) ri].laneId));
+    auto lane = Lane (state.getDocument().getSong().findById (slots[(size_t) si].laneId));
     auto clips = lane.getClips();
     // Later clips draw on top, so test from the end.
     for (auto it = clips.rbegin(); it != clips.rend(); ++it)
     {
         const auto span = spanOf (*it, map);
-        auto rect = clipRect (rs[(size_t) ri], span.start, span.end);
+        auto rect = slotRect (rs, slots[(size_t) si], span.start, span.end);
         if (rect.contains (p))
         {
-            h.row = ri;
             h.clip = it->state;
             h.rect = rect;
             return h;
         }
     }
-    h.row = ri;
     return h;
 }
 
@@ -188,15 +229,22 @@ void LaneCanvas::paint (juce::Graphics& g)
         g.fillRect (x0, 0.0f, 1.0f, (float) contentBottom);
         g.fillRect (x1, 0.0f, 1.0f, (float) contentBottom);
     }
-    // Clips
+    // Clips, on every lane: a track's own lane and each take lane (format 3: take lanes hold clips)
     bool anyClip = false;
     for (auto& r : rs)
     {
         const int y = r.y - state.verticalScroll;
         if (r.isGroup || y > getHeight() || y + r.height < 0) continue;
         if (r.track.getType() == TrackType::vocal) { drawComp (g, r.track, r); drawTakeLanes (g, r); }
-        auto lane = Lane (song.findById (r.laneId));
-        for (auto& c : lane.getClips())
+    }
+    const auto slots = slotsOf (rs);
+    for (auto& slot : slots)
+    {
+        const int y = slot.y - state.verticalScroll;
+        if (y > getHeight() || y + slot.height < 0) continue;
+        const auto& r = rs[(size_t) slot.row];
+        Take take (slot.take ? song.findById (slot.laneId) : juce::ValueTree());
+        for (auto& c : Lane (song.findById (slot.laneId)).getClips())
         {
             anyClip = true;
             auto it = previews.find (c.getId());
@@ -204,18 +252,23 @@ void LaneCanvas::paint (juce::Graphics& g)
             const auto span = spanOf (c, map);
             if (span.end < view.visibleStart() || span.start > view.visibleEnd()) continue;
             const bool editing = it != previews.end() && drag != Drag::copy;
-            drawClip (g, c, r, clipRect (r, editing ? it->second.start : span.start, editing ? it->second.end : span.end),
-                      editing ? &it->second : nullptr, false);
+            drawClip (g, c, r, slotRect (rs, slot, editing ? it->second.start : span.start, editing ? it->second.end : span.end),
+                      editing ? &it->second : nullptr, false, slot.take ? &take : nullptr);
         }
     }
-    // Clips being moved, and copies being made, draw on their target row.
+    for (auto& r : rs)
+        if (! r.isGroup && r.track.getType() == TrackType::vocal) drawSwipePreview (g, r);
+    // Clips being moved, and copies being made, draw on their target lane.
     if (drag == Drag::move || drag == Drag::copy)
         for (auto& [id, pv] : previews)
         {
-            if (pv.row < 0 || pv.row >= (int) rs.size()) continue;
+            if (pv.row < 0 || pv.row >= (int) slots.size()) continue;
             Clip c (state.getEdits().findClip (id));
             if (! c.isValid()) continue;
-            drawClip (g, c, rs[(size_t) pv.row], clipRect (rs[(size_t) pv.row], pv.start, pv.end), &pv, drag == Drag::copy);
+            const auto& slot = slots[(size_t) pv.row];
+            Take take (slot.take ? song.findById (slot.laneId) : juce::ValueTree());
+            drawClip (g, c, rs[(size_t) slot.row], slotRect (rs, slot, pv.start, pv.end), &pv, drag == Drag::copy,
+                      slot.take ? &take : nullptr);
         }
 
     // The Ctrl-drag range, over the clips so it reads on them
@@ -276,18 +329,43 @@ void LaneCanvas::paint (juce::Graphics& g)
 }
 
 void LaneCanvas::drawClip (juce::Graphics& g, const Clip& c, const TimelineRow& row, juce::Rectangle<float> r,
-                           const Preview* pv, bool ghost)
+                           const Preview* pv, bool ghost, const Take* take)
 {
     auto song = state.getDocument().getSong();
     const auto map = state.map();
     const bool selected = state.selectedClips.count (c.getId()) > 0;
     const bool missing = c.getKind() == ClipKind::audio && song.findAudioFile (c.getSource()).isMissing();
-    auto base = colourFromHex (row.track.getColour());
+    auto base = colourFromHex (take != nullptr && take->getColour().isNotEmpty() ? take->getColour() : row.track.getColour());
     if (c.isMuted()) base = Pal::track();
     if (ghost) base = base.withAlpha (0.55f);
 
-    g.setColour (base);
-    g.fillRoundedRectangle (r, 6.0f);
+    if (take != nullptr)
+    {
+        // A take lane clip: dim, with the parts the comp plays from it bright (Spec 8).
+        g.setColour (base.withMultipliedAlpha (0.32f));
+        g.fillRoundedRectangle (r, 4.0f);
+        if (! ghost && pv == nullptr && ! c.isMuted())
+        {
+            juce::Graphics::ScopedSaveState save (g);
+            g.reduceClipRegion (r.toNearestInt());
+            for (auto& seg : row.track.getComp())
+                if (seg.take == take->getId())
+                {
+                    const float x0 = (float) state.view.tickToX ((double) map.samplesToTicks (seg.start));
+                    const float x1 = (float) state.view.tickToX ((double) map.samplesToTicks (seg.end()));
+                    g.setColour (base.withAlpha (0.85f));
+                    g.fillRect (juce::Rectangle<float> (x0, r.getY(), x1 - x0, r.getHeight()));
+                }
+        }
+        // The name bar: grab it to move the clip (the body swipes the comp).
+        g.setColour (Pal::ink().withAlpha (0.18f));
+        g.fillRoundedRectangle (r.withHeight (nameBarHeight), 4.0f);
+    }
+    else
+    {
+        g.setColour (base);
+        g.fillRoundedRectangle (r, 6.0f);
+    }
 
     {
     juce::Graphics::ScopedSaveState save (g);
@@ -298,7 +376,7 @@ void LaneCanvas::drawClip (juce::Graphics& g, const Clip& c, const TimelineRow& 
     if (pv != nullptr) { start = pv->start; end = pv->end; }
 
     const auto ink = c.isMuted() ? Pal::muted() : Pal::ink();
-    auto body = r.withTrimmedTop (16.0f);
+    auto body = r.withTrimmedTop (take != nullptr ? nameBarHeight : 16.0f);
     if (c.getKind() == ClipKind::pattern) drawPatternMiniature (g, c, row.track, body.reduced (0, 2), start, end);
     else if (! missing) drawWaveform (g, c, body, start, end, ink.withAlpha (0.55f));
     else
@@ -323,8 +401,9 @@ void LaneCanvas::drawClip (juce::Graphics& g, const Clip& c, const TimelineRow& 
     if (missing) name << " (missing)";
     if (c.isMuted()) name << " (muted)";
     g.setColour (ink);
-    g.setFont (lkc::Fonts::body (11.0f, true));
-    g.drawText (name, r.reduced (6.0f, 2.0f).withHeight (14.0f), juce::Justification::centredLeft, true);
+    g.setFont (lkc::Fonts::body (take != nullptr ? 10.0f : 11.0f, true));
+    g.drawText (name, r.reduced (6.0f, take != nullptr ? 0.0f : 2.0f).withHeight (take != nullptr ? nameBarHeight : 14.0f),
+                juce::Justification::centredLeft, true);
     }
 
     if (selected)
@@ -593,9 +672,7 @@ void LaneCanvas::beginMoveDrag (const Hit& h, bool copy)
         const auto span = spanOf (c, map);
         pv.start = span.start;
         pv.end = span.end;
-        const auto laneId = c.state.getParent().getParent()[P::id].toString();
-        for (size_t i = 0; i < rs.size(); ++i)
-            if (rs[i].laneId == laneId) pv.row = (int) i;
+        pv.row = slotOfLane (slotsOf (rs), c.state.getParent().getParent()[P::id].toString()); // a slot index while moving
         previews[cid] = pv;
     }
     dragDelta = 0;
@@ -616,6 +693,7 @@ void LaneCanvas::mouseDown (const juce::MouseEvent& e)
     swept.clear();
     auto rs = rows();
     downRow = rowIndexAtY (rs, e.position.y);
+    downSlot = slotIndexAtY (slotsOf (rs), e.position.y);
     const auto tool = state.tools.getActive();
     auto& edits = state.getEdits();
     auto& doc = state.getDocument();
@@ -668,6 +746,10 @@ void LaneCanvas::mouseDown (const juce::MouseEvent& e)
         }
         const auto zone = zoneAt (hit.rect, e.position, audio);
         auto action = actionOnClip (tool, zone);
+        // A take lane clip's name bar moves it in the tools that move or select (its body swipes).
+        if (hit.take && hit.inNameBar (e.position)
+            && (action == ClipAction::selectRange || action == ClipAction::paint || action == ClipAction::boxSelect))
+            action = ClipAction::move;
         const bool bodyZone = zone == ClipZone::upperHalf || zone == ClipZone::lowerHalf;
         if (e.mods.isShiftDown() && bodyZone && tool != Tool::slice && tool != Tool::select)
         {
@@ -829,8 +911,9 @@ void LaneCanvas::updateMoveDrag (const juce::MouseEvent& e)
     auto newAnchor = state.snapTick (anchorStart + raw, e.mods.isAltDown());
     dragDelta = newAnchor - anchorStart;
     auto rs = rows();
-    const int nowRow = rowIndexAtY (rs, e.position.y);
-    rowDelta = nowRow >= 0 && downRow >= 0 ? nowRow - downRow : rowDelta;
+    const auto slots = slotsOf (rs);
+    const int nowSlot = slotIndexAtY (slots, e.position.y);
+    rowDelta = nowSlot >= 0 && downSlot >= 0 ? nowSlot - downSlot : rowDelta; // in lanes, take lanes included
     const auto map = state.map();
     // Nothing may start before 0; nothing may land on a group row or off the list.
     juce::int64 minStart = std::numeric_limits<juce::int64>::max();
@@ -843,20 +926,20 @@ void LaneCanvas::updateMoveDrag (const juce::MouseEvent& e)
         const auto span = spanOf (c, map);
         pv.start = span.start + dragDelta;
         pv.end = span.end + dragDelta;
-        const auto laneId = c.state.getParent().getParent()[P::id].toString();
-        int orig = -1;
-        for (size_t i = 0; i < rs.size(); ++i) if (rs[i].laneId == laneId) orig = (int) i;
-        int target = juce::jlimit (0, (int) rs.size() - 1, orig + rowDelta);
-        if (rs[(size_t) target].isGroup) target = orig;
-        // Pattern clips stay on their own track (M2).
-        if (c.getKind() == ClipKind::pattern && rs[(size_t) target].track.getId() != rs[(size_t) orig].track.getId()) target = orig;
+        const int orig = slotOfLane (slots, c.state.getParent().getParent()[P::id].toString());
+        if (orig < 0 || slots.empty()) continue;
+        int target = juce::jlimit (0, (int) slots.size() - 1, orig + rowDelta);
+        // Pattern clips stay on their own track's lane (M2) and never go on a take lane.
+        if (c.getKind() == ClipKind::pattern
+            && (slots[(size_t) target].take || rs[(size_t) slots[(size_t) target].row].track.getId() != rs[(size_t) slots[(size_t) orig].row].track.getId()))
+            target = orig;
         pv.row = target;
     }
 }
 
 void LaneCanvas::finishMoveDrag()
 {
-    auto rs = rows();
+    const auto slots = slotsOf (rows());
     std::vector<ClipMove> moves;
     for (auto& [id, pv] : previews)
     {
@@ -864,8 +947,8 @@ void LaneCanvas::finishMoveDrag()
         if (! c.isValid()) continue;
         ClipMove mv { id, pv.start, {} };
         const auto laneId = c.state.getParent().getParent()[P::id].toString();
-        if (pv.row >= 0 && pv.row < (int) rs.size() && rs[(size_t) pv.row].laneId != laneId)
-            mv.newLaneId = rs[(size_t) pv.row].laneId;
+        if (pv.row >= 0 && pv.row < (int) slots.size() && slots[(size_t) pv.row].laneId != laneId)
+            mv.newLaneId = slots[(size_t) pv.row].laneId;
         moves.push_back (mv);
     }
     const bool changedPlace = dragDelta != 0 || rowDelta != 0;
@@ -919,13 +1002,12 @@ void LaneCanvas::updateBoxSelection()
     auto rs = rows();
     const auto map = state.map();
     auto song = state.getDocument().getSong();
-    for (auto& r : rs)
+    for (auto& slot : slotsOf (rs))
     {
-        if (r.isGroup) continue;
-        for (auto& c : Lane (song.findById (r.laneId)).getClips())
+        for (auto& c : Lane (song.findById (slot.laneId)).getClips())
         {
             const auto span = spanOf (c, map);
-            if (clipRect (r, span.start, span.end).intersects (dragRect))
+            if (slotRect (rs, slot, span.start, span.end).intersects (dragRect))
             {
                 if (selectionAtDown.count (c.getId()) > 0) state.selectedClips.erase (c.getId());
                 else state.selectedClips.insert (c.getId());

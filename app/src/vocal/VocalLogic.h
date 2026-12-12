@@ -35,17 +35,17 @@ struct Range
     bool isEmpty() const { return end <= start; }
 };
 
-/** A drag across a take lane from a to b (samples, either order), kept inside the take's
-    recorded range. Empty when it misses the take. */
+/** A drag across a take lane from a to b (samples, either order), kept between the lane's first
+    clip start and last clip end. Empty when it misses the take. */
 Range swipeRange (const Take&, juce::int64 a, juce::int64 b);
 
 /** A click on a take lane at `position`: the comp segment under the click switches to this take,
     keeping its edges (cut to the take's range). Outside the comp, or on silence, the take fills
-    that gap, up to its own edges. Empty when the take does not reach `position`. */
+    that gap, up to the edges of the clip under the click. Empty when no clip is under `position`. */
 Range clickRange (const Track&, const Take&, juce::int64 position);
 
 /** Up / Down (Spec 8): the take in the lane above (dir -1) or below (dir +1) the one segment
-    `index` plays, skipping takes that do not cover the whole segment. Empty at either end. */
+    `index` plays, skipping takes whose clips do not cover the whole segment. Empty at either end. */
 juce::String neighbourTake (const Track&, int segmentIndex, int dir, RatingFilter);
 
 /** Index of the comp boundary within `tolerance` samples of `position` (1..n-1: the start of

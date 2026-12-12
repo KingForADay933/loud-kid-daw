@@ -118,7 +118,8 @@ struct Field
 const std::vector<Field>* fieldsFor (const juce::Identifier& nodeType);
 
 /** The current session format version (Spec 2, "Versioning and migration"). */
-inline constexpr int currentFormatVersion = 2; // 2: take names, comp fades, punch markers (Spec 8)
+inline constexpr int currentFormatVersion = 3; // 2: take names, comp fades, punch markers (Spec 8)
+                                                // 3: takes hold clips (free take lanes)
 inline constexpr const char* formatName = "campus-song";
 
 /** Ticks per quarter note for beat-locked positions (Spec 1). */

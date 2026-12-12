@@ -40,6 +40,17 @@ namespace Comp
     /** Index of the segment playing at `position`, or -1. */
     int segmentAt (const std::vector<CompSegment>& segments, juce::int64 position);
 
+    /** Insert time (the one ripple edit): everything at or after `at` moves `length` later; a
+        segment across `at` is cut there, with silence in the gap. */
+    std::vector<CompSegment> insertTime (const std::vector<CompSegment>&, juce::int64 at, juce::int64 length);
+
+    /** Delete time: removes [start, end) and pulls everything after it earlier. */
+    std::vector<CompSegment> deleteTime (const std::vector<CompSegment>&, juce::int64 start, juce::int64 end);
+
+    /** The comp over [start, end), silence included, laid over the comp again at `to` (duplicating
+        a range keeps the comp that played it). */
+    std::vector<CompSegment> copyRange (const std::vector<CompSegment>&, juce::int64 start, juce::int64 end, juce::int64 to);
+
     /** True if the list is ordered, gapless, non-overlapping, has no zero-length pieces
         and no silence at either end. */
     bool isValid (const std::vector<CompSegment>& segments);

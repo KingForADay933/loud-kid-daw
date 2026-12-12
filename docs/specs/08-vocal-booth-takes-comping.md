@@ -95,7 +95,11 @@ Building a comp is dragging across the lanes. Every swipe is one undo step.
 - **Crossfades.** Every boundary between comp segments gets an equal-power crossfade, 10 ms by default. Hovering a boundary shows the same three handles as any fade (length, curve, crossover; Spec 9), and the length goes up to 1 second (owner, 11 Dec 2026, behavior study X2).
 - **Snap.** Swipes follow the one snap toggle (design plan interaction rules). With snap off, boundaries land exactly where the mouse lets go, and the crossfade prevents clicks.
 - **New pass wins its range** (Spec 1, confirmed by the owner): a finished pass replaces the comp over its recorded range and leaves the rest alone. Loop record's last full cycle wins (Spec 4, confirmed).
-- **Moving a vocal.** Dragging the comp lane moves the comp and every take together, because takes are time-locked to the comp. Moving only part of a take in time is not a Phase 1 feature.
+- **Take lanes hold clips** (owner, 12 Dec 2026; session format 3). A take lane holds ordinary audio clips, so recorded vocals have the same freedom as any clip: move, trim, split, fade, mute, copy, delete, and drag to another take lane or another track. The comp says which take lane plays over each range of time, and plays whatever clips that lane has there.
+  - A take clip's **name bar** moves it (Shift-drag copies). Its edges trim and its top corners fade, in every tool. Dragging across the **body** of a clip (Draw, Paint or Smart tool) still swipes the comp, and a click still swaps the segment under it. The other tools (Slice, Slip, Mute, Erase, Select, Playback) act on take clips as on any clip.
+  - **What you heard stays heard.** Moving clips along a take lane or between a track's take lanes carries the parts the comp was playing with them. A clip that arrives on a take lane from anywhere else (another track, a paste, a duplicate, a drop) wins its range in the comp, like a new pass. Trimming a heard edge outwards plays the newly shown audio.
+  - Audio dropped, pasted or placed on a Vocal track's own row goes on a new take lane. Clips on take lanes are always time-locked. A vocal clip dragged to an Audio track becomes a normal clip there and leaves the comp.
+  - Insert time and delete time move the comp along with the clips; deleting a range silences the comp there; duplicating a range copies the comp that played it.
 
 ## Open questions
 

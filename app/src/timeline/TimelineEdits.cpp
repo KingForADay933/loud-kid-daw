@@ -51,7 +51,7 @@ std::vector<Clip> TimelineEditor::clipsOverlapping (const TimeRange& r) const
     std::vector<Clip> out;
     const auto m = map();
     for (auto& id : r.trackIds)
-        for (auto& lane : doc.getSong().findTrack (id).getLanes())
+        for (auto& lane : doc.getSong().findTrack (id).getClipLanes()) // take lanes too
             for (auto& c : lane.getClips())
                 if (spanOf (c, m).overlaps (r.start, r.end))
                     out.push_back (c);
@@ -63,7 +63,7 @@ juce::int64 TimelineEditor::songEndTick() const
     const auto m = map();
     juce::int64 end = m.ticksPerBar();
     for (auto& t : doc.getSong().getTracks())
-        for (auto& lane : t.getLanes())
+        for (auto& lane : t.getClipLanes())
             for (auto& c : lane.getClips())
                 end = juce::jmax (end, spanOf (c, m).end);
     return end;
@@ -135,8 +135,7 @@ juce::StringArray TimelineEditor::paint (const juce::String& laneId, const juce:
 {
     juce::StringArray made;
     auto s = doc.getSong();
-    auto lane = s.findById (laneId);
-    if (! canEdit() || ! lane.hasType (NodeType::Lane)) return made;
+    if (! canEdit() || ! isClipLane (s.findById (laneId))) return made;
     const auto m = map();
 
     juce::int64 length = 0;
@@ -146,14 +145,17 @@ juce::StringArray TimelineEditor::paint (const juce::String& laneId, const juce:
 
     if (toTick < fromTick) std::swap (fromTick, toTick);
     ScopedCommand cmd (doc, "Paint clips");
+    // Audio painted on a Vocal row goes on one new take lane, not one per copy.
+    const auto target = sourceId.startsWith (IdPrefix::pattern) ? laneId : editor.laneForNewAudioClip (laneId);
+    auto lane = s.findById (target);
     for (auto t = juce::jmax<juce::int64> (0, fromTick); t <= toTick; t += length)
     {
         bool taken = false;
         for (auto& c : Lane (lane).getClips())
             if (spanOf (c, m).overlaps (t, t + length)) { taken = true; break; }
         if (taken) continue;
-        auto id = sourceId.startsWith (IdPrefix::pattern) ? editor.addPatternClip (laneId, sourceId, t)
-                                                          : editor.addAudioClip (laneId, sourceId, t, LockMode::beat);
+        auto id = sourceId.startsWith (IdPrefix::pattern) ? editor.addPatternClip (target, sourceId, t)
+                                                          : editor.addAudioClip (target, sourceId, t, LockMode::beat);
         if (id.isNotEmpty()) made.add (id);
     }
     refreshAutoCrossfades (cmd.um());
@@ -166,14 +168,15 @@ juce::Result TimelineEditor::moveClips (const std::vector<ClipMove>& moves)
 {
     if (! canEdit()) return juce::Result::fail ("This song is read-only.");
     ScopedCommand cmd (doc, moves.size() == 1 ? "Move clip" : "Move clips");
-    auto result = juce::Result::ok();
+    std::vector<SongEditor::ClipPlace> places;
     for (auto& mv : moves)
     {
         auto clip = findClip (mv.clipId);
         if (! clip.isValid()) continue;
-        auto r = editor.moveClip (mv.clipId, startUnits (Clip (clip), mv.newStartTick), mv.newLaneId);
-        if (r.failed()) result = r;
+        places.push_back ({ mv.clipId, startUnits (Clip (clip), mv.newStartTick), mv.newLaneId });
     }
+    // One batch, so the comp follows every moved clip together.
+    auto result = editor.moveClips (places);
     refreshAutoCrossfades (cmd.um());
     return result;
 }
@@ -444,6 +447,10 @@ void TimelineEditor::deleteRange (const TimeRange& r)
     }
     for (auto& id : inside)
         editor.deleteClip (id);
+    // Nothing is left to play in that part of a vocal comp.
+    for (auto& id : r.trackIds)
+        if (auto t = doc.getSong().findTrack (id); t.getType() == TrackType::vocal && ! t.getComp().empty())
+            editor.swipeComp (id, m.ticksToSamples (r.start), m.ticksToSamples (r.end) - m.ticksToSamples (r.start), {});
     refreshAutoCrossfades (cmd.um());
 }
 
@@ -483,7 +490,16 @@ juce::StringArray TimelineEditor::duplicateRange (const TimeRange& r)
         if (s.start >= r.start - 1 && s.end <= r.end + 1)
             moves.push_back ({ c.getId(), s.start + r.length(), {} });
     }
-    return copyClips (moves);
+    std::map<juce::String, std::vector<CompSegment>> comps;
+    for (auto& id : r.trackIds)
+        if (auto t = doc.getSong().findTrack (id); t.getType() == TrackType::vocal)
+            comps[id] = t.getComp();
+    made = copyClips (moves);
+    // The copy plays the same comp as the range it came from.
+    const auto a = m.ticksToSamples (r.start), b = m.ticksToSamples (r.end);
+    for (auto& [id, comp] : comps)
+        editor.setComp (id, Comp::copyRange (comp, a, b, m.ticksToSamples (r.end)));
+    return made;
 }
 
 void TimelineEditor::nudge (const juce::StringArray& clipIds, juce::int64 ticks)
@@ -522,10 +538,14 @@ void TimelineEditor::insertTime (juce::int64 at, juce::int64 length)
     const auto m = map();
     std::vector<juce::ValueTree> later;
     for (auto& t : timelineTracks())
-        for (auto& lane : t.getLanes())
+        for (auto& lane : t.getClipLanes())
             for (auto& c : lane.getClips())
                 if (spanOf (c, m).start >= at) later.push_back (c.state);
     for (auto& c : later) shiftClip (c, length, cmd.um());
+    for (auto& t : timelineTracks())
+        if (t.getType() == TrackType::vocal && ! t.getComp().empty())
+            editor.setComp (t.getId(), Comp::insertTime (t.getComp(), m.ticksToSamples (at),
+                                                         m.ticksToSamples (at + length) - m.ticksToSamples (at)));
     for (auto mk : doc.getTree().getChildWithName (P::markers))
         if ((juce::int64) mk[P::tick] >= at)
             mk.setProperty (P::tick, (juce::int64) mk[P::tick] + length, cmd.um());
@@ -542,10 +562,13 @@ void TimelineEditor::deleteTime (juce::int64 start, juce::int64 end)
     const auto m = map();
     std::vector<juce::ValueTree> later;
     for (auto& t : timelineTracks())
-        for (auto& lane : t.getLanes())
+        for (auto& lane : t.getClipLanes())
             for (auto& c : lane.getClips())
                 if (spanOf (c, m).start >= end - 1) later.push_back (c.state);
     for (auto& c : later) shiftClip (c, -(end - start), cmd.um());
+    for (auto& t : timelineTracks())
+        if (t.getType() == TrackType::vocal && ! t.getComp().empty())
+            editor.setComp (t.getId(), Comp::deleteTime (t.getComp(), m.ticksToSamples (start), m.ticksToSamples (end)));
 
     auto markers = doc.getTree().getChildWithName (P::markers);
     for (int i = markers.getNumChildren(); --i >= 0;)
@@ -567,7 +590,7 @@ int TimelineEditor::crossfadeRange (const TimeRange& r)
     ScopedCommand cmd (doc, "Crossfade");
     int made = 0;
     for (auto& id : r.trackIds)
-        for (auto& lane : doc.getSong().findTrack (id).getLanes())
+        for (auto& lane : doc.getSong().findTrack (id).getClipLanes())
         {
             auto clips = lane.getClips();
             for (size_t i = 0; i + 1 < clips.size(); ++i)
@@ -604,7 +627,7 @@ void TimelineEditor::refreshAutoCrossfades (juce::UndoManager* um)
 {
     const auto m = map();
     for (auto& t : doc.getSong().getTracks())
-        for (auto& lane : t.getLanes())
+        for (auto& lane : t.getClipLanes())
         {
             auto clips = lane.getClips();
             std::vector<juce::int64> wantIn (clips.size(), 0), wantOut (clips.size(), 0);
@@ -678,6 +701,8 @@ juce::StringArray TimelineEditor::paste (const ClipClipboard& cb, const juce::St
         if (tracks[i].getId() == trackId) base = (int) i;
 
     ScopedCommand cmd (doc, "Paste");
+    const auto m = map();
+    std::map<juce::String, juce::String> vocalPasteLanes;
     for (auto& item : cb.items)
     {
         Clip c (item.clip);
@@ -695,11 +720,18 @@ juce::StringArray TimelineEditor::paste (const ClipClipboard& cb, const juce::St
         {
             const int index = base + item.trackOffset;
             if (index < 0 || index >= (int) tracks.size()) continue;
-            lane = s.findById (firstLaneOf (tracks[(size_t) index].getId()));
+            const auto trackLane = firstLaneOf (tracks[(size_t) index].getId());
+            // On a Vocal track, one new take lane for everything pasted on it.
+            if (vocalPasteLanes.count (trackLane) == 0) vocalPasteLanes[trackLane] = editor.laneForNewAudioClip (trackLane);
+            lane = s.findById (vocalPasteLanes[trackLane]);
         }
-        if (! lane.hasType (NodeType::Lane)) continue;
+        if (! lane.hasType (NodeType::Lane) && ! lane.hasType (NodeType::Take)) continue;
         copy.setProperty (P::start, startUnits (c, tick + item.tickOffset), nullptr);
+        if (lane.hasType (NodeType::Take) && c.getLock() == LockMode::beat)
+            copy.setProperty (P::lock, toString (LockMode::time), nullptr)
+                .setProperty (P::start, m.ticksToSamples (juce::jmax<juce::int64> (0, tick + item.tickOffset)), nullptr);
         auto added = insertCopy (copy, lane, cmd.um());
+        editor.compClipIn (added[P::id]);
         made.add (added[P::id]);
     }
     refreshAutoCrossfades (cmd.um());
