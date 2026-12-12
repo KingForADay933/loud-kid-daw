@@ -142,7 +142,8 @@ void testHelper()
     auto junk = scratch ("junk").getChildFile ("Broken.vst3");
     junk.replaceWithText ("not a plug-in");
     auto j = scan (junk.getFullPathName());
-    expect (j.status == ScanOutcome::Status::ok && j.found.empty(), "a file that is not a plug-in: nothing found, no crash");
+    expect (j.status == ScanOutcome::Status::ok && j.found.empty(), "a file that is not a plug-in: nothing found, no crash (status "
+            + juce::String ((int) j.status) + ", " + juce::String ((int) j.found.size()) + " found, " + j.detail + ")");
 
     auto crash = helperScanner (helper, 30000, { "--test-crash" }) (fxFile.getFullPathName());
     expect (crash.status == ScanOutcome::Status::crashed, "a plug-in that crashes the helper is reported as crashed; Campus carries on");
