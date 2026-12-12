@@ -37,6 +37,12 @@ public:
     virtual void setParameter (const juce::String& /*paramId*/, double /*value*/) {}
     /** Audio thread, on stop and locate: silence held notes and reset what must not carry over. */
     virtual void allNotesOff() noexcept {}
+    /** Message thread: the insert's track is armed with an input, so a singer may hear it live
+        (Spec 10, "VStrip while monitoring"). VStrip answers by skipping its limiter's lookahead
+        and reporting 0 samples; the engine notices the latency change and rebuilds. */
+    virtual void setLiveMonitoring (bool /*live*/) {}
+    /** True when the processor reads ProcessContext::sidechain (Spec 10 sidechain picker). */
+    virtual bool hasSidechainInput() const noexcept { return false; }
 };
 
 /** Makes the processor for an insert or instrument, or nullptr when it cannot (an unknown type, a

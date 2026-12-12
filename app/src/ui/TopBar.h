@@ -17,6 +17,8 @@ public:
     void resized() override;
 
     std::function<void()> onAddVocalBooth;
+    std::function<void()> onToggleMixer;
+    void setMixerOpen (bool open) { mixerButton.setToggleState (open, juce::dontSendNotification); }
 
 private:
     void editTempo();
@@ -27,7 +29,7 @@ private:
     bool dirty = false;
     ChipButton stopButton { {} }, playButton { {} }, recordButton { {}, lkc::T().pedal[1] }, loopButton { {} },
                patternButton { "Pattern" }, songButton { "Song" }, tempoButton { "140" }, keyButton { "C major" },
-               stayButton { "Stay" }, snapButton { "Snap" }, boothButton { "Add vocal booth", lkc::T().pedal[1] };
+               stayButton { "Stay" }, snapButton { "Snap" }, mixerButton { "Mixer" }, boothButton { "Add vocal booth", lkc::T().pedal[1] };
     juce::Rectangle<int> lcdArea, statusArea;
     std::unique_ptr<juce::TextEditor> tempoEditor;
 };

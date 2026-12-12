@@ -83,6 +83,29 @@ struct MidiLog : Processor
     std::vector<Event> events;
 };
 
+/** VStrip's live switch, as Campus calls it (Spec 10): 72 samples normally, 0 while live. */
+struct LiveProc : Processor
+{
+    void prepare (double, int) override {}
+    void process (float* const*, int, int, const ProcessContext&) noexcept override {}
+    int latencySamples() const noexcept override { return live.load() ? 0 : 72; }
+    void setLiveMonitoring (bool on) override { live.store (on); }
+    std::atomic<bool> live { false };
+};
+
+/** Reads the sidechain: remembers the loudest sample it got there. */
+struct SideProc : Processor
+{
+    void prepare (double, int) override {}
+    void process (float* const*, int, int n, const ProcessContext& ctx) noexcept override
+    {
+        if (ctx.sidechain == nullptr) return;
+        for (int i = 0; i < n; ++i) heard = juce::jmax (heard, std::abs (ctx.sidechain[0][i]));
+    }
+    bool hasSidechainInput() const noexcept override { return true; }
+    float heard = 0.0f;
+};
+
 std::map<juce::String, Processor*> made; // insert id -> processor, for the tests to poke
 
 std::shared_ptr<Processor> testFactory (const InsertInfo& info)
@@ -98,6 +121,10 @@ std::shared_ptr<Processor> testFactory (const InsertInfo& info)
         p = std::make_shared<GainProc> (info.type.fromFirstOccurrenceOf (":", false, false).getFloatValue());
     else if (info.type == InsertType::talentShow)
         p = std::make_shared<MidiLog>();
+    else if (info.type == "test.live")
+        p = std::make_shared<LiveProc>();
+    else if (info.type == "test.side")
+        p = std::make_shared<SideProc>();
     if (p != nullptr) made[info.id] = p.get();
     return p;
 }
@@ -760,6 +787,48 @@ void testMonitoring()
     expect (std::abs (r2.engine.liveLatencyMs() - 150.0 / 48.0) < 1e-9, "live latency readout = driver in + out");
 }
 
+void testMixerTaps()
+{
+    section ("Mixer: RMS meters, the master tap, sidechain into a track (Spec 10)");
+    Rig rig ("mixer");
+    const auto audio = rig.addNoiseFile ("a.wav", 2, 96000, 0);
+    const auto a = rig.ed->addTrack (TrackType::audio, "A");
+    const auto b = rig.ed->addTrack (TrackType::audio, "B");
+    rig.ed->addAudioClip (rig.laneOf (a), audio, 0, LockMode::time);
+    rig.ed->setInsert (b, 0, "test.side");
+    expect (rig.ed->addSend (a, b, true).isNotEmpty(), "a sidechain-only send to a track (not a bus)");
+    rig.rebuild();
+    std::vector<float> l (100000), r (100000);
+    rig.engine.readMasterTap (l.data(), r.data(), (int) l.size());   // drop what the rebuild left
+    rig.engine.play();
+    rig.run (20);
+    const auto m = rig.engine.readMeter (a);
+    expect (m.rmsLeft > 0.05f && m.rmsLeft < m.left, "RMS is read and sits under the peak");
+    const int got = rig.engine.readMasterTap (l.data(), r.data(), (int) l.size());
+    expect (got == 20 * block, "the master tap has every frame played (" + juce::String (got) + ")");
+    const size_t last = rig.left.size() - 1;
+    expect (got > 0 && l[(size_t) got - 1] == rig.left[last] && r[(size_t) got - 1] == rig.right[last], "the tap is what left the master");
+    expect (rig.engine.readMasterTap (l.data(), r.data(), 10) == 0, "and is empty once read");
+    auto* side = dynamic_cast<SideProc*> (made[rig.doc->getSong().findTrack (b).getStrip().getInsertInSlot (0).getId()]);
+    expect (side != nullptr && side->heard > 0.1f, "the plug-in on B hears A in its sidechain");
+    expect (rig.engine.readMeter (b).left == 0.0f, "but B itself stays silent (sidechain is not heard)");
+    expect (rig.engine.findProcessor (rig.doc->getSong().findTrack (b).getStrip().getInsertInSlot (0).getId()).get() == side,
+            "findProcessor gives the mixer the insert's processor");
+    rig.engine.stop();
+    rig.run (2);
+
+    section ("Mixer: the live switch on armed tracks (Spec 10, VStrip while monitoring)");
+    RecordRig rr ("live");
+    rr.ed->setInsert (rr.vox, 0, "test.live");   // replaces the booth's VStrip
+    rr.rebuild();
+    auto* live = dynamic_cast<LiveProc*> (made[rr.doc->getSong().findTrack (rr.vox).getStrip().getInsertInSlot (0).getId()]);
+    expect (live != nullptr && live->live.load(), "an armed track's insert is told it is live");
+    expect (live != nullptr && live->latencySamples() == 0, "so it reports 0 samples and the monitor path keeps it");
+    rr.ed->setArmed (rr.vox, false);
+    rr.rebuild();
+    expect (live != nullptr && ! live->live.load() && live->latencySamples() == 72, "disarmed: back to normal");
+}
+
 void testMetronome()
 {
     section ("Metronome: clicks on the beats as heard (Spec 8)");
@@ -847,6 +916,7 @@ int main (int argc, char** argv)
     testLoopRecord();
     testDiscard();
     testMonitoring();
+    testMixerTaps();
     testMetronome();
     testSnapshotRouting();
     testThreaded();

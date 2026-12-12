@@ -22,6 +22,9 @@ struct EngineStats
     std::atomic<float> masterPeak { 0.0f };                   // since the UI last read it
     std::atomic<int> mixLatency { 0 };                        // current graph's L_mix
     std::atomic<uint64_t> framesProcessed { 0 };
+    /** Stereo master output for the loudness meters (Spec 10), sized in prepare(). The audio
+        thread writes; the message thread reads with Engine::readMasterTap(). */
+    AudioRing masterTap;
 };
 
 /** A message from the message thread to the audio thread, acted on at the next block boundary. */
@@ -159,6 +162,7 @@ public:
     ~Engine();
 
     EngineCore& core() noexcept { return engineCore; }
+    const EngineCore& core() const noexcept { return engineCore; }
 
     // ---- Device -------------------------------------------------------------------------
     /** Device stopped: sizes everything for the new device and rebuilds. Same as
@@ -242,9 +246,14 @@ public:
     // ---- Live MIDI, meters ---------------------------------------------------------------
     /** A MIDI keyboard playing an instrument track live (Spec 6: Phase 1 plays, does not record). */
     void sendLiveMidi (const juce::String& trackId, const juce::MidiMessage&);
-    struct Meter { float left = 0, right = 0; };
-    /** Peak since the last call, linear. */
+    struct Meter { float left = 0, right = 0, rmsLeft = 0, rmsRight = 0; };
+    /** Peak and loudest block RMS since the last call, linear. */
     Meter readMeter (const juce::String& trackId);
+    /** Up to maxFrames of the master output since the last call (left, right). Returns the count. */
+    int readMasterTap (float* left, float* right, int maxFrames);
+    /** The processor playing an insert or instrument, for its editor window (nullptr when the
+        insert is not in the current graph or has no processor). Message thread. */
+    std::shared_ptr<Processor> findProcessor (const juce::String& insertId) const;
     float readMasterPeak() { return engineCore.stats.masterPeak.exchange (0.0f); }
     int getMixLatency() const noexcept { return engineCore.stats.mixLatency.load(); }
     /** The song and device rates differ: clips would play at the wrong speed (resampling is later). */

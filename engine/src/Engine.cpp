@@ -36,6 +36,7 @@ void EngineCore::prepare (double sampleRate, int maxBlockSize, int numInputs, in
     outputs.store (numOutputs);
     configSerial.fetch_add (1);
     rec.prepare (sampleRate, numInputs);
+    stats.masterTap.allocate (2, juce::jmax (4096, (int) sampleRate));   // 1 s
     playing.store (false);
     starting.store (false);
     punchedIn.store (false);
@@ -552,9 +553,12 @@ GraphInput Engine::resolve (std::shared_ptr<const SessionSnapshot> snap)
             rt.instrument = slotFor (*info.instrument);
             insertIds.insert (info.instrument->id);
         }
+        const bool live = info.armed && info.inputFirst >= 0 && info.inputChannels > 0;
         for (auto& ins : info.inserts)
         {
             rt.inserts.push_back (slotFor (ins));
+            if (auto& p = rt.inserts.back()->processor)
+                p->setLiveMonitoring (live);   // Spec 10: VStrip with 0 latency while armed
             insertIds.insert (ins.id);
         }
         for (auto& snd : info.sends)
@@ -955,6 +959,22 @@ Engine::Meter Engine::readMeter (const juce::String& trackId)
 {
     auto it = trackStates.find (trackId);
     if (it == trackStates.end()) return {};
-    return { it->second->peakL.exchange (0.0f), it->second->peakR.exchange (0.0f) };
+    auto& st = *it->second;
+    return { st.peakL.exchange (0.0f), st.peakR.exchange (0.0f), st.rmsL.exchange (0.0f), st.rmsR.exchange (0.0f) };
+}
+
+int Engine::readMasterTap (float* left, float* right, int maxFrames)
+{
+    auto& ring = engineCore.stats.masterTap;
+    const int n = juce::jmin (maxFrames, ring.available());
+    if (n <= 0) return 0;
+    float* dst[2] { left, right };
+    return ring.read (dst, 2, n);
+}
+
+std::shared_ptr<Processor> Engine::findProcessor (const juce::String& insertId) const
+{
+    auto it = slots.find (insertId);
+    return it != slots.end() ? it->second->processor : nullptr;
 }
 } // namespace campus::engine

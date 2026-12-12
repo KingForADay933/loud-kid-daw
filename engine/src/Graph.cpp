@@ -578,6 +578,14 @@ void CompiledGraph::process (const BlockInfo& b, float* const* outputs, int numO
         const float pl = juce::jmax (-rl.getStart(), rl.getEnd()), pr = juce::jmax (-rr.getStart(), rr.getEnd());
         if (pl > st.peakL.load (std::memory_order_relaxed)) st.peakL.store (pl, std::memory_order_relaxed);
         if (pr > st.peakR.load (std::memory_order_relaxed)) st.peakR.store (pr, std::memory_order_relaxed);
+        if (n > 0)
+        {
+            float sl = 0.0f, sr = 0.0f;
+            for (int i = 0; i < n; ++i) { sl += work[0][i] * work[0][i]; sr += work[1][i] * work[1][i]; }
+            const float ql = std::sqrt (sl / (float) n), qr = std::sqrt (sr / (float) n);
+            if (ql > st.rmsL.load (std::memory_order_relaxed)) st.rmsL.store (ql, std::memory_order_relaxed);
+            if (qr > st.rmsR.load (std::memory_order_relaxed)) st.rmsR.store (qr, std::memory_order_relaxed);
+        }
     }
 
     if (b.metronome && b.playing)
@@ -600,5 +608,13 @@ void CompiledGraph::process (const BlockInfo& b, float* const* outputs, int numO
     }
     if (peak > stats.masterPeak.load (std::memory_order_relaxed))
         stats.masterPeak.store (peak, std::memory_order_relaxed);
+
+    // Master tap for the loudness and true-peak meters (Spec 10): what leaves the master, after
+    // Honor Roll. When the UI falls behind the newest audio is dropped, never waited for.
+    if (stats.masterTap.capacityFrames() > 0 && masterPhysFirst + 1 < outs)
+    {
+        const float* tap[2] { phys[masterPhysFirst], phys[masterPhysFirst + 1] };
+        stats.masterTap.write (tap, 2, juce::jmin (n, stats.masterTap.freeSpace()));
+    }
 }
 } // namespace campus::engine

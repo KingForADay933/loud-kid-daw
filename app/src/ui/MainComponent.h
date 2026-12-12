@@ -1,6 +1,7 @@
 // LKA Campus main window content: top bar, sound browser, timeline, help strip (Spec 9 layout). AGPLv3.
 #pragma once
 #include "BrowserPanel.h"
+#include "MixerPanel.h"
 #include "Keymap.h"
 #include "SongSession.h"
 #include "StubTransport.h"
@@ -21,6 +22,9 @@ public:
     ~MainComponent() override;
 
     SongSession& getSession() { return session; }
+    MixerPanel& getMixer() { return mixer; }
+    /** The mixer in the bottom panel (F9), or maximised over the timeline. */
+    void setMixerOpen (bool open, bool maximise = false);
     TimelineState& getState() { return state; }
 
     void paint (juce::Graphics&) override;
@@ -74,6 +78,9 @@ private:
     TopBar topBar;
     BrowserPanel browser;
     TimelinePanel timeline;
+    MixerPanel mixer;
+    bool mixerOpen = false, mixerMaximised = false;
+    int mixerHeight = MixerPanel::defaultHeight;
     ClipClipboard clipboard;
     std::unique_ptr<juce::FileChooser> chooser;
     bool browserOpen = true;

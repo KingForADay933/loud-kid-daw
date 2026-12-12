@@ -43,6 +43,8 @@ namespace InsertType
     inline constexpr const char* assembly   = "lka.assembly";
     inline constexpr const char* honorRoll  = "lka.honorroll";
     inline constexpr const char* talentShow = "lka.talentshow";
+    /** Campus's own sidechain compressor (Spec 10 sidechain; no LKA plug-in has a sidechain input). */
+    inline constexpr const char* duck       = "lka.duck";
     inline constexpr const char* vst3       = "vst3";
 }
 

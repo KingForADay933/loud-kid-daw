@@ -16,7 +16,8 @@ juce::String withKey (Command c) { return bindingFor (c).keyText.upToFirstOccurr
 
 MainComponent::MainComponent (std::unique_ptr<Transport> t)
     : transport (std::move (t)), state (session.getDocument(), *transport),
-      topBar (state), browser (state), timeline (state, waveforms)
+      topBar (state), browser (state), timeline (state, waveforms),
+      mixer (state, dynamic_cast<MixerAudio*> (transport.get()))
 {
     refresher.fn = [this] { refreshAll(); };
     juce::LookAndFeel::setDefaultLookAndFeel (&look.laf);
@@ -27,6 +28,20 @@ MainComponent::MainComponent (std::unique_ptr<Transport> t)
     addAndMakeVisible (topBar);
     addAndMakeVisible (browser);
     addAndMakeVisible (timeline);
+    addChildComponent (mixer);
+    mixer.onToggleMaximise = [this] { setMixerOpen (true, ! mixerMaximised); };
+    mixer.onResizeDrag = [this] (int dy)
+    {
+        mixerHeight = juce::jlimit (MixerPanel::minimumHeight, juce::jmax (MixerPanel::minimumHeight, getHeight() - topHeight - 120), mixerHeight + dy);
+        resized();
+    };
+    mixer.onMessage = [this] (const juce::String& text)
+    {
+        state.transientMessage = text;
+        messageShownAt = 0;
+        repaint (0, getHeight() - helpHeight, getWidth(), helpHeight);
+    };
+    topBar.onToggleMixer = [this] { perform (Command::toggleMixer); };
 
     state.onChanged = [this] { refresher.triggerAsyncUpdate(); };
     session.onSongReplaced = [this] { songReplaced(); };
@@ -94,6 +109,7 @@ void MainComponent::songReplaced()
     waveforms.clear();
     clipboard = {};
     state.setDocument (doc);
+    mixer.songReplaced();
     pushCurrentPatterns();
     refreshAll();
 }
@@ -114,6 +130,8 @@ void MainComponent::refreshAll()
     topBar.refresh();
     browser.refresh();
     timeline.refresh();
+    mixer.refresh();
+    topBar.setMixerOpen (mixerOpen);
     if (onTitleChanged)
         onTitleChanged (session.getSongName() + (session.getDocument().isDirty() ? " *" : "") + " - Campus");
     menuItemsChanged();
@@ -144,8 +162,31 @@ void MainComponent::resized()
     if (state.helpStripOn) r.removeFromBottom (helpHeight);
     topBar.setBounds (r.removeFromTop (topHeight));
     browser.setVisible (browserOpen);
+    mixer.setVisible (mixerOpen);
+    mixer.setMaximised (mixerMaximised);
+    if (mixerOpen && mixerMaximised)
+    {
+        // Maximise: the mixer takes everything under the top bar (like the grid's Maximise).
+        browser.setVisible (false);
+        timeline.setVisible (false);
+        mixer.setBounds (r);
+        return;
+    }
+    timeline.setVisible (true);
     if (browserOpen) browser.setBounds (r.removeFromLeft (browserWidth));
+    if (mixerOpen)
+        mixer.setBounds (r.removeFromBottom (juce::jmin (mixerHeight, juce::jmax (MixerPanel::minimumHeight, r.getHeight() - 120))));
     timeline.setBounds (r);
+}
+
+void MainComponent::setMixerOpen (bool open, bool maximise)
+{
+    mixerOpen = open;
+    mixerMaximised = open && maximise;
+    if (open && mixer.getSelectedStrip().isEmpty() && ! state.selectedTracks.isEmpty())
+        mixer.selectStrip (state.selectedTracks[0]);
+    topBar.setMixerOpen (open);
+    resized();
 }
 
 juce::String MainComponent::helpText() const
@@ -474,6 +515,7 @@ void MainComponent::perform (Command c)
             break;
         case Command::toggleBrowser: browserOpen = ! browserOpen; resized(); break;
         case Command::toggleHelp: state.helpStripOn = ! state.helpStripOn; resized(); repaint(); break;
+        case Command::toggleMixer: setMixerOpen (! mixerOpen, mixerMaximised); break;
         case Command::toggleSnap: state.snap.enabled = ! state.snap.enabled; break;
     }
     state.changed();
@@ -680,6 +722,7 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
             item (Command::stayWhereStopped, true, state.stayWhereStopped); m.addSeparator();
             item (Command::toggleSnap, true, state.snap.enabled);
             item (Command::toggleBrowser, true, browserOpen);
+            item (Command::toggleMixer, true, mixerOpen);
             item (Command::toggleHelp, true, state.helpStripOn);
             break;
         case 3:
@@ -713,8 +756,8 @@ void MainComponent::menuItemSelected (int id, int)
         case addInstrument: ed.addTrack (TrackType::instrument, "Instrument"); break;
         case addAudio: ed.addTrack (TrackType::audio, "Audio"); break;
         case addVocal: topBar.onAddVocalBooth(); break;
-        case addBus: ed.addTrack (TrackType::bus, "Bus", BusKind::plain); break;
-        case addFxBus: ed.addTrack (TrackType::bus, "FX bus", BusKind::fx); break;
+        case addBus: mixer.selectStrip (mixer::addPlainBus (session.getDocument())); break;
+        case addFxBus: mixer.selectStrip (mixer::addFxBus (session.getDocument())); break;
         default: break;
     }
     state.changed();

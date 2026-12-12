@@ -9,6 +9,8 @@
 
 using namespace campus;
 
+void testMixer (int& checks, int& failures);   // MixerTests.cpp (Spec 10)
+
 namespace
 {
 int failures = 0, checks = 0;
@@ -491,6 +493,7 @@ int main()
     testRangeEdits();
     testClipboard();
     testTransport();
+    testMixer (checks, failures);
     std::printf ("\n%d checks, %d failed\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }

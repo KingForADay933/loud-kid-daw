@@ -1,5 +1,6 @@
 // LKA Campus: the built-in processors. AGPLv3.
 #include "BuiltinInstruments.h"
+#include "BuiltinInserts.h"
 #include "Model.h"
 #include "StarterKit.h"
 #include "PluginProcessor.h"   // Talent Show (loud-kid-audio plugins/TalentShow/Source)
@@ -102,7 +103,7 @@ engine::ProcessorFactory makeBuiltinFactory()
     {
         if (info.type == InsertType::talentShow)
             return std::make_shared<TalentShowInsert> (info);
-        return nullptr;   // VStrip, Assembly, Honor Roll: the mixer piece. VST3: Spec 11.
+        return makeBuiltinInsert (info);   // VStrip, Assembly, Honor Roll, Duck. VST3: Spec 11.
     };
 }
 } // namespace campus
