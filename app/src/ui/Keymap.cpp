@@ -25,6 +25,7 @@ std::vector<KeyBinding> makeKeymap()
         { Command::compTakeDown,     "Comp: take below",         "Down",             "Campus", { key (K::downKey) } },
         { Command::toggleMetronome,  "Metronome",                "Numpad 7",         "Pro Tools", { key (K::numberPad7) } },
         { Command::audioSettings,    "Audio settings...",        "",                 "Campus", {} },
+        { Command::pluginSettings,   "Plug-ins...",              "",                 "Campus", {} },
         { Command::stayWhereStopped, "Stay where stopped",       "N",                "Campus", { key ('N') } },
         { Command::goToStart,        "Go to song start",         "Home",             "FL Studio", { key (K::homeKey) } },
         { Command::loopSelection,    "Loop selection",           "L",                "Campus", { key ('L') } },
@@ -34,6 +35,9 @@ std::vector<KeyBinding> makeKeymap()
         { Command::saveSong,         "Save",                     "Ctrl+S",           "Pro Tools", { key ('S', ctrl) } },
         { Command::saveSongAs,       "Save as",                  "Ctrl+Shift+S",     "Pro Tools", { key ('S', ctrl | shift) } },
         { Command::importAudio,      "Import audio",             "Ctrl+Shift+U",     "Campus", { key ('U', ctrl | shift) } },
+        // Spec 12 suggested Ctrl+E, but that is Split here (Pro Tools keys); Ctrl+Alt+B is Pro
+        // Tools' Bounce Mix.
+        { Command::exportSong,       "Export (WAV)...",          "Ctrl+Alt+B",       "Pro Tools", { key ('B', ctrl | alt) } },
         { Command::undo,             "Undo",                     "Ctrl+Z",           "Pro Tools", { key ('Z', ctrl) } },
         { Command::redo,             "Redo",                     "Ctrl+Shift+Z",     "Pro Tools", { key ('Z', ctrl | shift), key ('Y', ctrl) } },
         { Command::split,            "Split",                    "Ctrl+E",           "Pro Tools", { key ('E', ctrl) } },

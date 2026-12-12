@@ -147,7 +147,10 @@ jobs:
       - name: Build CampusTimelineTests
         run: cmake --build --preset app-tests
 
-      - name: Run CampusTimelineTests
+      - name: Build CampusPluginTests (with CampusScan and two test VST3s)
+        run: cmake --build --preset plugin-tests
+
+      - name: Run CampusTimelineTests and CampusPluginTests
         run: ctest --test-dir build/app -C Release --verbose --no-tests=error
 
       - name: Build the Campus app
@@ -164,6 +167,18 @@ jobs:
           timeout 300 "$exe" --bounce screenshots/late-bus-pattern-mode.wav --seconds 12 --pattern
           ls -la screenshots/*.wav
 
+      - name: Export check (File > Export from the command line, Spec 12)
+        # Renders "Late Bus" through Honor Roll the way the export panel does and prints the
+        # loudness report; fails if the file is silent.
+        shell: bash
+        run: |
+          mkdir -p screenshots
+          exe=build/app/Campus_artefacts/Release/Campus.exe
+          ls build/app/Campus_artefacts/Release/CampusScan.exe
+          timeout 300 "$exe" --export "screenshots/Late Bus (Master).wav"
+          timeout 300 "$exe" --export "screenshots/Late Bus (Mix).wav" --mix
+          timeout 300 "$exe" --scan-plugins
+
       - name: Screenshots of the window
         # Best effort: a hosted runner's desktop may refuse to draw windows.
         continue-on-error: true
@@ -171,7 +186,7 @@ jobs:
         run: |
           exe=build/app/Campus_artefacts/Release/Campus.exe
           mkdir -p screenshots
-          for scene in 1 2 3 4 5 6 7 8 9 10 11; do
+          for scene in 1 2 3 4 5 6 7 8 9 10 11 12 13 14; do
             timeout 120 "$exe" --screenshot "screenshots/campus-scene-$scene.png" --scene $scene --size 1600x900 || echo "scene $scene failed"
           done
           ls -la screenshots

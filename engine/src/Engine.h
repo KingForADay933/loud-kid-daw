@@ -198,6 +198,15 @@ public:
     void parameterChanged (const juce::ValueTree& node, const juce::Identifier& property);
     /** Builds and swaps in a graph now, waiting for it (tests, and after opening a song). */
     void rebuildNow();
+    /** Export (Spec 12): set before attach() on an engine made only for rendering. Plays straight
+        through (no loop), tells every processor it renders offline, and leaves out the master's
+        inserts for "Mix only". */
+    void setRenderMode (bool offline, bool withMasterInserts)
+    {
+        nonRealtime = offline;
+        options.ignoreLoop = true;
+        options.masterInserts = withMasterInserts;
+    }
 
     /** Message-thread housekeeping, 30-60 times a second: batched rebuilds, freeing old graphs,
         latency changes, finished takes, disk-full stops. */
@@ -283,6 +292,7 @@ private:
     std::function<void()> chainedStructure;
     std::function<void (const juce::ValueTree&, const juce::Identifier&)> chainedParameter;
     SnapshotOptions options;
+    bool nonRealtime = false;
 
     std::shared_ptr<const SessionSnapshot> snapshot;
     std::shared_ptr<const std::vector<FileRef>> files;

@@ -12,6 +12,9 @@ struct ProcessContext
     const float* const* sidechain = nullptr;   // stereo sidechain input (Spec 10), or nullptr
     bool playing = false;
     juce::int64 position = 0;                  // timeline sample of the block's first frame
+    // The song's tempo and metre, for plug-ins that sync to it (Spec 11, "Tempo and transport").
+    double bpm = 120.0, sampleRate = 48000.0;
+    int beatsPerBar = 4;
 };
 
 /** An insert or instrument. It lives outside any one playback graph and is shared by the old and
@@ -43,6 +46,9 @@ public:
     virtual void setLiveMonitoring (bool /*live*/) {}
     /** True when the processor reads ProcessContext::sidechain (Spec 10 sidechain picker). */
     virtual bool hasSidechainInput() const noexcept { return false; }
+    /** Message thread, before prepare(): export renders offline, faster than real time, so
+        plug-ins that offer a better offline mode can use it (Spec 11, Spec 12). */
+    virtual void setNonRealtime (bool /*offline*/) {}
 };
 
 /** Makes the processor for an insert or instrument, or nullptr when it cannot (an unknown type, a

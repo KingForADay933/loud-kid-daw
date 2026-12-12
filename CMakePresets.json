@@ -25,6 +25,7 @@
     { "name": "engine-tests", "displayName": "Engine library tests and device check (Release)", "configurePreset": "windows", "configuration": "Release", "targets": [ "CampusEngineLibTests", "CampusEngineDeviceCheck" ] },
     { "name": "app", "displayName": "Campus app (Release)", "configurePreset": "windows", "configuration": "Release", "targets": [ "Campus" ] },
     { "name": "app-tests", "displayName": "Timeline tests (Release)", "configurePreset": "windows", "configuration": "Release", "targets": [ "CampusTimelineTests" ] },
+    { "name": "plugin-tests", "displayName": "VST3 hosting and export tests (Release)", "configurePreset": "windows", "configuration": "Release", "targets": [ "CampusPluginTests" ] },
     { "name": "linux-all", "configurePreset": "linux", "configuration": "Release" }
   ]
 }

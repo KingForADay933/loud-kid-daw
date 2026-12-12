@@ -484,6 +484,8 @@ void testTransport()
 }
 } // namespace
 
+void runExportTests (int& checks, int& failures);
+
 int main()
 {
     juce::ScopedJuceInitialiser_GUI init;
@@ -497,6 +499,7 @@ int main()
     testTransport();
     runPatternTests (checks, failures);
     testMixer (checks, failures);
+    runExportTests (checks, failures);
     runVocalTests (checks, failures);
     std::printf ("\n%d checks, %d failed\n", checks, failures);
     return failures == 0 ? 0 : 1;

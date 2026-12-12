@@ -49,6 +49,13 @@ public:
     void checkUnsavedThen (std::function<void()> then);
     void openFile (const juce::File& sessionFile);
 
+    /** The processors an export renders with (built-ins and VST3s); null = export is off. */
+    engine::ProcessorFactory renderFactory;
+    /** Songs opened from now on get this plug-in's inserts bypassed (crash recovery, Spec 11). */
+    juce::String bypassPluginOnOpen;
+    /** Opens the export panel (Spec 12). */
+    void showExport();
+
     /** Options > Audio settings (the app owns the device; null hides the item). */
     std::function<void()> onShowAudioSettings;
 

@@ -63,3 +63,17 @@ Not yet: send knobs in the track headers and the thin cables beside them with th
 Built: Draw (default), Paint, Slice, Slip, Mute, Delete, Select, Playback and Smart tools on FL's letters (tap to switch, hold to borrow); edges trim and top corners fade in every tool; Ctrl-drag range, Shift-drag copy and Alt for no snap in every tool; Shift+right-click clip menu; right-click deletes in Draw, Paint and Mute; double-click; Smart zones (6 px trim, 10 px fade corners, upper half select, lower half move, smaller zones on clips under 40 px); split, heal, delete (no ripple), duplicate, copy/cut/paste, mute clip and track, nudge, loop selection, crossfade (F), insert time, delete time, add marker, go to marker (numpad period, number, period), Ctrl-click marker to select to the next; FL navigation (Ctrl+scroll, Page Up/Down, Shift+1 to 5, Alt+A, Alt+F, Ctrl+right-drag box zoom and Ctrl+right-click back, middle-drag, overview strip, Home); stop returns to where playback started with N to stay; follow Page and Smooth, paused by moving the view; fade length and curve handles (Alt-click resets); automatic equal-power crossfades on overlaps, none on touching clips, no automatic edge fades; snap on by default, following zoom; help strip; sound browser with drag and drop; track headers with arm, mute, solo, rename, resize (Ctrl for all), group folding, Ctrl+G and Add track; waveform overviews built off the message thread.
 
 Not yet (each waits on another piece): the step grid and piano roll in the bottom panel (double-click a pattern clip says so), vocal take lanes and swipe comping (Spec 8; comps show read-only), the fade box (Ctrl+F) and the crossover handle (the model's `setFade` has no crossover yet), punch markers, input pickers and FX-bus send knobs in the headers (they are in the mixer), the keymap page in Settings, Tab to transient (Phase 2), and the starter kit in the browser.
+
+## VST3 hosting and WAV export (Specs 11, 12)
+
+- `src/plugins/`: `PluginCatalog` (plugins.json scan cache, blocked list, Recent), `PluginScanner`
+  + `CampusScan` helper (`scan/ScanMain.cpp`, one file per process, 30 s limit), `Vst3Insert`
+  (a VST3 as an engine Processor: stereo/mono layouts, side-chain bus, play head, NaN guard,
+  state bytes), `CrashMarker` (which plug-in was running), `PluginHost` (the app's one service).
+- `src/export/ExportLogic` (headless: settings, names, ranges, tail, TPDF dither, loudness range,
+  report) and `src/audio/Exporter` (offline render through a fresh engine, pre-roll, latency trim).
+- UI: `PluginPicker` (slot menus and search), `PluginsWindow` (Options > Plug-ins),
+  `ExportPanel` (File > Export, Ctrl+Alt+B).
+- `Campus --export out.wav [--mix] [--bits N] [song]` and `Campus --scan-plugins`.
+- Tests: `CampusPluginTests` (preset `plugin-tests`) builds two tiny VST3s (`tests/plugins`) and
+  runs them through CampusScan, the engine, save/reopen and the exporter.

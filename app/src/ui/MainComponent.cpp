@@ -1,5 +1,8 @@
 // LKA Campus main component. AGPLv3.
 #include "MainComponent.h"
+#include "ExportPanel.h"
+#include "PluginsWindow.h"
+#include "Snapshot.h"
 
 namespace campus
 {
@@ -62,6 +65,7 @@ MainComponent::MainComponent (std::unique_ptr<Transport> t)
     session.onSongClosing = [this] { transport->setSong (nullptr); };
     session.onTitleChanged = [this] { refreshAll(); };
     session.isRecording = [this] { return transport->isRecording(); };
+    session.onBeforeSave = [this] { mixer.capturePluginStates(); };
     transport->songFolder = [this]
     {
         if (auto* f = session.getFolder()) return f->getFolder();
@@ -134,7 +138,44 @@ void MainComponent::songReplaced()
     state.setDocument (doc);
     mixer.songReplaced();
     pushCurrentPatterns();
+    if (bypassPluginOnOpen.isNotEmpty())
+    {
+        // Crash recovery (Spec 11): the plug-in Campus died in opens bypassed, so the song opens.
+        int n = 0;
+        for (auto& t : doc.getSong().getTracks())
+            for (auto& ins : t.getStrip().getInserts())
+                if (ins.getType() == InsertType::vst3 && ins.getPluginName() == bypassPluginOnOpen && ! ins.isBypassed())
+                {
+                    SongEditor (doc).setInsertBypass (t.getId(), ins.getSlot(), true);
+                    ++n;
+                }
+        if (n > 0) state.transientMessage = bypassPluginOnOpen + " is bypassed after the crash. Click its dot to turn it back on.";
+    }
     refreshAll();
+}
+
+void MainComponent::showExport()
+{
+    auto& doc = session.getDocument();
+    const auto map = doc.getSong().getTempoMap();
+    ExportPanel::Context c;
+    c.doc = &doc;
+    if (auto* f = session.getFolder()) c.songFolder = f->getFolder();
+    c.songName = session.getSongName();
+    c.factory = renderFactory;
+    const auto loop = doc.getTree().getChildWithName (NodeType::Loop);
+    if (loop.isValid() && (juce::int64) loop[P::end] > (juce::int64) loop[P::start])
+        c.loop = { map.ticksToSamples ((juce::int64) loop[P::start]), map.ticksToSamples ((juce::int64) loop[P::end]) };
+    if (! state.range.isEmpty())
+        c.selection = { map.ticksToSamples (state.range.start), map.ticksToSamples (state.range.end) };
+    engine::SnapshotOptions opts;
+    c.contentEnd = engine::makeSnapshot (doc.getSong(), c.songFolder, opts).contentEnd;
+    c.beforeRender = [this]
+    {
+        if (transport->isPlaying()) transport->stop();
+        mixer.capturePluginStates();   // the export loads each VST3 with what the user hears now
+    };
+    ExportPanel::show (std::move (c));
 }
 
 void MainComponent::pushCurrentPatterns()
@@ -554,6 +595,8 @@ void MainComponent::perform (Command c)
         case Command::saveSong: save(); break;
         case Command::saveSongAs: saveAs(); break;
         case Command::importAudio: importWithChooser(); break;
+        case Command::exportSong: showExport(); break;
+        case Command::pluginSettings: PluginsPanel::show(); break;
         case Command::undo: if (! doc.undoLast()) say ("Nothing to undo."); state.selectedClips.clear(); break;
         case Command::redo: if (! doc.redoLast()) say ("Nothing to redo."); break;
         case Command::split:
@@ -877,7 +920,7 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
         case 0:
             item (Command::newSong); item (Command::openSong); m.addSeparator();
             item (Command::saveSong); item (Command::saveSongAs); m.addSeparator();
-            item (Command::importAudio); m.addSeparator();
+            item (Command::importAudio); item (Command::exportSong); m.addSeparator();
             m.addItem (99, "Quit");
             break;
         case 1:
@@ -923,6 +966,7 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
             m.addSeparator();
             item (Command::toggleMetronome, true, transport->getMetronome());
             item (Command::audioSettings, onShowAudioSettings != nullptr);
+            item (Command::pluginSettings);
             break;
         default: break;
     }

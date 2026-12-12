@@ -5,7 +5,8 @@
 //   Campus --demo                  writes the "Late Bus" sample song to a temp folder and opens it
 //   Campus --screenshot out.png [--scene N] [--size 1600x900]
 //                                  scenes: 1-3 timeline tools, 4 new song, 5 step grid,
-//                                  6 piano roll, 7 step grid maximised, 8 mixer, 9 mixer maximised
+//                                  6 piano roll, 7 step grid maximised, 8 mixer, 9 mixer maximised,
+//                                  12 export panel, 13 Options > Plug-ins, 14 mixer with VST3 slots
 //                                  opens the demo, saves a picture of the window, then quits
 //   Campus --no-audio              runs without the audio engine (silent; the playhead still moves)
 //   Campus --bounce out.wav [--seconds N] [--pattern] [song.campus]
@@ -13,10 +14,20 @@
 //                                  audio device (Song mode, or Pattern mode with --pattern), and
 //                                  writes what it heard: a check that Campus
 //                                  makes sound on a PC without an interface, and in CI
+//   Campus --export out.wav [--mix] [--bits 16|24|32] [song.campus]
+//                                  renders the song (or the demo) the way File > Export does
+//                                  (Spec 12) and prints the loudness report
+//   Campus --scan-plugins          scans the VST3 folders (Spec 11) and lists what it found
 #include "BuiltinInstruments.h"
 #include "DemoSong.h"
 #include "EngineTransport.h"
+#include "ExportPanel.h"
+#include "Exporter.h"
 #include "MainComponent.h"
+#include "CrashMarker.h"
+#include "PluginHost.h"
+#include "PluginsWindow.h"
+#include "Snapshot.h"
 #include "StarterKit.h"
 #include <juce_audio_utils/juce_audio_utils.h>
 
@@ -64,6 +75,25 @@ public:
         for (auto& a : args) a = a.unquoted();
 
         const int shotIndex = args.indexOf ("--screenshot");
+        pluginHost = std::make_unique<plugins::PluginHost>();   // VST3 hosting (Spec 11)
+
+        if (const int exportIndex = args.indexOf ("--export"); exportIndex >= 0)
+        {
+            juce::File song;
+            for (auto& a : args) if (a.endsWithIgnoreCase (".campus")) song = juce::File::getCurrentWorkingDirectory().getChildFile (a);
+            const int bitsIndex = args.indexOf ("--bits");
+            setApplicationReturnValue (exportSong (juce::File::getCurrentWorkingDirectory().getChildFile (args[exportIndex + 1]), song,
+                                                   args.contains ("--mix"), bitsIndex >= 0 ? args[bitsIndex + 1].getIntValue() : 24));
+            quit();
+            return;
+        }
+        if (args.contains ("--scan-plugins"))
+        {
+            setApplicationReturnValue (scanPlugins());
+            quit();
+            return;
+        }
+
         if (const int bounceIndex = args.indexOf ("--bounce"); bounceIndex >= 0)
         {
             const int secondsIndex = args.indexOf ("--seconds");
@@ -81,7 +111,7 @@ public:
         EngineTransport* engineTransport = nullptr;
         if (shotIndex < 0 && ! args.contains ("--no-audio"))
         {
-            auto et = std::make_unique<EngineTransport> (makeBuiltinFactory());
+            auto et = std::make_unique<EngineTransport> (pluginHost->factory (makeBuiltinFactory()));
             engineTransport = et.get();
             transport = std::move (et);
         }
@@ -94,6 +124,16 @@ public:
         auto& main = window->getMain();
         if (engineTransport != nullptr)
             main.onShowAudioSettings = [engineTransport] { showAudioSettings (*engineTransport); };
+        if (shotIndex < 0)
+        {
+            main.renderFactory = pluginHost->factory (makeBuiltinFactory());
+            // Spec 11: the first launch scans everything (Options > Plug-ins shows progress and
+            // Skip); later launches scan only new or changed files, in the background.
+            const bool first = ! pluginHost->getCatalog().hasScannedOnce();
+            if (pluginHost->startScan() > 0 && first)
+                PluginsPanel::show();
+            offerCrashRecovery (main);
+        }
 
         if (args.contains ("--demo") || shotIndex >= 0)
         {
@@ -125,8 +165,10 @@ public:
 
     void shutdown() override
     {
+        shotComponent = nullptr;
         if (window != nullptr) window->getMain().getSession().closeCleanly();
         window = nullptr;
+        pluginHost = nullptr;   // a normal quit clears the plug-in crash marker
     }
 
     void systemRequestedQuit() override
@@ -138,6 +180,88 @@ public:
     void anotherInstanceStarted (const juce::String&) override {}
 
 private:
+    /** Spec 11: Campus died inside a plug-in last time. Offer (never force) to open songs with it
+        bypassed; a plug-in that crashed Campus twice is also offered for the blocked list. */
+    void offerCrashRecovery (MainComponent& main)
+    {
+        const auto name = pluginHost->getLastCrash();
+        if (name.isEmpty()) return;
+        const int count = plugins::CrashMarker::get().crashCount (name);
+        auto opts = juce::MessageBoxOptions()
+                        .withIconType (juce::MessageBoxIconType::WarningIcon)
+                        .withTitle ("Campus closed unexpectedly")
+                        .withMessage ("Campus closed while " + name + " was running. Your autosave and the takes recorded so far are safe.\n\n"
+                                      "Open songs with " + name + " bypassed?" + (count >= 2 ? "\n\nIt has crashed Campus " + juce::String (count) + " times." : juce::String()))
+                        .withButton ("Bypass it", 1)
+                        .withButton ("Leave it on", 0);
+        if (count >= 2) opts = opts.withButton ("Block it", 2);
+        auto sp = juce::Component::SafePointer<MainComponent> (&main);
+        juce::AlertWindow::showAsync (opts, [this, sp, name] (int r)
+        {
+            if (sp == nullptr) return;
+            if (r == 1) { sp->bypassPluginOnOpen = name; sp->getSession().onSongReplaced(); }
+            if (r == 2 && pluginHost != nullptr) { pluginHost->block (name); sp->bypassPluginOnOpen = name; sp->getSession().onSongReplaced(); }
+            if (pluginHost != nullptr) pluginHost->clearLastCrash();
+        });
+    }
+
+    /** --export: what File > Export does, from the command line (CI runs it). */
+    int exportSong (const juce::File& out, juce::File songFile, bool mixOnly, int bits)
+    {
+        if (songFile == juce::File())
+            songFile = writeDemoSong (juce::File::getSpecialLocation (juce::File::tempDirectory)
+                                          .getChildFile ("Campus export " + juce::String (juce::Time::getCurrentTime().toMilliseconds())));
+        SongSession session;
+        auto opened = session.open (songFile);
+        if (opened.result.failed()) { std::printf ("Could not open %s: %s\n", songFile.getFullPathName().toRawUTF8(), opened.result.getErrorMessage().toRawUTF8()); return 1; }
+        auto& doc = session.getDocument();
+        kit::fillEmptyKits (doc);
+        SongEditor (doc).setPlayMode (PlayMode::song);
+
+        Exporter::Job job;
+        job.doc = &doc;
+        job.songFolder = session.getFolder()->getFolder();
+        job.factory = pluginHost != nullptr ? pluginHost->factory (makeBuiltinFactory()) : makeBuiltinFactory();
+        job.settings.mixOnly = mixOnly;
+        job.settings.bits = bits == 16 || bits == 32 ? bits : 24;
+        engine::SnapshotOptions o;
+        job.range = { 0, engine::makeSnapshot (doc.getSong(), job.songFolder, o).contentEnd };
+        job.target = out;
+        Exporter ex (job);
+        if (auto r = ex.begin(); r.failed()) { std::printf ("Export failed: %s\n", r.getErrorMessage().toRawUTF8()); return 1; }
+        const auto t0 = juce::Time::getMillisecondCounterHiRes();
+        while (ex.renderSome (100)) {}
+        if (ex.getResult().failed()) { std::printf ("Export failed: %s\n", ex.getResult().getErrorMessage().toRawUTF8()); return 1; }
+        const auto& rep = ex.getReport();
+        std::printf ("%s\nRendered in %.1f s (latency trimmed: %d samples)\n", rep.toText().toRawUTF8(),
+                     (juce::Time::getMillisecondCounterHiRes() - t0) / 1000.0, ex.getTrimmedLatency());
+        doc.markSaved();
+        session.closeCleanly();
+        // Fails when the file is silent.
+        return rep.integratedLufs > -70.0 ? 0 : 2;
+    }
+
+    /** --scan-plugins: scans in the foreground and prints the catalog. */
+    int scanPlugins()
+    {
+        auto& cat = pluginHost->getCatalog();
+        const auto onDisk = plugins::PluginScanner::listFiles (cat.searchPath());
+        cat.forgetMissing (onDisk);
+        auto scan = plugins::helperScanner (plugins::PluginHost::helperExe());
+        for (auto& s : onDisk)
+            if (cat.filesToScan ({ s }).size() > 0)
+            {
+                std::printf ("Scanning %s\n", s.file.toRawUTF8());
+                cat.applyScan (s, scan (s.file));
+            }
+        cat.setScannedOnce();
+        cat.save();
+        for (auto& d : cat.effects())     std::printf ("  effect      %s (%s) %s\n", d.name.toRawUTF8(), d.manufacturerName.toRawUTF8(), plugins::classIdOf (d).toRawUTF8());
+        for (auto& d : cat.instruments()) std::printf ("  instrument  %s (%s) %s\n", d.name.toRawUTF8(), d.manufacturerName.toRawUTF8(), plugins::classIdOf (d).toRawUTF8());
+        for (auto& b : cat.getBlocked())  std::printf ("  blocked     %s: %s\n", b.stamp.file.toRawUTF8(), b.reason.toRawUTF8());
+        return 0;
+    }
+
     /** Options > Audio settings: the driver (ASIO first), interface, rate and buffer. Saved per PC
         when the window closes. */
     static void showAudioSettings (EngineTransport& t)
@@ -223,7 +347,7 @@ private:
     }
 
     /** Screenshot scenes for review (the owner often reviews from a phone). */
-    static void setUpScene (MainComponent& main, int scene)
+    void setUpScene (MainComponent& main, int scene)
     {
         auto& s = main.getState();
         const auto map = s.map();
@@ -255,6 +379,37 @@ private:
         {
             // A new, empty song.
             main.getSession().newSong();
+        }
+        else if (scene == 12)
+        {
+            // File > Export (Spec 12), with a loop range set so "Loop range" is offered.
+            SongEditor (s.getDocument()).setLoop (0, s.map().ticksPerBar() * 8, false);
+            ExportPanel::Context c;
+            c.doc = &s.getDocument();
+            if (auto* f = main.getSession().getFolder()) c.songFolder = f->getFolder();
+            c.songName = main.getSession().getSongName();
+            c.loop = { 0, 48000 * 8 };
+            shotComponent = std::make_unique<ExportPanel> (std::move (c));
+        }
+        else if (scene == 13)
+        {
+            shotComponent = std::make_unique<PluginsPanel>();
+        }
+        else if (scene == 14)
+        {
+            // VST3s in the mixer (Spec 11) on a PC that does not have them: the slots and their
+            // settings are kept and marked "missing"; the Kit's instrument slot shows its name.
+            auto& doc = s.getDocument();
+            SongEditor ed (doc);
+            auto find = [&] (const char* name) { for (auto& t : doc.getSong().getTracks()) if (t.getName() == name) return t.getId(); return juce::String(); };
+            ed.setInsertPlugin (find ("Vocal 1"), 1, { "1A2B3C4D", "Shimmer Verb", "Example Audio", "2.1" });
+            ed.setInsertPlugin (find ("Guitar loop"), 0, { "5E6F7A8B", "Tape Echo", "Example Audio", "1.0" });
+            const auto keys = ed.addTrack (TrackType::instrument, "Keys");
+            ed.setInstrument (keys, { "0C0FFEE0", "Grand Piano", "Example Audio", "3.0" });
+            auto& m = main.getMixer();
+            m.setDemoMeters (true);
+            main.setMixerOpen (true, true);
+            m.selectStrip (find ("Vocal 1"));
         }
         else if (scene == 8 || scene == 9)
         {
@@ -337,7 +492,8 @@ private:
     void takeScreenshot()
     {
         auto& main = window->getMain();
-        auto img = main.createComponentSnapshot (main.getLocalBounds(), true, 2.0f);
+        juce::Component& target = shotComponent != nullptr ? *shotComponent : static_cast<juce::Component&> (main);
+        auto img = target.createComponentSnapshot (target.getLocalBounds(), true, 2.0f);
         screenshotFile.deleteFile();
         juce::FileOutputStream out (screenshotFile);
         juce::PNGImageFormat png;
@@ -349,8 +505,10 @@ private:
         quit();
     }
 
+    std::unique_ptr<plugins::PluginHost> pluginHost;   // before the window: the engine's VST3s use it
     std::unique_ptr<MainWindow> window;
     juce::File screenshotFile;
+    std::unique_ptr<juce::Component> shotComponent;   // scenes that picture a panel of their own
 };
 } // namespace campus
 

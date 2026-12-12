@@ -74,6 +74,9 @@ struct InsertInfo
     int slot = 0;
     bool bypass = false;
     juce::var params, extra;        // as saved (Spec 2)
+    // Third-party plug-ins (Spec 11): which plug-in, and its own state bytes as last saved.
+    juce::String classId, name, vendor, version;
+    std::shared_ptr<const juce::MemoryBlock> state;
 };
 
 /** Where a strip's output goes: another track, or a pair of physical outputs. */
@@ -139,6 +142,10 @@ struct SnapshotOptions
     /** Comp boundaries crossfade, equal power (Spec 8 default: 10 ms). A segment's own `fade`
         (format 2, X2 handles) wins over this. */
     double compCrossfadeMs = 10.0;
+    /** Export (Spec 12): "Mix only" leaves out the master's own inserts. */
+    bool masterInserts = true;
+    /** Export (Spec 12): renders straight through, whatever the song's loop says. */
+    bool ignoreLoop = false;
     /** Listen (Spec 8): vocal track id -> the take it plays whole instead of its comp. */
     std::map<juce::String, juce::String> listenTakes;
 };

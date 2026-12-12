@@ -54,6 +54,7 @@ SongFolder::LoadResult SongSession::open (const juce::File& sessionFile)
 juce::Result SongSession::save()
 {
     if (! folder) return juce::Result::fail ("This song has no folder yet.");
+    if (onBeforeSave) onBeforeSave();
     auto r = folder->save (*doc, savedBy());
     if (r.wasOk() && onTitleChanged) onTitleChanged();
     return r;
@@ -62,6 +63,7 @@ juce::Result SongSession::save()
 juce::Result SongSession::saveAs (const juce::File& parent, const juce::String& name)
 {
     juce::File newFolder;
+    if (onBeforeSave) onBeforeSave();
     if (! folder)
     {
         auto r = SongFolder::create (parent, name, newFolder);
@@ -116,6 +118,7 @@ void SongSession::timerCallback()
     const auto now = juce::Time::getCurrentTime();
     if (autosave.isDue (now, lastAutosave, doc->getChangeCount(), changeCountAtAutosave, isRecording && isRecording()))
     {
+        if (onBeforeSave) onBeforeSave();
         folder->writeAutosave (*doc, savedBy(), now);
         lastAutosave = now;
         changeCountAtAutosave = doc->getChangeCount();

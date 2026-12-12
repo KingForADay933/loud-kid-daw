@@ -746,6 +746,53 @@ juce::String SongEditor::setInsert (const juce::String& trackId, int slot, const
     return ins[P::id];
 }
 
+namespace
+{
+void applyPluginRef (juce::ValueTree ins, const PluginRef& ref)
+{
+    ins.setProperty (P::classId, ref.classId, nullptr)
+       .setProperty (P::name, ref.name, nullptr)
+       .setProperty (P::vendor, ref.vendor, nullptr)
+       .setProperty (P::version, ref.version, nullptr);
+}
+} // namespace
+
+juce::String SongEditor::setInsertPlugin (const juce::String& trackId, int slot, const PluginRef& ref)
+{
+    if (ref.classId.isEmpty()) return {};
+    ScopedCommand cmd (doc, "Insert");
+    const auto id = setInsert (trackId, slot, InsertType::vst3);
+    if (id.isNotEmpty())
+        applyPluginRef (song().findById (id), ref);   // the node is new in this step: no undo of its own
+    return id;
+}
+
+juce::String SongEditor::setInstrument (const juce::String& trackId, const PluginRef& ref)
+{
+    auto track = song().findTrack (trackId);
+    if (! canEdit() || track.getType() != TrackType::instrument) return {};
+    ScopedCommand cmd (doc, "Instrument");
+    auto* um = cmd.um();
+    juce::ValueTree inst (NodeType::Instrument);
+    inst.copyPropertiesAndChildrenFrom (newInsert (ref.classId.isEmpty() ? InsertType::talentShow : InsertType::vst3, 0), nullptr);
+    inst.removeProperty (P::slot, nullptr);
+    if (ref.classId.isNotEmpty())
+        applyPluginRef (inst, ref);
+    auto old = track.state.getChildWithName (NodeType::Instrument);
+    const int index = old.isValid() ? track.state.indexOf (old) : 0;
+    if (old.isValid())
+        track.state.removeChild (old, um);
+    track.state.addChild (inst, index, um);
+    return inst[P::id];
+}
+
+void SongEditor::setExportSettings (const juce::var& settings)
+{
+    if (! canEdit()) return;
+    song().state.setProperty (P::exportSettings, settings, nullptr);
+    doc.markDirty();
+}
+
 void SongEditor::removeInsert (const juce::String& trackId, int slot)
 {
     auto ins = findInsert (trackId, slot);
@@ -797,6 +844,8 @@ void SongEditor::setVst3State (const juce::String& insertId, const juce::MemoryB
 {
     auto ins = song().findById (insertId);
     if (! canEdit() || ! (ins.hasType (NodeType::Insert) || ins.hasType (NodeType::Instrument))) return;
+    if (auto* old = ins[P::vst3State].getBinaryData(); old != nullptr && *old == state)
+        return;   // unchanged: the song is not marked unsaved
     ins.setProperty (P::vst3State, juce::var (state), nullptr);
     doc.markDirty();
 }

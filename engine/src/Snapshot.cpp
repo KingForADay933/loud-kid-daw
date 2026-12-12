@@ -93,6 +93,15 @@ InsertInfo insertInfo (const Insert& in)
     i.bypass = in.isBypassed();
     i.params = in.getParams();
     i.extra = in.getExtra();
+    if (! in.isBuiltIn())
+    {
+        i.classId = in.state[P::classId].toString();
+        i.name = in.state[P::name].toString();
+        i.vendor = in.state[P::vendor].toString();
+        i.version = in.state[P::version].toString();
+        if (auto* mb = in.state[P::vst3State].getBinaryData())
+            i.state = std::make_shared<const juce::MemoryBlock> (*mb);
+    }
     return i;
 }
 
@@ -333,7 +342,7 @@ SessionSnapshot makeSnapshot (const Song& song, const juce::File& folder, const 
     snap.loopEnabled = (bool) loop[P::enabled];
     snap.loopStart = snap.tempo.ticksToSamples ((juce::int64) loop[P::start]);
     snap.loopEnd = snap.tempo.ticksToSamples ((juce::int64) loop[P::end]);
-    if (snap.loopEnd <= snap.loopStart)
+    if (snap.loopEnd <= snap.loopStart || options.ignoreLoop)
         snap.loopEnabled = false;
 
     std::map<juce::String, int> files;
@@ -377,8 +386,9 @@ SessionSnapshot makeSnapshot (const Song& song, const juce::File& folder, const 
         else if (info.type == TrackType::master)
             info.output.firstChannel = 0;
 
-        for (auto& in : strip.getInserts())
-            info.inserts.push_back (insertInfo (in));
+        if (options.masterInserts || info.type != TrackType::master)
+            for (auto& in : strip.getInserts())
+                info.inserts.push_back (insertInfo (in));
         std::sort (info.inserts.begin(), info.inserts.end(), [] (auto& a, auto& b) { return a.slot < b.slot; });
         if (auto inst = t.getInstrument(); inst.isValid())
             info.instrument = insertInfo (inst);

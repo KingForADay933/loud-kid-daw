@@ -64,6 +64,15 @@ public:
     void say (const juce::String& text) { if (onMessage) onMessage (text); }
     juce::String hoveredSend;   // lights that send's cable (Spec 10)
     void showInsertMenu (const juce::String& trackId, int slot);
+    /** The instrument track's instrument slot (Spec 11): Talent Show or a VST3 instrument. */
+    void showInstrumentMenu (const juce::String& trackId);
+    void openInstrument (const juce::String& trackId);
+    /** "VStrip", or a VST3's name; status gets "missing", "bad output" ... when there is one. */
+    juce::String insertLabel (const Insert&, juce::String* status) const;
+    /** Every VST3 writes its current state into the song (before a save or an export). */
+    void capturePluginStates();
+    /** An instrument track changed instrument (the step grid may want to refresh). */
+    std::function<void (const juce::String& trackId)> onInstrumentChanged;
     void showOutputMenu (const juce::String& trackId);
     void showStripMenu (const juce::String& trackId);
     void showSendMenu (const juce::String& trackId, const juce::String& sendId);
@@ -82,6 +91,9 @@ private:
     void updateMeters();
     void updateLoudness();
     void closeStaleWindows();
+    void openWindow (const juce::String& insertId, const juce::String& title, std::shared_ptr<engine::Processor>,
+                     juce::Component* editor, bool resizable);
+    bool openVst3Window (const juce::String& insertId, const juce::String& title, const Insert&);
     /** Centre x of a strip's top, in panel coordinates (clamped into the visible area), or -1. */
     int stripCentreX (const juce::String& trackId) const;
     juce::Rectangle<int> band() const;
@@ -105,5 +117,6 @@ private:
     Loudness loud;
 
     std::map<juce::String, std::unique_ptr<PluginWindow>> windows;   // by insert id
+    std::map<juce::String, juce::Point<int>> windowPositions;         // Spec 11: reopen where they were
 };
 } // namespace campus
