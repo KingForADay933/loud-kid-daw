@@ -1,6 +1,6 @@
 // LKA Campus mixer panel (Spec 10): channel strips, the routing view and plug-in windows. AGPLv3.
 //
-// Opens in the bottom panel under the timeline (F9, or the Mixer button), with Maximise for the
+// The bottom panel's Mixer tab (F9, or the Mixer button); the panel's Maximise gives it the
 // whole window. Track and bus strips scroll sideways; the Mix bus and Master stay pinned on the
 // right. Selecting a strip (click its name) draws its cables in the band above the strips, with
 // an arrow on every strip it could send to: click = send at 0 dB, Ctrl-click = make it the
@@ -30,10 +30,6 @@ public:
     void selectStrip (const juce::String& trackId);
     juce::String getSelectedStrip() const { return selected; }
 
-    void setMaximised (bool m) { maximised = m; maxButton.setButtonText (m ? "Restore" : "Maximise"); }
-    std::function<void()> onToggleMaximise;
-    /** Drag on the header resizes the panel (delta in pixels, up = taller). */
-    std::function<void (int)> onResizeDrag;
     /** A short message for the help strip ("That route would make a loop."). */
     std::function<void (const juce::String&)> onMessage;
     /** Still, believable meter levels for screenshots (no engine). */
@@ -45,7 +41,6 @@ public:
     void paintOverChildren (juce::Graphics&) override;
     void resized() override;
     void mouseDown (const juce::MouseEvent&) override;
-    void mouseDrag (const juce::MouseEvent&) override;
     void mouseMove (const juce::MouseEvent&) override;
     void mouseExit (const juce::MouseEvent&) override;
 
@@ -99,10 +94,9 @@ private:
     ScrollViewport viewport;
     juce::Component content, pinnedArea;
     std::vector<std::unique_ptr<Strip>> strips, pinned;
-    ChipButton addFxButton { "+ FX bus" }, addBusButton { "+ Bus" }, maxButton { "Maximise" };
+    ChipButton addFxButton { "+ FX bus" }, addBusButton { "+ Bus" };
     juce::String selected;
-    bool maximised = false, demoMeters = false, wasPlaying = false;
-    int dragStartY = 0;
+    bool demoMeters = false, wasPlaying = false;
 
     std::map<juce::String, MeterState> meters;
     lkc::LoudnessMeter loudness;

@@ -1,6 +1,9 @@
 // LKA Campus main window content: top bar, sound browser, timeline, help strip (Spec 9 layout). AGPLv3.
 #pragma once
+#include "BottomPanel.h"
 #include "BrowserPanel.h"
+#include "PianoRollPanel.h"
+#include "StepGridPanel.h"
 #include "MixerPanel.h"
 #include "Keymap.h"
 #include "SongSession.h"
@@ -23,9 +26,15 @@ public:
 
     SongSession& getSession() { return session; }
     MixerPanel& getMixer() { return mixer; }
-    /** The mixer in the bottom panel (F9), or maximised over the timeline. */
+    /** The mixer tab of the bottom panel (F9), optionally maximised over the timeline. */
     void setMixerOpen (bool open, bool maximise = false);
     TimelineState& getState() { return state; }
+    PatternUi& getPatternUi() { return patternUi; }
+    BottomPanel& getBottomPanel() { return bottom; }
+    /** Opens a pattern in the step grid (double-click a pattern clip, Spec 6). */
+    void openPattern (const juce::String& patternId);
+    /** Opens a note row in the piano roll (Spec 13). */
+    void openPianoRoll (const juce::String& patternId, const juce::String& rowId);
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -78,9 +87,13 @@ private:
     TopBar topBar;
     BrowserPanel browser;
     TimelinePanel timeline;
+    PatternUi patternUi { state };
+    BottomPanel bottom;
+    StepGridPanel grid { patternUi };
+    PianoRollPanel piano { patternUi };
     MixerPanel mixer;
-    bool mixerOpen = false, mixerMaximised = false;
-    int mixerHeight = MixerPanel::defaultHeight;
+    static constexpr int mixerTab = 2;
+    int lastPatternTab = 0;
     ClipClipboard clipboard;
     std::unique_ptr<juce::FileChooser> chooser;
     bool browserOpen = true;

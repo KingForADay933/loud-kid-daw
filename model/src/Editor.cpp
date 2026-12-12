@@ -1,6 +1,7 @@
 // LKA Campus session model: commands. AGPLv3.
 #include "Editor.h"
 #include "Ids.h"
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <set>
@@ -876,19 +877,23 @@ void SongEditor::setStep (const juce::String& patternId, const juce::String& row
 {
     auto p = song().findPattern (patternId);
     if (! canEdit() || ! p.isValid() || step < 0) return;
-    const auto tick = (juce::int64) step * p.getStepTicks();
+    const auto stepTicks = juce::jmax<juce::int64> (1, p.getStepTicks());
+    const auto tick = (juce::int64) step * stepTicks;
     if (tick >= p.getLengthTicks()) return;
 
     auto notes = p.state.getChildWithName (P::notes);
     std::vector<int> existing;
     for (int i = 0; i < notes.getNumChildren(); ++i)
-        if (notes.getChild (i)[P::row].toString() == rowId && (juce::int64) notes.getChild (i)[P::tick] == tick)
+    {
+        const auto t = (juce::int64) notes.getChild (i)[P::tick];
+        if (notes.getChild (i)[P::row].toString() == rowId && t >= tick && t < tick + stepTicks)
             existing.push_back (i);
+    }
 
     if (on == ! existing.empty()) return;
     ScopedCommand cmd (doc, on ? "Step on" : "Step off");
     if (on)
-        addNote (patternId, rowId, tick, p.getStepTicks(), velocity);
+        addNote (patternId, rowId, tick, stepTicks, velocity);
     else
         for (auto it = existing.rbegin(); it != existing.rend(); ++it)
             notes.removeChild (*it, cmd.um());
@@ -927,6 +932,212 @@ void SongEditor::removeNote (const juce::String& patternId, int noteIndex)
     if (! canEdit() || ! juce::isPositiveAndBelow (noteIndex, notes.getNumChildren())) return;
     ScopedCommand cmd (doc, "Delete note");
     notes.removeChild (noteIndex, cmd.um());
+}
+
+NoteData NoteData::from (const Note& n)
+{
+    NoteData d;
+    d.row = n.getRow();
+    d.tick = n.getTick();
+    d.length = n.getLengthTicks();
+    d.velocity = n.getVelocity();
+    d.note = n.hasNote() ? n.getNote() : -1;
+    d.slide = n.getSlide();
+    return d;
+}
+
+juce::ValueTree SongEditor::findRow (const juce::String& trackId, const juce::String& rowId) const
+{
+    return song().findTrack (trackId).state.getChildWithName (P::rows).getChildWithProperty (P::id, rowId);
+}
+
+juce::Result SongEditor::setPatternStepTicks (const juce::String& patternId, juce::int64 stepTicks)
+{
+    auto p = song().findPattern (patternId);
+    if (! canEdit() || ! p.isValid()) return juce::Result::fail ("No such pattern.");
+    if (stepTicks != 120 && stepTicks != 160 && stepTicks != 240 && stepTicks != 480)
+        return juce::Result::fail ("Steps are 1/8, 1/16, 1/32 or 1/16 triplets.");
+    if (p.getStepTicks() == stepTicks) return juce::Result::ok();
+    ScopedCommand cmd (doc, "Step size");
+    p.state.setProperty (P::stepTicks, stepTicks, cmd.um());
+    return juce::Result::ok();
+}
+
+void SongEditor::setPatternSwing (const juce::String& patternId, double percent)
+{
+    auto p = song().findPattern (patternId);
+    if (! canEdit() || ! p.isValid()) return;
+    ScopedCommand cmd (doc, "Swing");
+    p.state.setProperty (P::swing, juce::jlimit (0.0, 100.0, percent), cmd.um());
+}
+
+void SongEditor::renameRow (const juce::String& trackId, const juce::String& rowId, const juce::String& name)
+{
+    auto row = findRow (trackId, rowId);
+    if (! canEdit() || ! row.isValid() || name.trim().isEmpty()) return;
+    ScopedCommand cmd (doc, "Rename row");
+    row.setProperty (P::name, name.trim(), cmd.um());
+}
+
+void SongEditor::setRowMute (const juce::String& trackId, const juce::String& rowId, bool on)
+{
+    auto row = findRow (trackId, rowId);
+    if (! canEdit() || ! row.isValid()) return;
+    ScopedCommand cmd (doc, on ? "Mute row" : "Unmute row");
+    row.setProperty (P::mute, on, cmd.um());
+}
+
+void SongEditor::setRowSolo (const juce::String& trackId, const juce::String& rowId, bool on)
+{
+    auto row = findRow (trackId, rowId);
+    if (! canEdit() || ! row.isValid()) return;
+    ScopedCommand cmd (doc, on ? "Solo row" : "Unsolo row");
+    row.setProperty (P::solo, on, cmd.um());
+}
+
+void SongEditor::setRowKind (const juce::String& trackId, const juce::String& rowId, RowKind kind)
+{
+    auto row = findRow (trackId, rowId);
+    if (! canEdit() || ! row.isValid() || Row (row).getKind() == kind) return;
+    ScopedCommand cmd (doc, kind == RowKind::note ? "Make note row" : "Make hit row");
+    row.setProperty (P::kind, toString (kind), cmd.um());
+    const auto root = (juce::int64) Row (row).getRoot();
+    for (auto& p : song().getPatterns())
+    {
+        if (p.getTrackId() != trackId) continue;
+        for (auto n : p.state.getChildWithName (P::notes))
+        {
+            if (n[P::row].toString() != rowId) continue;
+            if (kind == RowKind::note)
+            {
+                n.setProperty (P::note, root, cmd.um());
+                n.setProperty (P::slide, false, cmd.um());
+            }
+            else
+            {
+                n.removeProperty (P::note, cmd.um());
+                n.removeProperty (P::slide, cmd.um());
+            }
+        }
+    }
+}
+
+void SongEditor::setRowTarget (const juce::String& trackId, const juce::String& rowId, const juce::String& pad, int rootNote)
+{
+    auto row = findRow (trackId, rowId);
+    if (! canEdit() || ! row.isValid()) return;
+    ScopedCommand cmd (doc, "Change row sound");
+    row.setProperty (P::target, pad, cmd.um());
+    row.setProperty (P::root, (juce::int64) juce::jlimit (0, 127, rootNote), cmd.um());
+}
+
+void SongEditor::setInstrumentPad (const juce::String& trackId, const juce::String& pad, const juce::var& entry)
+{
+    auto inst = song().findTrack (trackId).getInstrument();
+    if (! canEdit() || ! inst.isValid() || pad.isEmpty()) return;
+    // A fresh object, so the old value stays intact for undo.
+    auto* e = new juce::DynamicObject();
+    auto* pads = new juce::DynamicObject();
+    const auto extra = inst.getExtra();
+    if (auto* old = extra.getDynamicObject())
+        for (auto& prop : old->getProperties())
+            e->setProperty (prop.name, prop.value);
+    if (auto* old = extra.getProperty ("pads", {}).getDynamicObject())
+        for (auto& prop : old->getProperties())
+            pads->setProperty (prop.name, prop.value);
+    if (entry.isVoid()) pads->removeProperty (pad);
+    else pads->setProperty (pad, entry);
+    e->setProperty ("pads", juce::var (pads));
+    ScopedCommand cmd (doc, "Pad sound");
+    inst.state.setProperty (P::extra, juce::var (e), cmd.um());
+}
+
+void SongEditor::writeNote (juce::ValueTree n, const NoteData& d, const Pattern& p, juce::UndoManager* um)
+{
+    const auto len = juce::jmax<juce::int64> (1, p.getLengthTicks());
+    const auto tick = juce::jlimit<juce::int64> (0, len - 1, d.tick);
+    const auto length = juce::jlimit<juce::int64> (1, len - tick, d.length);
+    auto row = findRow (p.getTrackId(), d.row);
+    n.setProperty (P::row, d.row, um)
+     .setProperty (P::tick, tick, um)
+     .setProperty (P::lengthTicks, length, um)
+     .setProperty (P::velocity, (juce::int64) juce::jlimit (1, 127, d.velocity), um);
+    if (Row (row).getKind() == RowKind::note)
+    {
+        n.setProperty (P::note, (juce::int64) juce::jlimit (0, 127, d.note >= 0 ? d.note : Row (row).getRoot()), um)
+         .setProperty (P::slide, d.slide, um);
+    }
+}
+
+namespace
+{
+struct ByTick
+{
+    static int compareElements (const juce::ValueTree& a, const juce::ValueTree& b)
+    {
+        const auto ta = (juce::int64) a[P::tick], tb = (juce::int64) b[P::tick];
+        return ta < tb ? -1 : (ta > tb ? 1 : 0);
+    }
+};
+} // namespace
+
+std::vector<int> SongEditor::sortNotes (juce::ValueTree notes, const std::vector<juce::ValueTree>& follow, juce::UndoManager* um)
+{
+    bool sorted = true;
+    for (int i = 1; i < notes.getNumChildren() && sorted; ++i)
+        sorted = ByTick::compareElements (notes.getChild (i - 1), notes.getChild (i)) <= 0;
+    if (! sorted)
+    {
+        ByTick cmp;
+        notes.sort (cmp, um, true);
+    }
+    std::vector<int> out;
+    for (auto& t : follow) out.push_back (notes.indexOf (t));
+    return out;
+}
+
+std::vector<int> SongEditor::addNotes (const juce::String& patternId, const std::vector<NoteData>& data)
+{
+    auto p = song().findPattern (patternId);
+    if (! canEdit() || ! p.isValid() || data.empty()) return {};
+    ScopedCommand cmd (doc, data.size() == 1 ? "Add note" : "Add notes");
+    auto notes = list (p.state, P::notes, cmd.um());
+    std::vector<juce::ValueTree> made;
+    for (auto& d : data)
+    {
+        if (! findRow (p.getTrackId(), d.row).isValid()) { made.push_back ({}); continue; }
+        juce::ValueTree n (NodeType::Note);
+        writeNote (n, d, p, nullptr);
+        notes.appendChild (n, cmd.um());
+        made.push_back (n);
+    }
+    return sortNotes (notes, made, cmd.um());
+}
+
+std::vector<int> SongEditor::updateNotes (const juce::String& patternId, const std::vector<int>& indices, const std::vector<NoteData>& data)
+{
+    auto p = song().findPattern (patternId);
+    if (! canEdit() || ! p.isValid() || indices.size() != data.size() || indices.empty()) return {};
+    auto notes = p.state.getChildWithName (P::notes);
+    std::vector<juce::ValueTree> follow;
+    for (int i : indices) follow.push_back (notes.getChild (i));
+    ScopedCommand cmd (doc, indices.size() == 1 ? "Edit note" : "Edit notes");
+    for (size_t k = 0; k < follow.size(); ++k)
+        if (follow[k].isValid() && findRow (p.getTrackId(), data[k].row).isValid())
+            writeNote (follow[k], data[k], p, cmd.um());
+    return sortNotes (notes, follow, cmd.um());
+}
+
+void SongEditor::removeNotes (const juce::String& patternId, std::vector<int> indices)
+{
+    auto notes = song().findPattern (patternId).state.getChildWithName (P::notes);
+    if (! canEdit() || ! notes.isValid() || indices.empty()) return;
+    std::sort (indices.begin(), indices.end());
+    indices.erase (std::unique (indices.begin(), indices.end()), indices.end());
+    ScopedCommand cmd (doc, indices.size() == 1 ? "Delete note" : "Delete notes");
+    for (auto it = indices.rbegin(); it != indices.rend(); ++it)
+        if (juce::isPositiveAndBelow (*it, notes.getNumChildren()))
+            notes.removeChild (*it, cmd.um());
 }
 
 // ---- Clips -----------------------------------------------------------------------------------

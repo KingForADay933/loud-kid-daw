@@ -3,7 +3,9 @@
 //   Campus                         opens with a new song
 //   Campus "<song>.campus"         opens that song
 //   Campus --demo                  writes the "Late Bus" sample song to a temp folder and opens it
-//   Campus --screenshot out.png [--scene N] [--size 1600x900]   (scenes 1-4 timeline, 5-6 mixer)
+//   Campus --screenshot out.png [--scene N] [--size 1600x900]
+//                                  scenes: 1-3 timeline tools, 4 new song, 5 step grid,
+//                                  6 piano roll, 7 step grid maximised, 8 mixer, 9 mixer maximised
 //                                  opens the demo, saves a picture of the window, then quits
 //   Campus --no-audio              runs without the audio engine (silent; the playhead still moves)
 //   Campus --bounce out.wav [--seconds N] [--pattern] [song.campus]
@@ -254,10 +256,10 @@ private:
             // A new, empty song.
             main.getSession().newSong();
         }
-        else if (scene == 5 || scene == 6)
+        else if (scene == 8 || scene == 9)
         {
             // The mixer (Spec 10): a Reverb FX bus with vocal sends, Duck on the guitar loop
-            // sidechained from the kit. 5: bottom panel, Vocal 1's routing. 6: maximised, the kit's.
+            // sidechained from the kit. 8: bottom panel, Vocal 1's routing. 9: maximised, the kit's.
             auto& doc = s.getDocument();
             SongEditor ed (doc);
             auto song = doc.getSong();
@@ -277,8 +279,35 @@ private:
             mixer::sidechainTo (doc, find ("Kit"), find ("Guitar loop"));
             auto& m = main.getMixer();
             m.setDemoMeters (true);
-            main.setMixerOpen (true, scene == 6);
-            m.selectStrip (find (scene == 5 ? "Vocal 1" : "Kit"));
+            main.setMixerOpen (true, scene == 9);
+            m.selectStrip (find (scene == 8 ? "Vocal 1" : "Kit"));
+        }
+        else if (scene >= 5 && scene <= 7)
+        {
+            // 5: the step grid on Beat 2. 6: the piano roll on its Keys row. 7: the grid maximised.
+            auto& doc = s.getDocument();
+            auto song = doc.getSong();
+            auto kit = song.getTracks().front();
+            Pattern beat2;
+            for (auto& p : song.getPatterns()) if (p.getName() == "Beat 2") beat2 = p;
+            if (beat2.isValid())
+            {
+                auto keys = kit.getRows()[7].getId();
+                SongEditor ed (doc);
+                // A small chord line for the picture (C minor-ish over two bars of the loop).
+                std::vector<int> old;
+                for (auto& rn : patterns::rowNotes (beat2, keys)) old.push_back (rn.index);
+                ed.removeNotes (beat2.getId(), old);
+                ed.addNotes (beat2.getId(), { { keys, 0, 720, 96, 60, false }, { keys, 0, 720, 84, 63, false }, { keys, 0, 720, 80, 67, false },
+                                              { keys, 960, 480, 90, 58, false }, { keys, 960, 480, 80, 62, false }, { keys, 960, 480, 76, 65, false },
+                                              { keys, 1920, 960, 92, 56, false }, { keys, 1920, 960, 82, 60, false }, { keys, 1920, 960, 78, 63, false },
+                                              { keys, 3000, 360, 100, 67, true }, { keys, 3360, 240, 70, 66, false } });
+                ed.setKey ("C", "minor");
+                main.openPattern (beat2.getId());
+                if (scene == 6) main.openPianoRoll (beat2.getId(), keys);
+                if (scene == 7) main.getBottomPanel().setMaximised (true);
+                s.setPlayheadTick (bar * 4 + ticksPerQuarter * 2);
+            }
         }
         s.changed();
     }

@@ -688,8 +688,7 @@ MixerPanel::MixerPanel (TimelineState& s, MixerAudio* a) : state (s), audio (a)
         selectStrip (addPlainBus (doc()));
         say ("Bus added. Route strips to it with their output box, or click its arrow after selecting a strip.");
     };
-    maxButton.onClick = [this] { if (onToggleMaximise) onToggleMaximise(); };
-    for (auto* b : { &addFxButton, &addBusButton, &maxButton })
+    for (auto* b : { &addFxButton, &addBusButton })
         addAndMakeVisible (*b);
 
     tapL.resize (8192);
@@ -757,8 +756,6 @@ void MixerPanel::resized()
 {
     auto r = getLocalBounds();
     auto header = r.removeFromTop (headerHeight).reduced (8, 3);
-    maxButton.setBounds (header.removeFromRight (maxButton.idealWidth()));
-    header.removeFromRight (6);
     addBusButton.setBounds (header.removeFromRight (addBusButton.idealWidth()));
     header.removeFromRight (6);
     addFxButton.setBounds (header.removeFromRight (addFxButton.idealWidth()));
@@ -912,7 +909,6 @@ void MixerPanel::paintOverChildren (juce::Graphics& g)
 
 void MixerPanel::mouseDown (const juce::MouseEvent& e)
 {
-    dragStartY = e.getScreenY();
     if (! band().contains (e.getPosition())) return;
     for (auto& a : arrows())
         if (a.area.expanded (4).contains (e.getPosition()))
@@ -922,24 +918,13 @@ void MixerPanel::mouseDown (const juce::MouseEvent& e)
         }
 }
 
-void MixerPanel::mouseDrag (const juce::MouseEvent& e)
-{
-    if (e.getMouseDownY() < headerHeight && onResizeDrag != nullptr)
-    {
-        const int dy = dragStartY - e.getScreenY();
-        dragStartY = e.getScreenY();
-        if (dy != 0) onResizeDrag (dy);
-    }
-}
-
 void MixerPanel::mouseMove (const juce::MouseEvent& e)
 {
     bool overArrow = false;
     for (auto& a : arrows())
         if (a.area.expanded (4).contains (e.getPosition()))
             overArrow = true;
-    setMouseCursor (overArrow ? juce::MouseCursor::PointingHandCursor
-                              : e.y < headerHeight ? juce::MouseCursor::UpDownResizeCursor : juce::MouseCursor::NormalCursor);
+    setMouseCursor (overArrow ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
 }
 
 void MixerPanel::mouseExit (const juce::MouseEvent&) { setMouseCursor (juce::MouseCursor::NormalCursor); }

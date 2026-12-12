@@ -29,6 +29,7 @@ public:
     void setPositionSamples (juce::int64 p) override { engine.locate (p); }
 
     void setCurrentPattern (const juce::String& trackId, const juce::String& patternId) override;
+    void previewNote (const juce::String& trackId, const juce::String& rowId, int note, int velocity) override;
     void setMetronome (bool on) override { engine.setMetronome (on); }
     bool getMetronome() const override { return engine.getMetronome(); }
 
@@ -58,6 +59,8 @@ private:
     SongDocument* song = nullptr;
     juce::String deviceError;
     std::map<juce::String, juce::String> currentPatterns;
+    struct Held { juce::String track; int channel, note; juce::uint32 offAt; };
+    std::vector<Held> held;   // preview notes waiting for their note-off
     mutable juce::String cachedStatus;
     mutable juce::uint32 statusAt = 0;
 };

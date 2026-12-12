@@ -502,10 +502,15 @@ void Engine::songChanged()
 std::shared_ptr<InsertSlot> Engine::slotFor (const InsertInfo& info)
 {
     auto& s = slots[info.id];
-    if (s == nullptr || s->type != info.type)
+    // Talent Show loads its pad sounds when it is made, so a changed sound (a sample dropped on
+    // the step grid, Spec 6) makes a new one. The old one plays on until the graph swap.
+    const auto padsJson = info.type == InsertType::talentShow
+                              ? juce::JSON::toString (info.extra.getProperty ("pads", {}), true) : juce::String();
+    if (s == nullptr || s->type != info.type || s->padsJson != padsJson)
     {
         s = std::make_shared<InsertSlot>();
         s->type = info.type;
+        s->padsJson = padsJson;
         s->processor = factory ? factory (info) : nullptr;
         if (s->processor != nullptr && engineCore.getMaxBlock() > 0)
             s->processor->prepare (engineCore.getSampleRate(), engineCore.getMaxBlock());

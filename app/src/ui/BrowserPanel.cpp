@@ -1,11 +1,13 @@
 // LKA Campus sound browser (Phase 1). AGPLv3.
 #include "BrowserPanel.h"
+#include "StarterKit.h"
 
 namespace campus
 {
 BrowserPanel::BrowserPanel (TimelineState& s) : state (s)
 {
-    getProperties().set ("help", "Sound browser: drag a pattern or sound onto the timeline, or click it so Draw (P) and Paint (B) lay it down. F8 folds it.");
+    getProperties().set ("help", "Sound browser: drag a starter kit sound onto a step grid row, or a pattern or audio onto the timeline. F8 folds it.");
+    openGroups = { "Kicks", "Snares", "808s" };
     rebuild();
 }
 
@@ -14,7 +16,23 @@ void BrowserPanel::rebuild()
     items.clear();
     auto song = state.getDocument().getSong();
     items.push_back ({ Item::heading, "Starter kit", "", {}, {}, {} });
-    items.push_back ({ Item::note, "Arrives with the step grid", "", {}, {}, {} });
+    const auto sounds = kit::sounds();
+    if (sounds.empty())
+        items.push_back ({ Item::note, "Kit folder not found", "", {}, {}, {} });
+    juce::String group;
+    for (auto& snd : sounds)
+    {
+        if (snd.group != group)
+        {
+            group = snd.group;
+            int n = 0;
+            for (auto& o : sounds) if (o.group == group) ++n;
+            items.push_back ({ Item::kitGroup, group, juce::String (n), group, {}, {} });
+        }
+        if (openGroups.count (group) > 0)
+            items.push_back ({ Item::kitSound, snd.label.fromFirstOccurrenceOf (" ", false, false), snd.chromatic ? "note" : "",
+                               snd.file, {}, snd.chromatic ? Pal::violet() : Pal::yellow() });
+    }
 
     items.push_back ({ Item::heading, "This song", "", {}, {}, {} });
     for (auto& p : song.getPatterns())
@@ -50,11 +68,14 @@ void BrowserPanel::paint (juce::Graphics& g)
     g.setFont (lkc::Fonts::body (12.0f));
     g.drawText ("Search sounds (Phase 2)", search.reduced (9, 0), juce::Justification::centredLeft);
 
-    int y = top;
+    g.saveState();
+    g.reduceClipRegion (0, top - 4, getWidth(), getHeight() - top + 4);
+    int y = top - scroll;
     for (size_t i = 0; i < items.size(); ++i)
     {
         auto& it = items[i];
         const int h = it.kind == Item::heading ? headingHeight : itemHeight;
+        if (y + h < top - 4 || y > getHeight()) { y += h; continue; }
         auto r = juce::Rectangle<int> (6, y, getWidth() - 12, h);
         if (it.kind == Item::heading)
         {
@@ -64,7 +85,8 @@ void BrowserPanel::paint (juce::Graphics& g)
         }
         else
         {
-            const bool interactive = it.kind == Item::pattern || it.kind == Item::audio || it.kind == Item::action;
+            const bool interactive = it.kind == Item::pattern || it.kind == Item::audio || it.kind == Item::action
+                                  || it.kind == Item::kitGroup || it.kind == Item::kitSound;
             bool current = false;
             for (auto& [track, src] : state.currentSource)
                 if (src == it.id && it.id.isNotEmpty()) current = true;
@@ -74,13 +96,30 @@ void BrowserPanel::paint (juce::Graphics& g)
                 g.fillRoundedRectangle (r.toFloat(), 6.0f);
             }
             auto text = r.reduced (8, 0);
+            if (it.kind == Item::kitGroup)
+            {
+                juce::Path tri;
+                const auto c = text.removeFromLeft (10).toFloat().withSizeKeepingCentre (8, 8);
+                if (openGroups.count (it.id) > 0) tri.addTriangle (c.getX(), c.getY() + 1, c.getRight(), c.getY() + 1, c.getCentreX(), c.getBottom() - 1);
+                else tri.addTriangle (c.getX() + 1, c.getY(), c.getX() + 1, c.getBottom(), c.getRight() - 1, c.getCentreY());
+                g.setColour (Pal::muted());
+                g.fillPath (tri);
+                text.removeFromLeft (4);
+            }
+            if (it.kind == Item::kitSound)
+            {
+                text.removeFromLeft (12);
+                g.setColour (it.colour);
+                g.fillEllipse (text.removeFromLeft (6).withSizeKeepingCentre (6, 6).toFloat());
+                text.removeFromLeft (6);
+            }
             if (it.kind == Item::pattern || it.kind == Item::audio)
             {
                 g.setColour (it.colour);
                 g.fillRoundedRectangle (text.removeFromLeft (8).withSizeKeepingCentre (8, 8).toFloat(), 2.0f);
                 text.removeFromLeft (6);
             }
-            g.setFont (lkc::Fonts::body (12.0f, it.kind == Item::action));
+            g.setFont (lkc::Fonts::body (12.0f, it.kind == Item::action || it.kind == Item::kitGroup));
             g.setColour (it.kind == Item::note ? Pal::muted() : it.kind == Item::action ? Pal::yellow() : Pal::text());
             g.drawText (it.text, text, juce::Justification::centredLeft, true);
             if (it.detail.isNotEmpty())
@@ -92,11 +131,26 @@ void BrowserPanel::paint (juce::Graphics& g)
         }
         y += h;
     }
+    g.restoreState();
+}
+
+int BrowserPanel::contentHeight() const
+{
+    int h = 0;
+    for (auto& it : items) h += it.kind == Item::heading ? headingHeight : itemHeight;
+    return h;
+}
+
+void BrowserPanel::mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& w)
+{
+    scroll = juce::jlimit (0, juce::jmax (0, contentHeight() - (getHeight() - top) + 10), scroll - juce::roundToInt (w.deltaY * 120.0f));
+    repaint();
 }
 
 int BrowserPanel::itemAt (int py) const
 {
-    int y = top;
+    if (py < top - 4) return -1;
+    int y = top - scroll;
     for (size_t i = 0; i < items.size(); ++i)
     {
         const int h = items[i].kind == Item::heading ? headingHeight : itemHeight;
@@ -121,6 +175,18 @@ void BrowserPanel::mouseDown (const juce::MouseEvent& e)
     if (i < 0) return;
     auto& it = items[(size_t) i];
     if (it.kind == Item::action) { if (onImportAudio) onImportAudio(); return; }
+    if (it.kind == Item::kitGroup)
+    {
+        if (openGroups.count (it.id) > 0) openGroups.erase (it.id); else openGroups.insert (it.id);
+        refresh();
+        return;
+    }
+    if (it.kind == Item::kitSound)
+    {
+        state.transientMessage = "Drag " + it.id + " onto a step grid row to give that row this sound, or below the rows to add a row.";
+        state.changed();
+        return;
+    }
     if (it.kind == Item::pattern)
     {
         state.noteSourceUsed (it.trackId, it.id);
@@ -142,7 +208,7 @@ void BrowserPanel::mouseDrag (const juce::MouseEvent& e)
     const int i = itemAt (e.getMouseDownY());
     if (i < 0) return;
     auto& it = items[(size_t) i];
-    if (it.kind != Item::pattern && it.kind != Item::audio) return;
+    if (it.kind != Item::pattern && it.kind != Item::audio && it.kind != Item::kitSound) return;
     if (auto* dnd = juce::DragAndDropContainer::findParentDragContainerFor (this))
     {
         dragStarted = true;
@@ -155,7 +221,7 @@ void BrowserPanel::mouseDrag (const juce::MouseEvent& e)
             g.setFont (lkc::Fonts::body (11.0f, true));
             g.drawText (it.text, 6, 0, 110, 22, juce::Justification::centredLeft, true);
         }
-        dnd->startDragging ("source:" + it.id, this, juce::ScaledImage (img));
+        dnd->startDragging ((it.kind == Item::kitSound ? "kit:" : "source:") + it.id, this, juce::ScaledImage (img));
     }
 }
 } // namespace campus

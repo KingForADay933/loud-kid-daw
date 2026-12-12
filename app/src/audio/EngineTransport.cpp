@@ -99,6 +99,32 @@ void EngineTransport::setCurrentPattern (const juce::String& trackId, const juce
     engine.setCurrentPattern (trackId, patternId);
 }
 
+void EngineTransport::previewNote (const juce::String& trackId, const juce::String& rowId, int note, int velocity)
+{
+    if (song == nullptr) return;
+    auto track = song->getSong().findTrack (trackId);
+    auto rowTree = track.state.getChildWithName (P::rows).getChildWithProperty (P::id, rowId);
+    if (! rowTree.isValid()) return;
+    Row row (rowTree);
+    int channel = 1;
+    if (row.getKind() == RowKind::hit)
+    {
+        note = engine::padNote (row.getTarget());
+        if (note < 0) note = row.getRoot();
+    }
+    else
+    {
+        // A chromatic pad listens on its own channel (Spec 7), saved in the instrument's extra.
+        const auto pad = track.getInstrument().getExtra().getProperty ("pads", {}).getProperty (row.getTarget(), {});
+        const int ch = (int) pad.getProperty ("midiChannel", 0);
+        channel = ch >= 2 && ch <= 16 ? ch : 2;
+        if (note < 0) note = row.getRoot();
+    }
+    note = juce::jlimit (0, 127, note);
+    engine.sendLiveMidi (trackId, juce::MidiMessage::noteOn (channel, note, (juce::uint8) juce::jlimit (1, 127, velocity)));
+    held.push_back ({ trackId, channel, note, juce::Time::getMillisecondCounter() + 350 });
+}
+
 juce::String EngineTransport::getStatusText() const
 {
     // The top bar repaints often; the device status is cheap but not free.
@@ -122,5 +148,16 @@ juce::String EngineTransport::getStatusText() const
 void EngineTransport::timerCallback()
 {
     engine.service();
+    const auto now = juce::Time::getMillisecondCounter();
+    for (auto it = held.begin(); it != held.end();)
+    {
+        if ((juce::int32) (now - it->offAt) >= 0)
+        {
+            engine.sendLiveMidi (it->track, juce::MidiMessage::noteOff (it->channel, it->note));
+            it = held.erase (it);
+        }
+        else
+            ++it;
+    }
 }
 } // namespace campus

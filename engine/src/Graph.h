@@ -14,6 +14,7 @@ struct InsertSlot
     std::shared_ptr<Processor> processor;   // nullptr = pass-through
     std::atomic<bool> bypass { false };
     juce::String type;
+    juce::String padsJson;   // Talent Show: the pad sounds it was made with (Spec 7)
 };
 
 /** Per-track state that outlives any one graph. The message thread writes the controls; the

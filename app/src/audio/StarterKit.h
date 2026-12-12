@@ -40,6 +40,22 @@ juce::File folder();
 /** The file a pad entry names ("starter:<name>" or a full path). */
 juce::File resolve (const juce::String& fileRef);
 
+/** Every sound in the kit folder, grouped the way the sound browser lists them. */
+struct KitSound
+{
+    juce::String file;       // "kick-1-trap-punch.wav"
+    juce::String group;      // "Kicks", "Snares", ... "808s", "Keys"
+    juce::String label;      // "Kick 1 trap punch"
+    bool chromatic = false;  // 808s and keys
+    int root = 60;
+};
+std::vector<KitSound> sounds();
+/** The sound's entry for a Talent Show pad (Spec 7), with a free MIDI channel for chromatic
+    sounds given the pads already in use (the instrument's `extra.pads`). */
+juce::var padEntryFor (const juce::String& file, const juce::var& existingPads);
+/** The first pad (A1..D16) that no row and no pad entry uses yet. */
+juce::String nextFreePad (const Track&);
+
 /** Gives every Talent Show instrument that has no pad sounds yet the starter kit. Not an undo
     step, and the song does not become "unsaved" because of it. */
 void fillEmptyKits (SongDocument&);

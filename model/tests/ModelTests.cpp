@@ -589,6 +589,84 @@ static int writeFixtures (const juce::File& dir)
     return r.wasOk() ? 0 : 1;
 }
 
+static void testPatternEditing()
+{
+    section ("Grid and piano roll commands (Specs 6, 13)");
+    auto doc = createNewSong();
+    SongEditor ed (*doc);
+    auto s = doc->getSong();
+    auto kit = trackNamed (s, "Kit");
+    const auto beat = s.getPatterns().front().getId();
+    const auto kick = kit.getRows()[0].getId();
+    const auto bass = kit.getRows()[6].getId();
+    auto notes = [&] { return s.findPattern (beat).getNotes(); };
+
+    // Step off removes every note that starts inside the step, as one undo step.
+    ed.addNote (beat, kick, 240, 60, 100);
+    ed.addNote (beat, kick, 300, 60, 100);
+    ed.addNote (beat, kick, 480, 60, 100);
+    ed.setStep (beat, kick, 1, false);
+    expect (notes().size() == 1 && notes()[0].getTick() == 480, "step off removes the off-step notes inside it");
+    doc->undoLast();
+    expect (notes().size() == 3, "one undo brings both back");
+    ed.setStep (beat, kick, 1, true);
+    expect (notes().size() == 3, "a step with notes in it counts as on");
+
+    // addNotes / updateNotes keep notes sorted and report indices.
+    auto made = ed.addNotes (beat, { { bass, 1920, 480, 90, 39, false }, { bass, 0, 9999, 100, 36, true } });
+    expect (made.size() == 2 && notes()[(size_t) made[1]].getTick() == 0 && notes()[(size_t) made[0]].getTick() == 1920, "addNotes sorts and maps indices");
+    expect (notes()[(size_t) made[1]].getLengthTicks() == 3840, "a note cannot run past the pattern's end");
+    expect (notes()[(size_t) made[1]].getSlide() && notes()[(size_t) made[1]].getNote() == 36, "pitch and slide kept");
+    auto d = NoteData::from (notes()[(size_t) made[0]]);
+    d.tick = 120; d.note = 41; d.velocity = 200;
+    auto moved = ed.updateNotes (beat, { made[0] }, { d });
+    auto n = notes()[(size_t) moved[0]];
+    expect (n.getTick() == 120 && n.getNote() == 41 && n.getVelocity() == 127, "updateNotes moves, repitches and clamps velocity");
+    for (size_t i = 1; i < notes().size(); ++i)
+        expect (notes()[i - 1].getTick() <= notes()[i].getTick(), "still sorted after a move");
+    d.tick = -50;
+    moved = ed.updateNotes (beat, moved, { d });
+    expect (notes()[(size_t) moved[0]].getTick() == 0, "no start before the pattern");
+    const auto before = notes().size();
+    ed.removeNotes (beat, { moved[0], moved[0] });
+    expect (notes().size() == before - 1, "removeNotes ignores duplicates");
+    doc->undoLast();
+    expect (notes().size() == before, "undo restores it");
+
+    // Step size, swing.
+    expect (ed.setPatternStepTicks (beat, 160).wasOk() && s.findPattern (beat).getStepTicks() == 160, "1/16 triplet steps");
+    expect (ed.setPatternStepTicks (beat, 200).failed(), "odd step sizes refused");
+    ed.setPatternSwing (beat, 150.0);
+    expect (juce::approximatelyEqual (s.findPattern (beat).getSwing(), 100.0), "swing clamps to 100 %");
+
+    // Rows: mute, solo, rename, kind, sound.
+    ed.setRowMute (kit.getId(), kick, true);
+    ed.setRowSolo (kit.getId(), bass, true);
+    ed.renameRow (kit.getId(), kick, "Big kick");
+    auto row0 = s.findTrack (kit.getId()).getRows()[0];
+    expect ((bool) row0.state[P::mute] && row0.getName() == "Big kick", "row mute and rename");
+    expect ((bool) s.findTrack (kit.getId()).getRows()[6].state[P::solo], "row solo");
+    ed.setRowKind (kit.getId(), kick, RowKind::note);
+    bool allPitched = true;
+    for (auto& nn : notes()) if (nn.getRow() == kick) allPitched = allPitched && nn.hasNote() && nn.getNote() == 60;
+    expect (s.findTrack (kit.getId()).getRows()[0].getKind() == RowKind::note && allPitched, "make note row pitches its notes at the root");
+    ed.setRowKind (kit.getId(), kick, RowKind::hit);
+    bool nonePitched = true;
+    for (auto& nn : notes()) if (nn.getRow() == kick) nonePitched = nonePitched && ! nn.hasNote();
+    expect (nonePitched, "back to a hit row drops the pitch");
+    ed.setRowTarget (kit.getId(), kick, "A9", 48);
+    expect (s.findTrack (kit.getId()).getRows()[0].getTarget() == "A9", "row points at a new pad");
+
+    auto* entry = new juce::DynamicObject();
+    entry->setProperty ("file", "starter:kick-3-trap-hard.wav");
+    ed.setInstrumentPad (kit.getId(), "A9", juce::var (entry));
+    auto pads = s.findTrack (kit.getId()).getInstrument().getExtra().getProperty ("pads", {});
+    expect (pads.getProperty ("A9", {}).getProperty ("file", {}).toString() == "starter:kick-3-trap-hard.wav", "pad sound set");
+    doc->undoLast();
+    pads = s.findTrack (kit.getId()).getInstrument().getExtra().getProperty ("pads", {});
+    expect (! pads.hasProperty ("A9"), "undo takes the pad sound away again");
+}
+
 int main (int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI init; // the message manager (UndoManager is a ChangeBroadcaster)
@@ -602,6 +680,7 @@ int main (int argc, char** argv)
     testMigrations();
     testUndo();
     testPatterns();
+    testPatternEditing();
     testComp();
     testTimeAndClips();
     testMixerAndTracks();
