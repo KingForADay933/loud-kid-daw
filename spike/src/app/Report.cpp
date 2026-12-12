@@ -10,8 +10,9 @@ juce::String buildReport (const ResultsStore& store)
     juce::String md;
     md << "# LKA Campus engine spike results\n\n";
     md << "Saved " << juce::Time::getCurrentTime().toString (true, true, false, true) << " by build " << CAMPUS_GIT_COMMIT << ".\n\n";
-    md << "- Computer: " << juce::SystemStats::getComputerName() << ", " << juce::SystemStats::getOperatingSystemName()
-       << ", " << juce::SystemStats::getCpuModel() << " (" << juce::SystemStats::getNumPhysicalCpus() << " cores)\n";
+    // No PC name or CPU model: the report is meant to be committed to a public repo.
+    md << "- Computer: " << juce::SystemStats::getOperatingSystemName() << ", " << juce::SystemStats::getNumPhysicalCpus()
+       << " cores\n";
     md << "- Processors are stand-ins for the LoudKidCore EQ/comp, Assembly and Honor Roll, with the same latencies (0, 77, 857 samples).\n";
     md << "- Pass criteria: Spec 3, \"Engine spike\" (docs/specs/03-engine-threading.md).\n\n";
 
@@ -59,6 +60,10 @@ juce::String buildReport (const ResultsStore& store)
             md << "\n";
         }
     }
+    // Keep the Windows username out of committed reports: show paths under the home folder as %USERPROFILE%.
+    const auto home = juce::File::getSpecialLocation (juce::File::userHomeDirectory).getFullPathName();
+    if (home.isNotEmpty())
+        md = md.replace (home, "%USERPROFILE%", true);
     return md;
 }
 

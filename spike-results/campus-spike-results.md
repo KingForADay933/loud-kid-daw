@@ -2,7 +2,7 @@
 
 Saved 11 Dec 2026 13:49 by build 67b0ae3.
 
-- Computer: DESKTOP-I24K63D, Windows 11, AMD Ryzen 9 6900HX with Radeon Graphics (8 cores)
+- Computer: Windows 11, 8 cores
 - Processors are stand-ins for the LoudKidCore EQ/comp, Assembly and Honor Roll, with the same latencies (0, 77, 857 samples).
 - Pass criteria: Spec 3, "Engine spike" (docs/specs/03-engine-threading.md).
 
@@ -109,7 +109,7 @@ Pass when: Kill the app mid-recording: the take opens in another app, missing at
 - Frames captured at the last marker (up to 50 ms before the kill): 720384
 - Missing from the file: 9344 frames, 194.667 ms (limit 1 s)
 - Take sidecar finalised: false (false means crash recovery would offer this take back)
-- Take folder: C:\Users\Darius\Documents\CampusSpike\takes
+- Take folder: %USERPROFILE%\Documents\CampusSpike\takes
 - Owner's answer: Opened and played in another app
 
 ## Windows Audio (Exclusive Mode)
@@ -203,6 +203,6 @@ Pass when: Kill the app mid-recording: the take opens in another app, missing at
 - Missing from the file: 4752 frames, 99 ms (limit 1 s)
 - Take sidecar finalised: false (false means crash recovery would offer this take back)
 - Note: Not at the gate settings (48 kHz, 128 samples); does not count for the gate
-- Take folder: C:\Users\Darius\Documents\CampusSpike\takes
+- Take folder: %USERPROFILE%\Documents\CampusSpike\takes
 - Owner's answer: Opened and played in another app
 

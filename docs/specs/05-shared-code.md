@@ -54,7 +54,7 @@ flowchart LR
 Set `CAMPUS_LKA_DIR` to a local `loud-kid-audio` clone and Campus builds against that folder, edits and all, instead of the pinned download:
 
 ```bat
-cmake -B build -G "Visual Studio 18 2026" -A x64 -DCAMPUS_LKA_DIR="C:\Users\Darius\Documents\GitHub\loud-kid-audio"
+cmake -B build -G "Visual Studio 18 2026" -A x64 -DCAMPUS_LKA_DIR="%USERPROFILE%\Documents\GitHub\loud-kid-audio"
 ```
 
 CMake prints which source it used, and warns when a local clone is in use, so a build made against unmerged plug-in-repo edits is easy to spot.
