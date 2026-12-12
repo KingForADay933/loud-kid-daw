@@ -2,9 +2,11 @@
 // rate in Audio/, WAVs already at the song's rate are copied byte for byte, the resampler keeps
 // pitch and length and doesn't alias, and a bad file leaves nothing behind. AGPLv3.
 #include "AudioImport.h"
+#include "NewSong.h"
 #include <cmath>
 #include <cstdio>
 
+using namespace campus;
 using namespace campus::audioimport;
 
 namespace
@@ -223,6 +225,68 @@ void testSpeed()
     expect (ms < 15000, "in under 15 s");
     dir.deleteRecursively();
 }
+
+/** A song saved before imports were converted: a 44.1 kHz WAV in a 48 kHz song's pool, its pool
+    length scaled to 48 kHz. The engine played it sample for sample, so a click 1 s into the file
+    sounded at 0.919 s on the timeline while the waveform drew it at 1 s. */
+void testOldSongPoolIsRepaired()
+{
+    std::printf ("Open: pool files at another rate are converted, so sound and waveform line up\n");
+    auto parent = tempDir ("campus-pool-rate");
+    juce::File folderFile;
+    auto r = SongFolder::create (parent, "Old Song", folderFile);
+    expect (r.wasOk(), "song folder made: " + r.getErrorMessage());
+    SongFolder folder (folderFile);
+    auto audioDir = folderFile.getChildFile ("Audio");
+    audioDir.createDirectory();
+
+    // 3 s at 44.1 kHz with a click at exactly 1.000 s (file time).
+    const int n = 3 * 44100;
+    juce::AudioBuffer<float> b (2, n);
+    b.clear();
+    for (int c = 0; c < 2; ++c) b.setSample (c, 44100, 0.9f);
+    auto src = audioDir.getChildFile ("Beat.wav");
+    {
+        juce::WavAudioFormat wav;
+        std::unique_ptr<juce::OutputStream> st = std::make_unique<juce::FileOutputStream> (src);
+        auto w = wav.createWriterFor (st, juce::AudioFormatWriterOptions().withSampleRate (44100).withNumChannels (2).withBitsPerSample (24));
+        w->writeFromAudioSampleBuffer (b, 0, n);
+    }
+
+    auto doc = createNewSong();
+    expect (doc->getSong().getSampleRate() == 48000, "new songs are 48 kHz");
+    SongEditor ed (*doc);
+    const auto oldLength = (juce::int64) std::llround (n * 48000.0 / 44100.0); // what the old import stored
+    const auto id = ed.addAudioFile ({ "Audio/Beat.wav", SongFolder::hashFile (src), 2, oldLength });
+    const auto track = ed.addTrack (TrackType::audio, "Beat");
+    const auto clip = ed.addAudioClip (doc->getSong().findTrack (track).getLanes().front().getId(), id, 0, LockMode::time);
+    expect (juce::exactlyEqual (fileSampleRate (src), 44100.0), "the old pool file is 44.1 kHz");
+
+    auto report = convertPoolToSongRate (*doc, folder);
+    expect (report.fixed.size() == 1 && report.failed.isEmpty(), "one file converted");
+    auto entry = doc->getSong().findAudioFile (id);
+    expect (entry.getFile() == "Audio/Beat 48k.wav", "pool entry now points at Audio/Beat 48k.wav: " + entry.getFile());
+    auto converted = folderFile.getChildFile (entry.getFile());
+    auto l = load (converted);
+    expect (juce::exactlyEqual (l.rate, 48000.0), "converted file is 48 kHz");
+    expect (std::abs (entry.getLength() - oldLength) <= 1 && entry.getLength() == l.audio.getNumSamples(),
+            "pool length is the file's real length and matches what the clip expects");
+    expect (entry.getHash() == SongFolder::hashFile (converted), "hash is the new file's");
+    expect (Clip (doc->getSong().findById (clip)).getSource() == id, "the clip still plays the entry");
+
+    // Where the engine now plays the click (sample for sample) is where the waveform draws it:
+    // song sample 48000, i.e. 1.000 s.
+    int peakAt = 0;
+    float peak = 0;
+    for (int i = 0; i < l.audio.getNumSamples(); ++i)
+        if (std::abs (l.audio.getSample (0, i)) > peak) { peak = std::abs (l.audio.getSample (0, i)); peakAt = i; }
+    expect (std::abs (peakAt - 48000) <= 1, "click lands at 1.000 s on the timeline: sample " + juce::String (peakAt));
+    expect (src.existsAsFile(), "the original 44.1 kHz file is kept");
+
+    auto again = convertPoolToSongRate (*doc, folder);
+    expect (! again.anyFixed() && again.failed.isEmpty(), "a second open changes nothing");
+    parent.deleteRecursively();
+}
 } // namespace
 
 void runImportTests (int& checks, int& failures)
@@ -236,4 +300,5 @@ void runImportTests (int& checks, int& failures)
     testMp3();
     testBadFiles();
     testSpeed();
+    testOldSongPoolIsRepaired();
 }

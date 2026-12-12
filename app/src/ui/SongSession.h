@@ -29,6 +29,8 @@ public:
     /** Called just before a save, Save As or autosave: VST3s write their current state into the
         song here, so Plugins/ gets what the user hears (Spec 2, Spec 11). */
     std::function<void()> onBeforeSave;
+    /** A one-line note for the help strip (for example: audio converted to the song's rate on open). */
+    std::function<void (const juce::String&)> onNotice;
     /** Called after a save, an autosave or anything that changes the title. */
     std::function<void()> onTitleChanged;
 
@@ -54,6 +56,9 @@ public:
 private:
     void timerCallback() override;
     void replace (std::unique_ptr<SongDocument>, std::optional<SongFolder>);
+    /** Pool files at another rate than the song's are converted on open (they would play fast or
+        slow, out of time with their waveforms). Returns the note for onNotice, empty if none. */
+    juce::String fixPoolRates();
 
     std::unique_ptr<SongDocument> doc;
     std::optional<SongFolder> folder;

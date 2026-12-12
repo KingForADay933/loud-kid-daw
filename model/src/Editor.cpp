@@ -1422,6 +1422,21 @@ juce::String SongEditor::addAudioFile (const RecordedFile& f)
     return a[P::id];
 }
 
+bool SongEditor::relinkAudioFile (const juce::String& audioId, const RecordedFile& f)
+{
+    auto a = song().findAudioFile (audioId);
+    if (! canEdit() || ! a.isValid() || f.file.isEmpty()) return false;
+    ScopedCommand cmd (doc, "Convert audio to the song's rate");
+    auto t = a.state;
+    t.setProperty (P::file, f.file.replaceCharacter ('\\', '/'), cmd.um());
+    t.setProperty (P::hash, f.hash, cmd.um());
+    t.setProperty (P::sampleRate, (juce::int64) song().getSampleRate(), cmd.um());
+    t.setProperty (P::channels, (juce::int64) f.channels, cmd.um());
+    t.setProperty (P::length, f.length, cmd.um());
+    t.removeProperty (P::missing, cmd.um());
+    return true;
+}
+
 juce::String SongEditor::allocatePass (int* passNumber)
 {
     // Not an undo step: pass numbers name files, and a name is never reused (Spec 2).

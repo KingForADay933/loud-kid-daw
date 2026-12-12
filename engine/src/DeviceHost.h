@@ -42,6 +42,15 @@ public:
     void setLoopbackCorrection (int samples) { latCal = samples; engine.setLoopbackCorrection (samples); }
     int getLoopbackCorrection() const { return latCal; }
 
+    /** Spec 3: the interface runs at the song's rate. The engine never resamples, so a 48 kHz song
+        on an interface at 44.1 kHz would play 8% slow and flat (and record takes at the wrong
+        rate). Switches the open device to `rate` if its driver offers it. Returns an empty string
+        when the device now runs at `rate` (or no device is open), else a text for the user.
+        Restarts the device, so call it while stopped. Message thread. */
+    juce::String matchSampleRate (double rate);
+    /** The rate in `available` that equals `rate` (within 1 Hz), or 0 if there is none. */
+    static double findRate (const juce::Array<double>& available, double rate);
+
     static constexpr int defaultBufferSize = 128;
     static constexpr double defaultSampleRate = 48000.0;
 

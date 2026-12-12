@@ -200,6 +200,10 @@ public:
 
     // ---- Audio pool, takes and comps ----------------------------------------------------
     juce::String addAudioFile (const RecordedFile&);
+    /** Points a pool entry at a new file (for example a copy converted to the song's rate), with
+        its hash, channels and length. Clips that use the entry keep their samples. False if the
+        entry is not there or the song is read-only. */
+    bool relinkAudioFile (const juce::String& audioId, const RecordedFile&);
     /** Next pass id for one press of record, shared by every armed track (Spec 1). The pass
         counter only goes up, so file names are never reused. */
     juce::String allocatePass (int* passNumber = nullptr);

@@ -504,6 +504,18 @@ static void testTimeAndClips()
     ed.setClipGain (clip, -500.0);
     expect (std::isinf (Clip (s.findById (clip)).getGainDb()), "very low gain = -inf");
     expect (ed.setTempo (5.0).failed(), "silly tempo refused");
+
+    // A pool file converted to the song's rate: the entry points at the new file, clips stay.
+    const auto before = Clip (s.findById (clip)).getStart();
+    expect (ed.relinkAudioFile (audio, { "Audio\\g 48k.wav", "h2", 2, 48001 }), "relink a pool entry");
+    auto relinked = s.findAudioFile (audio);
+    expect (relinked.getFile() == "Audio/g 48k.wav" && relinked.getHash() == "h2" && relinked.getLength() == 48001,
+            "relinked entry has the new file, hash and length");
+    expect (Clip (s.findById (clip)).getStart() == before && Clip (s.findById (clip)).getSource() == audio,
+            "clips using the entry keep their place");
+    doc->getUndoManager().undo();
+    expect (s.findAudioFile (audio).getFile() == "Audio/g.wav", "relink is one undo step");
+    expect (! ed.relinkAudioFile ("nope", { "Audio/x.wav", "h", 1, 1 }), "relink of a missing entry refused");
 }
 
 static void testMixerAndTracks()
