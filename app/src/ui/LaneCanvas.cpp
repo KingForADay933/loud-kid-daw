@@ -1,5 +1,6 @@
 // LKA Campus arrangement lanes. AGPLv3.
 #include "LaneCanvas.h"
+#include "AudioImport.h"
 #include <cmath>
 
 namespace campus
@@ -1224,8 +1225,7 @@ void LaneCanvas::itemDropped (const SourceDetails& d)
 bool LaneCanvas::isInterestedInFileDrag (const juce::StringArray& files)
 {
     for (auto& f : files)
-        if (f.endsWithIgnoreCase (".wav") || f.endsWithIgnoreCase (".aif") || f.endsWithIgnoreCase (".aiff")
-            || f.endsWithIgnoreCase (".flac"))
+        if (audioimport::canImport (f))
             return true;
     return false;
 }

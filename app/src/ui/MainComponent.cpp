@@ -1,6 +1,7 @@
 // LKA Campus main component. AGPLv3.
 #include "MainComponent.h"
 #include "ExportPanel.h"
+#include "AudioImport.h"
 #include "PluginsWindow.h"
 #include "Snapshot.h"
 
@@ -836,7 +837,7 @@ void MainComponent::openFile (const juce::File& file)
 
 void MainComponent::importWithChooser()
 {
-    chooser = std::make_unique<juce::FileChooser> ("Import audio", juce::File::getSpecialLocation (juce::File::userMusicDirectory), "*.wav;*.aif;*.aiff;*.flac");
+    chooser = std::make_unique<juce::FileChooser> ("Import audio", juce::File::getSpecialLocation (juce::File::userMusicDirectory), audioimport::chooserPattern());
     chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::canSelectMultipleItems,
         [this] (const juce::FileChooser& fc)
         {
@@ -882,6 +883,8 @@ void MainComponent::importFiles (const juce::StringArray& files, juce::String la
     }
     juce::StringArray failed;
     auto at = tick;
+    // MP3s and files at another rate are converted to WAV here (a few seconds for a long beat).
+    juce::MouseCursor::showWaitCursor();
     auto lane = doc.getSong().findById (laneId);
     const auto trackId = lane.getParent().getParent()[P::id].toString();
     for (auto& path : files)
@@ -893,6 +896,7 @@ void MainComponent::importFiles (const juce::StringArray& files, juce::String la
         state.noteSourceUsed (trackId, audioId);
         if (auto c = state.getEdits().findClip (clip); c.isValid()) at = spanOf (Clip (c), state.map()).end;
     }
+    juce::MouseCursor::hideWaitCursor();
     if (! failed.isEmpty()) showMessage ("Some files weren't imported", failed.joinIntoString ("\n"));
     state.changed();
 }
