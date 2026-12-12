@@ -62,6 +62,8 @@ public:
     juce::AudioDeviceManager& deviceManager() { return device.manager(); }
     /** Writes the device settings to Campus.settings (after the Audio settings window closes). */
     void saveDeviceSettings();
+    /** Campus.settings (per PC): the device, and app choices such as where plug-in window keys go. */
+    juce::PropertiesFile& getSettings() { return *settings; }
 
 private:
     void timerCallback() override;

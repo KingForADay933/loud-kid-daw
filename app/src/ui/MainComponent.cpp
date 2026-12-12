@@ -48,6 +48,12 @@ MainComponent::MainComponent (std::unique_ptr<Transport> t)
         messageShownAt = 0;
         repaint (0, getHeight() - helpHeight, getWidth(), helpHeight);
     };
+    // Plug-in windows (Spec 11 addendum): a press on this window closes unpinned ones, and with
+    // "Keys: Campus" the shortcuts work while a plug-in window has focus.
+    mixer.isCampusWindow = [this] (juce::Component* top) { return top != nullptr && top == getTopLevelComponent(); };
+    mixer.onPluginWindowKey = [this] (const juce::KeyPress& k) { return keyFromPluginWindow (k); };
+    mixer.onPluginWindowKeyUp = [this] { keyStateChanged (false); };
+    juce::Desktop::getInstance().addFocusChangeListener (this);
     topBar.onToggleMixer = [this] { perform (Command::toggleMixer); };
     bottom.onTabChanged = [this] (int tab)
     {
@@ -127,6 +133,7 @@ MainComponent::MainComponent (std::unique_ptr<Transport> t)
 
 MainComponent::~MainComponent()
 {
+    juce::Desktop::getInstance().removeFocusChangeListener (this);
     stopTimer();
     transport->setSong (nullptr);
     session.getDocument().onStructureChanged = nullptr;
@@ -407,6 +414,26 @@ void MainComponent::followPlayhead()
 }
 
 // ---- Keys --------------------------------------------------------------------------------------
+
+void MainComponent::globalFocusChanged (juce::Component* focused)
+{
+    if (focused != nullptr && (focused == this || isParentOf (focused))) lastFocus = focused;
+}
+
+bool MainComponent::keyFromPluginWindow (const juce::KeyPress& key)
+{
+    // As if this window had focus: the panel that had it (piano roll, step grid...) first, then
+    // up to here. Never a text box, or "Keys: Campus" would type into it.
+    juce::Component* c = this;
+    if (auto* f = lastFocus.getComponent(); f != nullptr && (f == this || isParentOf (f)) && dynamic_cast<juce::TextEditor*> (f) == nullptr)
+        c = f;
+    for (; c != nullptr; c = c->getParentComponent())
+    {
+        if (c->keyPressed (key)) return true;
+        if (c == this) break;
+    }
+    return false;
+}
 
 bool MainComponent::keyPressed (const juce::KeyPress& key)
 {
