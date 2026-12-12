@@ -36,13 +36,16 @@ set(CAMPUS_APP_DEFS
 
 if(CAMPUS_APP_TESTS)
     juce_add_console_app(CampusTimelineTests PRODUCT_NAME "Campus Timeline Tests")
-    target_sources(CampusTimelineTests PRIVATE tests/TimelineTests.cpp tests/PatternTests.cpp tests/MixerTests.cpp tests/ExportTests.cpp tests/VocalTests.cpp src/audio/Ducker.cpp)
+    target_sources(CampusTimelineTests PRIVATE tests/TimelineTests.cpp tests/PatternTests.cpp tests/MixerTests.cpp tests/ExportTests.cpp tests/VocalTests.cpp tests/ImportTests.cpp
+        src/audio/Ducker.cpp src/audio/AudioImport.cpp)
     target_include_directories(CampusTimelineTests PRIVATE src/audio ${CMAKE_SOURCE_DIR}/engine/src)
-    target_compile_definitions(CampusTimelineTests PRIVATE ${CAMPUS_APP_DEFS})
+    target_compile_definitions(CampusTimelineTests PRIVATE ${CAMPUS_APP_DEFS}
+        CAMPUS_APP_TEST_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
     target_link_libraries(CampusTimelineTests
         PRIVATE
             CampusTimeline
             juce::juce_audio_basics
+            juce::juce_audio_formats
         PUBLIC
             juce::juce_recommended_config_flags
             juce::juce_recommended_warning_flags)
@@ -81,6 +84,7 @@ if(CAMPUS_APP)
         src/audio/BuiltinInstruments.cpp
         src/audio/BuiltinInserts.cpp
         src/audio/Ducker.cpp
+        src/audio/AudioImport.cpp
         src/audio/EngineTransport.cpp
         src/audio/Exporter.cpp
         src/ui/ExportPanel.cpp

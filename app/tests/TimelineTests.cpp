@@ -485,6 +485,7 @@ void testTransport()
 } // namespace
 
 void runExportTests (int& checks, int& failures);
+void runImportTests (int& checks, int& failures); // ImportTests.cpp (Spec 2 import)
 
 int main()
 {
@@ -501,6 +502,7 @@ int main()
     testMixer (checks, failures);
     runExportTests (checks, failures);
     runVocalTests (checks, failures);
+    runImportTests (checks, failures);
     std::printf ("\n%d checks, %d failed\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }

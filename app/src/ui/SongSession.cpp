@@ -1,6 +1,6 @@
 // LKA Campus song session. AGPLv3.
 #include "SongSession.h"
-#include <juce_audio_formats/juce_audio_formats.h>
+#include "AudioImport.h"
 
 namespace campus
 {
@@ -89,20 +89,17 @@ juce::Result SongSession::saveAs (const juce::File& parent, const juce::String& 
 juce::Result SongSession::importAudio (const juce::File& source, juce::String& audioIdOut)
 {
     if (! folder) return juce::Result::fail ("Save the song first, so the audio has a folder to go in.");
-    juce::AudioFormatManager formats;
-    formats.registerBasicFormats();
-    std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (source));
-    if (reader == nullptr) return juce::Result::fail ("Campus can't read " + source.getFileName() + ".");
-
-    juce::File copy;
-    if (auto r = folder->importCopy (source, copy); r.failed()) return r;
+    // Spec 2: Audio/ holds WAVs at the song's rate. MP3s, other formats and other rates are
+    // converted here, once; the engine never resamples.
+    audioimport::Imported imported;
+    if (auto r = audioimport::importInto (source, folder->getSubfolder ("Audio"), doc->getSong().getSampleRate(), imported);
+        r.failed())
+        return r;
     RecordedFile rf;
-    rf.file = folder->relativePathOf (copy);
-    rf.hash = SongFolder::hashFile (copy);
-    rf.channels = (int) reader->numChannels;
-    // Pool lengths are at the song's rate (Spec 1); a file at another rate is resampled on playback.
-    rf.length = (juce::int64) std::llround ((double) reader->lengthInSamples
-                                            * doc->getSong().getSampleRate() / juce::jmax (1.0, reader->sampleRate));
+    rf.file = folder->relativePathOf (imported.file);
+    rf.hash = SongFolder::hashFile (imported.file);
+    rf.channels = imported.channels;
+    rf.length = imported.length;
     audioIdOut = SongEditor (*doc).addAudioFile (rf);
     return audioIdOut.isNotEmpty() ? juce::Result::ok() : juce::Result::fail ("The song is read-only.");
 }
