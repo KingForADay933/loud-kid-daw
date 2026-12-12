@@ -181,6 +181,23 @@ void EngineTransport::previewNote (const juce::String& trackId, const juce::Stri
     held.push_back ({ trackId, channel, note, juce::Time::getMillisecondCounter() + 350 });
 }
 
+void EngineTransport::followSongRate()
+{
+    // The engine plays the song at the device's rate, sample for sample. If the interface runs at
+    // another rate than the song's, everything plays fast or slow and drifts from its waveform,
+    // so the interface follows the song (Spec 3). Only while stopped: switching restarts it.
+    if (song == nullptr || engine.isPlaying() || engine.isRecording()) return;
+    auto* dev = device.manager().getCurrentAudioDevice();
+    if (dev == nullptr || ! engine.sampleRateMismatch()) { rateTriedFor = {}; return; }
+    const auto key = dev->getName() + "@" + juce::String (song->getSong().getSampleRate());
+    if (key == rateTriedFor) return;
+    rateTriedFor = key;
+    const auto problem = device.matchSampleRate ((double) song->getSong().getSampleRate());
+    cachedStatus = {};
+    if (problem.isNotEmpty() && onProblem) onProblem (problem);
+    else saveDeviceSettings();
+}
+
 juce::String EngineTransport::getStatusText() const
 {
     // The top bar repaints often; the device status is cheap but not free.
@@ -204,6 +221,7 @@ juce::String EngineTransport::getStatusText() const
 void EngineTransport::timerCallback()
 {
     engine.service();
+    followSongRate();
     const auto now = juce::Time::getMillisecondCounter();
     for (auto it = held.begin(); it != held.end();)
     {

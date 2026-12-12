@@ -256,4 +256,61 @@ juce::Result importInto (const juce::File& source, const juce::File& audioFolder
     if (progress) progress (1.0);
     return juce::Result::ok();
 }
+
+double fileSampleRate (const juce::File& f)
+{
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    std::unique_ptr<juce::AudioFormatReader> r (formats.createReaderFor (f));
+    return r != nullptr ? r->sampleRate : 0.0;
+}
+
+PoolRateReport convertPoolToSongRate (SongDocument& doc, const SongFolder& folder,
+                                      const std::function<void (double)>& progress)
+{
+    PoolRateReport report;
+    if (doc.isReadOnly()) return report;
+    const double songRate = (double) doc.getSong().getSampleRate();
+    if (songRate <= 0) return report;
+
+    struct Todo { juce::String id, relPath; juce::File file; double rate; };
+    std::vector<Todo> todo;
+    for (auto& a : doc.getSong().getAudioFiles())
+    {
+        const auto f = folder.getFolder().getChildFile (a.getFile());
+        if (a.getFile().isEmpty() || ! f.existsAsFile()) continue;
+        const auto rate = fileSampleRate (f);
+        if (rate > 0 && ! sameRate (rate, songRate))
+            todo.push_back ({ a.getId(), a.getFile(), f, rate });
+    }
+
+    SongEditor ed (doc);
+    for (size_t i = 0; i < todo.size(); ++i)
+    {
+        const auto& t = todo[i];
+        auto step = [&] (double p) { if (progress) progress (((double) i + p) / (double) todo.size()); };
+        Imported imp;
+        auto r = importInto (t.file, t.file.getParentDirectory(), songRate, imp, step);
+        if (r.failed()) { report.failed.add (t.file.getFileName() + ": " + r.getErrorMessage()); continue; }
+
+        // "Beat 2.wav" -> "Beat 48k.wav" (or "Beat 44.1k.wav"), so the folder says what it is.
+        const auto kHz = juce::String (songRate / 1000.0, ((juce::int64) std::llround (songRate)) % 1000 == 0 ? 0 : 1);
+        const auto named = freeChild (t.file.getParentDirectory(), t.file.getFileNameWithoutExtension() + " " + kHz + "k", ".wav");
+        if (imp.file.moveFileTo (named)) imp.file = named;
+
+        RecordedFile rf;
+        rf.file = folder.relativePathOf (imp.file);
+        rf.hash = SongFolder::hashFile (imp.file);
+        rf.channels = imp.channels;
+        rf.length = imp.length;
+        if (! ed.relinkAudioFile (t.id, rf))
+        {
+            imp.file.deleteFile();
+            report.failed.add (t.file.getFileName() + ": the song could not be changed.");
+            continue;
+        }
+        report.fixed.push_back ({ t.id, t.relPath, rf.file, t.rate });
+    }
+    return report;
+}
 } // namespace campus::audioimport

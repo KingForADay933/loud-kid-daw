@@ -11,6 +11,9 @@
 #pragma once
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <functional>
+#include <vector>
+#include "Editor.h"
+#include "SongFolder.h"
 
 namespace campus::audioimport
 {
@@ -40,4 +43,30 @@ juce::Result importInto (const juce::File& source, const juce::File& audioFolder
     round (length * outRate / inRate) samples. */
 bool resample (juce::AudioFormatReader& reader, juce::AudioFormatWriter& writer, double outRate,
                const std::function<void (double)>& progress = {});
+/** One pool file brought to the song's rate by convertPoolToSongRate. */
+struct PoolFix
+{
+    juce::String audioId, oldFile, newFile;  // files relative to the song folder
+    double fromRate = 0;
+};
+
+struct PoolRateReport
+{
+    std::vector<PoolFix> fixed;
+    juce::StringArray failed;                // "Beat.wav: why", for files that could not be converted
+    bool anyFixed() const { return ! fixed.empty(); }
+};
+
+/** Repair for songs that hold a pool WAV at another rate than the song's: songs imported before
+    imports were converted, or takes recorded while the interface ran at another rate. The engine
+    plays pool files sample for sample, so such a file plays fast or slow and drifts away from
+    its waveform. Each one is converted once to "<name> <rate>k.wav" next to it, at the song's
+    rate, and its pool entry relinked (one undo step each). The original file stays in Audio/.
+    Clip positions are already in song samples, so after this the sound lines up with the
+    waveform as drawn. Missing files are skipped. Message thread. */
+PoolRateReport convertPoolToSongRate (SongDocument&, const SongFolder&,
+                                      const std::function<void (double)>& progress = {});
+
+/** The rate in a WAV's header, or 0 if it can't be read. */
+double fileSampleRate (const juce::File&);
 } // namespace campus::audioimport

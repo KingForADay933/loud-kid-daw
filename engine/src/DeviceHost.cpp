@@ -1,5 +1,6 @@
 // LKA Campus engine: the audio device. AGPLv3.
 #include "DeviceHost.h"
+#include <cmath>
 
 namespace campus::engine
 {
@@ -56,6 +57,36 @@ std::unique_ptr<juce::XmlElement> DeviceHost::saveState() const
     if (auto setup = deviceManager.createStateXml())
         xml->addChildElement (setup.release());
     return xml;
+}
+
+double DeviceHost::findRate (const juce::Array<double>& available, double rate)
+{
+    for (auto r : available)
+        if (std::abs (r - rate) < 1.0) return r;
+    return 0.0;
+}
+
+juce::String DeviceHost::matchSampleRate (double rate)
+{
+    auto* dev = deviceManager.getCurrentAudioDevice();
+    if (dev == nullptr || rate <= 0) return {};
+    if (std::abs (dev->getCurrentSampleRate() - rate) < 1.0) return {};
+
+    const auto kHz = juce::String (rate / 1000.0, ((juce::int64) std::llround (rate)) % 1000 == 0 ? 0 : 1) + " kHz";
+    const auto exact = findRate (dev->getAvailableSampleRates(), rate);
+    if (exact <= 0)
+        return dev->getName() + " can't run at " + kHz + ", the song's rate, so the song plays at the wrong speed. "
+               "Pick another interface in Audio settings.";
+
+    auto setup = deviceManager.getAudioDeviceSetup();
+    setup.sampleRate = exact;
+    const auto error = deviceManager.setAudioDeviceSetup (setup, true);
+    if (error.isNotEmpty())
+        return "Could not switch " + dev->getName() + " to " + kHz + " (the song's rate): " + error;
+    if (auto* now = deviceManager.getCurrentAudioDevice(); now == nullptr || std::abs (now->getCurrentSampleRate() - rate) >= 1.0)
+        return "Your interface stayed at another rate than the song's " + kHz + ", so the song plays at the wrong speed. "
+               "Set it to " + kHz + " in its own control panel.";
+    return {};
 }
 
 DeviceStatus DeviceHost::status()

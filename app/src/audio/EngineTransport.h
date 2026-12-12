@@ -65,6 +65,7 @@ public:
 
 private:
     void timerCallback() override;
+    void followSongRate();
     static std::unique_ptr<juce::PropertiesFile> openSettings();
 
     engine::Engine engine;
@@ -75,6 +76,7 @@ private:
     std::map<juce::String, juce::String> currentPatterns;
     struct Held { juce::String track; int channel, note; juce::uint32 offAt; };
     std::vector<Held> held;   // preview notes waiting for their note-off
+    juce::String rateTriedFor;   // "<device>@<rate>" we last tried to switch, so a refusal is said once
     mutable juce::String cachedStatus;
     mutable juce::uint32 statusAt = 0;
 };

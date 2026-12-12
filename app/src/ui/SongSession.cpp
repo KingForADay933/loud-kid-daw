@@ -30,10 +30,36 @@ void SongSession::replace (std::unique_ptr<SongDocument> d, std::optional<SongFo
     doc = std::move (d);
     folder = std::move (f);
     if (folder) folder->markOpen();
+    const auto notice = fixPoolRates();
     lastAutosave = juce::Time::getCurrentTime();
     changeCountAtAutosave = doc->getChangeCount();
     if (onSongReplaced) onSongReplaced();
     if (onTitleChanged) onTitleChanged();
+    if (notice.isNotEmpty() && onNotice) onNotice (notice);
+}
+
+juce::String SongSession::fixPoolRates()
+{
+    if (! folder || doc->isReadOnly()) return {};
+    const auto report = audioimport::convertPoolToSongRate (*doc, *folder);
+    if (! report.anyFixed() && report.failed.isEmpty()) return {};
+
+    juce::String note;
+    if (report.anyFixed())
+    {
+        // A repair, not an edit: nothing to undo back to, and saved now so the next open is quick
+        // and doesn't convert again. The original files stay in Audio/.
+        doc->getUndoManager().clearUndoHistory();
+        folder->save (*doc, savedBy());
+        const auto n = (int) report.fixed.size();
+        const auto rate = juce::String (doc->getSong().getSampleRate() / 1000.0, doc->getSong().getSampleRate() % 1000 == 0 ? 0 : 1);
+        note << (n == 1 ? juce::String ("1 audio file was") : juce::String (n) + " audio files were")
+             << " at another sample rate and played out of time with " << (n == 1 ? "its" : "their")
+             << " waveform. Converted to " << rate << " kHz; the originals are still in Audio/.";
+    }
+    if (report.failed.size() > 0)
+        note << (note.isEmpty() ? "" : " ") << "Could not convert " << report.failed.joinIntoString ("; ") << ".";
+    return note;
 }
 
 void SongSession::newSong() { replace (createNewSong(), std::nullopt); }

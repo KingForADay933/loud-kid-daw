@@ -64,6 +64,12 @@ MainComponent::MainComponent (std::unique_ptr<Transport> t)
     state.onChanged = [this] { refresher.triggerAsyncUpdate(); };
     session.onSongReplaced = [this] { songReplaced(); };
     session.onSongClosing = [this] { transport->setSong (nullptr); };
+    session.onNotice = [this] (const juce::String& text)
+    {
+        state.transientMessage = text;
+        messageShownAt = 0;
+        state.changed();
+    };
     session.onTitleChanged = [this] { refreshAll(); };
     session.isRecording = [this] { return transport->isRecording(); };
     session.onBeforeSave = [this] { mixer.capturePluginStates(); };
