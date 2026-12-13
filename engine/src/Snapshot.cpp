@@ -217,7 +217,7 @@ void finishNotes (std::vector<NoteEvent>& notes)
 /** One lane's audio clips -> regions. Clips overlapping on the same lane crossfade, equal power,
     as long as the overlap, unless a manual fade is drawn there (Spec 9, X2). */
 std::vector<Region> laneRegions (const std::vector<Clip>& clips, SessionSnapshot& snap, std::map<juce::String, int>& files,
-                                 const Song& song, const juce::File& folder, const TempoMap& map)
+                                 const Song& song, const juce::File& folder, const TempoMap& map, const SnapshotOptions& options)
 {
     struct Placed { Region r; bool manualIn, manualOut; };
     std::vector<Placed> placed;
@@ -239,6 +239,8 @@ std::vector<Region> laneRegions (const std::vector<Clip>& clips, SessionSnapshot
             p.r.fadeOut = { fo.getLength(), (float) fo.getCurve() };
         p.manualIn = fi_.isValid() && fi_.isManual() && fi_.getLength() > 0;
         p.manualOut = fo.isValid() && fo.isManual() && fo.getLength() > 0;
+        if (options.clipProcessor && clip.hasPitch() && ! snap.files[(size_t) fi].missing)
+            p.r.processor = options.clipProcessor (clip, song.findAudioFile (clip.getSource()), snap.files[(size_t) fi]);
         if (p.r.length > 0)
             placed.push_back (p);
     }
@@ -264,11 +266,12 @@ std::vector<Region> laneRegions (const std::vector<Clip>& clips, SessionSnapshot
     edge sits inside a crossfade reaches into its file's hidden audio there (a punch-in's handle),
     as a take did before takes held clips. */
 void compRegions (std::vector<Region>& out, const Track& track, SessionSnapshot& snap, std::map<juce::String, int>& files,
-                  const Song& song, const juce::File& folder, juce::int64 xfade, const juce::String& listenTake, const TempoMap& map)
+                  const Song& song, const juce::File& folder, juce::int64 xfade, const juce::String& listenTake, const TempoMap& map,
+                  const SnapshotOptions& options)
 {
     std::map<juce::String, std::vector<Region>> lanes;
     for (auto& t : track.getTakes())
-        lanes[t.getId()] = laneRegions (t.getClips(), snap, files, song, folder, map);
+        lanes[t.getId()] = laneRegions (t.getClips(), snap, files, song, folder, map, options);
 
     // Listen: the whole take lane, as it is, instead of the comp.
     if (listenTake.isNotEmpty())
@@ -333,11 +336,11 @@ void compRegions (std::vector<Region>& out, const Track& track, SessionSnapshot&
 
 /** Audio clips on a track's own lanes -> regions. */
 void clipRegions (std::vector<Region>& out, const Track& track, SessionSnapshot& snap, std::map<juce::String, int>& files,
-                  const Song& song, const juce::File& folder, const TempoMap& map)
+                  const Song& song, const juce::File& folder, const TempoMap& map, const SnapshotOptions& options)
 {
     for (auto& lane : track.getLanes())
     {
-        auto r = laneRegions (lane.getClips(), snap, files, song, folder, map);
+        auto r = laneRegions (lane.getClips(), snap, files, song, folder, map, options);
         out.insert (out.end(), r.begin(), r.end());
     }
 }
@@ -430,10 +433,10 @@ SessionSnapshot makeSnapshot (const Song& song, const juce::File& folder, const 
         {
             auto listen = options.listenTakes.find (t.getId());
             compRegions (info.regions, t, snap, files, song, folder, xfade,
-                         listen != options.listenTakes.end() ? listen->second : juce::String(), snap.tempo);
+                         listen != options.listenTakes.end() ? listen->second : juce::String(), snap.tempo, options);
         }
         if (info.type == TrackType::audio || info.type == TrackType::vocal)
-            clipRegions (info.regions, t, snap, files, song, folder, snap.tempo);
+            clipRegions (info.regions, t, snap, files, song, folder, snap.tempo, options);
         std::sort (info.regions.begin(), info.regions.end(), [] (auto& a, auto& b) { return a.start < b.start; });
 
         if (info.type == TrackType::instrument)

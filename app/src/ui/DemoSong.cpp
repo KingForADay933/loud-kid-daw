@@ -15,6 +15,11 @@ juce::File writeWav (const juce::File& file, double seconds, int kind)
     juce::AudioBuffer<float> buf (1, n);
     juce::Random rng (kind * 77 + 1);
     float lp = 0;
+    double phase = 0.0;
+    // The voice sings a short tune, a little off (so the Pitch tab, Spec 14, has notes to fix):
+    // semitones above A3 per syllable, each sung some cents sharp or flat, with a slow drift.
+    static constexpr int tune[] = { 0, 3, 5, 3, 7, 5, 3, 0, 3, 5, 7, 10, 7, 5, 3, 0 };
+    static constexpr double off[] = { 18, -22, 9, -35, 26, -12, 30, -8, -27, 14, -19, 33, -6, 21, -30, 11 };
     for (int i = 0; i < n; ++i)
     {
         const double t = i / sr;
@@ -34,7 +39,11 @@ juce::File writeWav (const juce::File& file, double seconds, int kind)
             const double syll = 0.5 + 0.5 * std::sin (t * 2 * juce::MathConstants<double>::pi * 3.1);
             const double phrase = std::fmod (t, 4.0) < 3.2 ? 1.0 : 0.05;
             lp += 0.08f * ((rng.nextFloat() * 2 - 1) - lp);
-            v = (float) ((lp * 3.0 + std::sin (t * 2 * juce::MathConstants<double>::pi * 220.0) * 0.25) * syll * phrase * 0.45);
+            const int syl = (int) (t * 3.1 + 0.25) + kind * 3;
+            const double semis = tune[syl % 16] + (off[(syl + kind) % 16] + 12.0 * std::sin (t * 0.9 + kind)) / 100.0
+                               + 0.15 * std::sin (t * 2 * juce::MathConstants<double>::pi * 5.5);   // vibrato
+            phase += 2 * juce::MathConstants<double>::pi * 220.0 * std::pow (2.0, semis / 12.0) / sr;
+            v = (float) ((lp * 0.6 + std::sin (phase) * 0.5 + std::sin (2 * phase) * 0.15) * syll * phrase * 0.45);
         }
         buf.setSample (0, i, v);
     }

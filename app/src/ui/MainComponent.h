@@ -11,6 +11,8 @@
 #include "TimelinePanel.h"
 #include "TopBar.h"
 #include "VocalBoothPanel.h"
+#include "PitchPanel.h"
+#include "TunedClip.h"
 
 namespace campus
 {
@@ -35,6 +37,8 @@ public:
     TimelineState& getState() { return state; }
     PatternUi& getPatternUi() { return patternUi; }
     BottomPanel& getBottomPanel() { return bottom; }
+    /** Screenshot scene 15: the Pitch tab on a vocal track, its notes analysed, a few tuned. */
+    void openPitchForScene (const juce::String& trackId);
     /** Opens a pattern in the step grid (double-click a pattern clip, Spec 6). */
     void openPattern (const juce::String& patternId);
     /** Opens a note row in the piano roll (Spec 13). */
@@ -110,7 +114,13 @@ private:
     PianoRollPanel piano { patternUi };
     MixerPanel mixer;
     VocalBoothPanel booth { state };
-    static constexpr int mixerTab = 2;
+    // Inline VPitch (Spec 14): analyses run in the background; the tuned clip player reads them.
+    pitch::PitchAnalyses analyses;
+    pitch::TunedClips tunedClips { analyses };
+    PitchPanel pitchPanel { state, analyses };
+    static constexpr int mixerTab = 2, pitchTab = 3;
+    void openPitch (const juce::String& trackId, const juce::String& takeId, const juce::String& clipId);
+    void syncPitchFolder();
     int lastPatternTab = 0;
     ClipClipboard clipboard;
     std::unique_ptr<juce::FileChooser> chooser;

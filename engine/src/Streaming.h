@@ -104,6 +104,10 @@ private:
     juce::int64 fillPos = 0;
     juce::AudioBuffer<float> chunkBuffer;
     std::vector<float> gainCurve;
+    // Regions with a ClipProcessor (inline tuning): one voice each, by region index, kept while
+    // the stream lives so playback continues smoothly from chunk to chunk.
+    std::map<size_t, std::unique_ptr<ClipVoice>> voices;
+    juce::AudioBuffer<float> voiceBuffer;
 
     // Audio-thread side
     juce::uint32 gen = 0;

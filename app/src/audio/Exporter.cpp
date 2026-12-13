@@ -29,6 +29,7 @@ juce::Result Exporter::begin()
     engine.prepare (rate, renderBlock, 0, 2);
     engine.core().setDeviceRunning (true);
     engine.core().setMetronome (false);
+    if (job.clipProcessor) engine.setClipProcessorSource (job.clipProcessor);
     engine.attach (*job.doc, job.songFolder);
     engine.rebuildNow();   // the graph's latency is known once the first block swaps it in
 

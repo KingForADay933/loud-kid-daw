@@ -102,6 +102,7 @@ TrackStream::TrackStream (std::vector<Region> r, std::shared_ptr<const std::vect
     ring.allocate (2, juce::jmax (chunkFrames * 2, (int) (sampleRate * secondsAhead)));
     primeFrames = juce::jmin (ring.capacityFrames() / 2, (int) (sampleRate * 0.25));
     chunkBuffer.setSize (2, chunkFrames);
+    voiceBuffer.setSize (2, chunkFrames);
     gainCurve.resize ((size_t) chunkFrames);
 }
 
@@ -140,8 +141,9 @@ void TrackStream::renderRange (AudioFileCache& cache, juce::int64 start, int n) 
 {
     chunkBuffer.clear (0, n);
     const auto end = start + n;
-    for (auto& r : regions)
+    for (size_t ri = 0; ri < regions.size(); ++ri)
     {
+        const auto& r = regions[ri];
         if (r.start >= end) break; // sorted by start
         if (r.end() <= start || r.file < 0) continue;
         const auto& ref = (*files)[(size_t) r.file];
@@ -171,6 +173,26 @@ void TrackStream::renderRange (AudioFileCache& cache, juce::int64 start, int n) 
             gainCurve[(size_t) i] = g;
         }
         const bool unity = flat && juce::exactlyEqual (r.gain, 1.0f);
+        if (r.processor != nullptr)
+        {
+            // Inline tuning (Spec 14): the voice reads the file as far ahead as it needs.
+            auto& voice = voices[ri];
+            if (voice == nullptr) voice = r.processor->createVoice();
+            const ClipVoice::Reader read = [&cache, &ref] (juce::int64 s, int len, juce::AudioBuffer<float>& dst)
+            {
+                dst.clear (0, len);
+                cache.addFrom (ref, s, len, dst, 0, nullptr);
+            };
+            voice->render (r.fileOffset + (from - r.start), count, voiceBuffer, 0, read);
+            for (int c = 0; c < 2; ++c)
+            {
+                float* d = chunkBuffer.getWritePointer (c, dstOffset);
+                const float* v = voiceBuffer.getReadPointer (c);
+                if (unity) juce::FloatVectorOperations::add (d, v, count);
+                else for (int i = 0; i < count; ++i) d[i] += v[i] * gainCurve[(size_t) i];
+            }
+            continue;
+        }
         cache.addFrom (ref, r.fileOffset + (from - r.start), count, chunkBuffer, dstOffset, unity ? nullptr : gainCurve.data());
     }
 }

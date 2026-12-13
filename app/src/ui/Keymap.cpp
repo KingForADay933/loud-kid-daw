@@ -71,6 +71,7 @@ std::vector<KeyBinding> makeKeymap()
         { Command::insertPattern,    "Insert pattern at playhead", "Insert",         "Campus", { key (K::insertKey) } },
         { Command::showStepGrid,     "Step grid",                "F6",               "FL Studio", { key (K::F6Key) } },
         { Command::showPianoRoll,    "Piano roll",               "F7",               "FL Studio", { key (K::F7Key) } },
+        { Command::showPitch,        "Pitch editor",             "Ctrl+Shift+T",     "Campus", { key ('T', ctrl | shift) } },
         { Command::maximisePanel,    "Maximise bottom panel",    "F11",              "Campus", { key (K::F11Key) } },
     };
 }

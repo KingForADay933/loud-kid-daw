@@ -4,6 +4,7 @@
 #include "AudioImport.h"
 #include "PluginsWindow.h"
 #include "Snapshot.h"
+#include "EngineTransport.h"
 
 namespace campus
 {
@@ -42,6 +43,21 @@ MainComponent::MainComponent (std::unique_ptr<Transport> t)
     patternUi.onOpenGrid = [this] { bottom.showTab (0); grid.grabKeyboardFocus(); };
     piano.onToggleMaximise = [this] { bottom.setMaximised (! bottom.isMaximised()); };
     bottom.addTab ("Mixer", mixer, "Mixer (F9): click a strip's name for its routing. Inserts: click to open, dot to bypass. Faders: double-click for 0 dB.");
+    bottom.addTab ("Pitch", pitchPanel, "Pitch (Ctrl+Shift+T): drag a note to move it (Alt: free), double-click corrects it, Alt-click splits, J joins, Ctrl+T tunes the selection, Delete resets.");
+    pitchPanel.onToggleMaximise = [this] { bottom.setMaximised (! bottom.isMaximised()); };
+    pitchPanel.onMessage = [this] (const juce::String& text)
+    {
+        state.transientMessage = text;
+        messageShownAt = 0;
+        repaint (0, getHeight() - helpHeight, getWidth(), helpHeight);
+    };
+    analyses.onAnalysed = [this]
+    {
+        // A take's notes are ready: the editor shows them, and clips waiting for them start tuning.
+        if (auto* et = dynamic_cast<EngineTransport*> (transport.get())) et->clipProcessorsChanged();
+        pitchPanel.analysesChanged();
+    };
+    if (auto* et = dynamic_cast<EngineTransport*> (transport.get())) et->setClipProcessorSource (tunedClips.source());
     mixer.onMessage = [this] (const juce::String& text)
     {
         state.transientMessage = text;
@@ -63,7 +79,7 @@ MainComponent::MainComponent (std::unique_ptr<Transport> t)
             bottom.setPanelHeight (MixerPanel::defaultHeight + BottomPanel::tabHeight);
             juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<MainComponent> (this)] { if (sp) sp->resized(); });
         }
-        if (tab != mixerTab) lastPatternTab = tab;
+        if (tab != mixerTab && tab != pitchTab) lastPatternTab = tab;
         topBar.setMixerOpen (tab == mixerTab);
     };
 
@@ -90,7 +106,12 @@ MainComponent::MainComponent (std::unique_ptr<Transport> t)
         messageShownAt = 0;
         state.changed();
     };
-    transport->onRecordingFinished = [this] { state.changed(); };
+    transport->onRecordingFinished = [this]
+    {
+        // Spec 14 default 3: a vocal pass is analysed as soon as it ends.
+        syncPitchFolder();
+        state.changed();
+    };
     waveforms.onReady = [this] { timeline.getCanvas().repaint(); };
 
     auto& canvas = timeline.getCanvas();
@@ -101,6 +122,8 @@ MainComponent::MainComponent (std::unique_ptr<Transport> t)
     };
     canvas.onFilesDropped = [this] (const juce::StringArray& files, juce::String lane, juce::int64 tick) { importFiles (files, lane, tick); };
     canvas.onOpenPattern = [this] (const juce::String& patternId) { openPattern (patternId); };
+    canvas.onOpenPitch = [this] (const juce::String& track, const juce::String& take, const juce::String& clip) { openPitch (track, take, clip); };
+    timeline.getHeaders().onTune = [this] (const juce::String& track) { openPitch (track, {}, {}); };
     browser.onImportAudio = [this] { importWithChooser(); };
     topBar.onAddVocalBooth = [this] { showBoothPanel(); };
     topBar.onCommand = [this] (Command c) { perform (c); };
@@ -135,11 +158,48 @@ MainComponent::~MainComponent()
 {
     juce::Desktop::getInstance().removeFocusChangeListener (this);
     stopTimer();
+    if (auto* et = dynamic_cast<EngineTransport*> (transport.get())) et->setClipProcessorSource (nullptr);
+    analyses.onAnalysed = nullptr;
     transport->setSong (nullptr);
     session.getDocument().onStructureChanged = nullptr;
     session.getDocument().onParameterChanged = nullptr;
     setLookAndFeel (nullptr);
     juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
+}
+
+void MainComponent::syncPitchFolder()
+{
+    juce::File folder;
+    if (auto* f = session.getFolder()) folder = f->getFolder();
+    analyses.setSongFolder (folder);
+    if (folder != juce::File()) analyses.queueVocalTakes (session.getDocument().getSong(), folder);
+}
+
+void MainComponent::openPitch (const juce::String& trackId, const juce::String& takeId, const juce::String& clipId)
+{
+    syncPitchFolder();
+    if (clipId.isNotEmpty()) pitchPanel.openClip (clipId);
+    else pitchPanel.openTrack (trackId, takeId);
+    bottom.showTab (pitchTab);
+    pitchPanel.grabKeyboardFocus();
+    state.changed();
+}
+
+void MainComponent::openPitchForScene (const juce::String& trackId)
+{
+    openPitch (trackId, {}, {});
+    analyses.waitUntilIdle (10000);
+    pitchPanel.analysesChanged();
+    // Tune the first half of the notes so the picture shows tuned and as-sung notes side by side.
+    std::vector<PitchPanel::NoteRef> all;
+    for (auto& p : pitchPanel.getPieces())
+        for (auto& n : p.notes) all.push_back ({ p.clipId, n.start });
+    pitchPanel.selection.clear();
+    for (size_t i = 0; i < all.size() / 2; ++i) pitchPanel.selection.insert (all[i]);
+    pitchPanel.tuneSelected();
+    pitchPanel.selection.clear();
+    if (all.size() > 2) pitchPanel.selection.insert (all[all.size() / 2 + 1]);
+    pitchPanel.refresh();
 }
 
 void MainComponent::songReplaced()
@@ -183,10 +243,13 @@ void MainComponent::showExport()
     if (! state.range.isEmpty())
         c.selection = { map.ticksToSamples (state.range.start), map.ticksToSamples (state.range.end) };
     engine::SnapshotOptions opts;
+    opts.clipProcessor = tunedClips.source();   // also queues any tuned clip's analysis that is missing
     c.contentEnd = engine::makeSnapshot (doc.getSong(), c.songFolder, opts).contentEnd;
+    c.clipProcessor = tunedClips.source();
     c.beforeRender = [this]
     {
         if (transport->isPlaying()) transport->stop();
+        analyses.waitUntilIdle (120000);   // tuned clips export tuned, never as sung (Spec 14)
         mixer.capturePluginStates();   // the export loads each VST3 with what the user hears now
     };
     ExportPanel::show (std::move (c));
@@ -211,6 +274,8 @@ void MainComponent::refreshAll()
     grid.refresh();
     piano.refresh();
     mixer.refresh();
+    syncPitchFolder();
+    pitchPanel.refresh();
     topBar.setMixerOpen (bottom.getCurrentTab() == mixerTab);
     if (onTitleChanged)
         onTitleChanged (session.getSongName() + (session.getDocument().isDirty() ? " *" : "") + " - Campus");
@@ -384,6 +449,7 @@ void MainComponent::timerCallback()
     }
     grid.playheadMoved();
     piano.playheadMoved();
+    if (bottom.getCurrentTab() == pitchTab) pitchPanel.playheadMoved();
     if (state.helpStripOn)
     {
         const auto h = helpText();
@@ -769,6 +835,15 @@ void MainComponent::perform (Command c)
         case Command::showStepGrid: bottom.showTab (0); grid.grabKeyboardFocus(); break;
         case Command::showPianoRoll: bottom.showTab (1); piano.frameNotes(); piano.grabKeyboardFocus(); break;
         case Command::maximisePanel: bottom.setMaximised (! bottom.isMaximised()); break;
+        case Command::showPitch:
+            // Ctrl+Shift+T again closes it (back to the grid or piano roll).
+            if (bottom.getCurrentTab() == pitchTab) { bottom.showTab (lastPatternTab); grabKeyboardFocus(); break; }
+            syncPitchFolder();
+            if (! pitchPanel.openSelection() && pitchPanel.getPieces().empty())
+                say ("Record a vocal take first, or select an audio clip, then press Ctrl+Shift+T to tune it.");
+            bottom.showTab (pitchTab);
+            pitchPanel.grabKeyboardFocus();
+            break;
     }
     state.changed();
 }
@@ -979,6 +1054,7 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
             item (Command::toggleBrowser, true, browserOpen);
             item (Command::showStepGrid, true, bottom.getCurrentTab() == 0);
             item (Command::showPianoRoll, true, bottom.getCurrentTab() == 1);
+            item (Command::showPitch, true, bottom.getCurrentTab() == pitchTab);
             item (Command::maximisePanel, true, bottom.isMaximised());
             item (Command::toggleMixer, true, bottom.getCurrentTab() == mixerTab);
             item (Command::toggleHelp, true, state.helpStripOn);

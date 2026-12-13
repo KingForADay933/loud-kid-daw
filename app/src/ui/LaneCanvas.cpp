@@ -1220,6 +1220,24 @@ void LaneCanvas::mouseUp (const juce::MouseEvent& e)
 void LaneCanvas::mouseDoubleClick (const juce::MouseEvent& e)
 {
     auto hit = hitTestClip (e.position);
+    if (e.mods.isAltDown() && onOpenPitch)
+    {
+        const auto all = rows();
+        if (auto* r = state.rowAt (all, e.y + state.verticalScroll); r != nullptr && ! r->isGroup)
+        {
+            if (r->track.getType() == TrackType::vocal)
+            {
+                const auto* lane = r->takeLaneAt (e.y + state.verticalScroll);
+                onOpenPitch (r->track.getId(), lane != nullptr ? lane->takeId : juce::String(), {});
+                return;
+            }
+            if (hit.isValid() && Clip (hit.clip).getKind() == ClipKind::audio)
+            {
+                onOpenPitch (r->track.getId(), {}, Clip (hit.clip).getId());
+                return;
+            }
+        }
+    }
     if (! hit.isValid()) return;
     Clip c (hit.clip);
     if (c.getKind() == ClipKind::pattern)

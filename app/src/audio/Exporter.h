@@ -31,6 +31,8 @@ public:
         exporting::ExportSettings settings;
         exporting::RenderRange range;   // song samples
         juce::File target;              // the .wav to write (an existing file is replaced)
+        /** Inline tuning (Spec 14): the same source the playing engine uses, so export matches playback. */
+        decltype (engine::SnapshotOptions::clipProcessor) clipProcessor;
     };
 
     explicit Exporter (Job);

@@ -24,7 +24,7 @@ public:
     /** Create or Cancel: the window hides the panel. The id is the new track (empty on Cancel). */
     std::function<void (const juce::String& trackId)> onClose;
 
-    static constexpr int panelWidth = 460, panelHeight = 440;
+    static constexpr int panelWidth = 460, panelHeight = 472;
 
 private:
     void timerCallback() override;
@@ -37,7 +37,8 @@ private:
     juce::TextEditor name;
     juce::ComboBox input, phones, preset, buffer;
     juce::ToggleButton directMonitor { "My interface's direct monitor is on" }, armNow { "Arm now" },
-                       reuseBooth { "Add another vocal track on this booth" };
+                       reuseBooth { "Add another vocal track on this booth" },
+                       vpitchBox { "VPitch: live tuning while you record" };
     ChipButton createButton { "Create", Pal::pink() }, cancelButton { "Cancel" };
     juce::StringArray inputIds;
     juce::Array<int> bufferSizes;

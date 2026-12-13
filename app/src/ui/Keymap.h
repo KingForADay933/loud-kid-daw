@@ -25,6 +25,8 @@ enum class Command
     zoomIn, zoomOut, zoom1, zoom2, zoom3, zoomSong, zoomSelection, toggleBrowser, toggleHelp, toggleSnap, toggleMixer,
     // patterns (Specs 6, 13)
     insertPattern, showStepGrid, showPianoRoll, maximisePanel,
+    // inline VPitch (Spec 14)
+    showPitch,
 };
 
 struct KeyBinding

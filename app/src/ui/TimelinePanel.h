@@ -53,7 +53,7 @@ public:
     static constexpr int addRowHeight = 36;
 
 private:
-    struct Buttons { juce::Rectangle<int> arm, mute, solo, fold, monitor, input, takesFold, filter; };
+    struct Buttons { juce::Rectangle<int> arm, mute, solo, fold, monitor, input, takesFold, filter, tune; };
     Buttons buttonsFor (const TimelineRow&, int y) const;
     /** A take lane's header (Spec 8): colour swatch, name, 1-5 stars, Listen. */
     struct TakeParts { juce::Rectangle<int> swatch, name, listen; std::array<juce::Rectangle<int>, 5> stars; };
@@ -67,6 +67,8 @@ private:
 public:
     /** Asks the window to reveal a take's file (Explorer). */
     std::function<void (const juce::String& audioId)> onRevealAudio;
+    /** The Tune button on a vocal track with takes (Spec 14): opens the pitch editor on its comp. */
+    std::function<void (const juce::String& trackId)> onTune;
 private:
 
     TimelineState& state;

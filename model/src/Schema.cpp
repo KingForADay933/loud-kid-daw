@@ -83,6 +83,7 @@ std::map<juce::String, std::vector<Field>> buildTable()
         { P::start, K::integer }, { P::length, K::integer }, { P::source, K::string }, { P::offset, K::integer },
         { P::name, K::string }, { P::color, K::string }, { P::gain, K::level }, { P::muted, K::boolean },
         { P::fadeIn, K::child, N::FadeIn }, { P::fadeOut, K::child, N::FadeOut },
+        { P::pitch, K::object }, // format 4 (Spec 14): inline tuning edits, only when the clip has some
     };
     const std::vector<Field> fade { { P::length, K::integer }, { P::curve, K::number },
                                     { P::crossover, K::number }, { P::manual, K::boolean } };

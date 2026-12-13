@@ -340,6 +340,7 @@ TrackHeaders::Buttons TrackHeaders::buttonsFor (const TimelineRow& r, int y) con
         {
             b.takesFold = { getWidth() - 24, y + 7, 16, 16 };
             b.filter = { getWidth() - 84, y + 24, 76, 15 };
+            b.tune = { getWidth() - 66, y + 6, 38, 18 };
         }
     }
     return b;
@@ -571,6 +572,8 @@ void TrackHeaders::paint (juce::Graphics& g)
                 g.drawText ("Show: " + vocal::filterLabel (state.filterFor (r.track.getId())), b.filter, juce::Justification::centredRight, true);
             }
         }
+        if (! b.tune.isEmpty())
+            drawButton (b.tune, "Tune", false, Pal::violet());
         if (r.isGroup)
         {
             juce::Path arrow;
@@ -637,6 +640,11 @@ void TrackHeaders::mouseDown (const juce::MouseEvent& e)
         {
             if (state.foldedTakes.count (id)) state.foldedTakes.erase (id); else state.foldedTakes.insert (id);
             state.changed();
+            return;
+        }
+        if (b.tune.contains (e.getPosition()))
+        {
+            if (onTune) onTune (id);
             return;
         }
         if (b.filter.contains (e.getPosition()))

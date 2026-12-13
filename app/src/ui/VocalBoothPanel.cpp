@@ -50,7 +50,7 @@ VocalBoothPanel::VocalBoothPanel (TimelineState& s) : state (s)
     name.setFont (lkc::Fonts::body (13.0f));
     for (auto* c : { &input, &phones, &preset, &buffer }) addAndMakeVisible (*c);
     addAndMakeVisible (name);
-    for (auto* t : { &directMonitor, &armNow, &reuseBooth })
+    for (auto* t : { &directMonitor, &armNow, &reuseBooth, &vpitchBox })
     {
         t->setColour (juce::ToggleButton::textColourId, Pal::text());
         t->setColour (juce::ToggleButton::tickColourId, Pal::yellow());
@@ -63,6 +63,7 @@ VocalBoothPanel::VocalBoothPanel (TimelineState& s) : state (s)
     help (input, "The interface input the mic is plugged into. Mono for one mic; a stereo pair records both inputs into one take.");
     help (directMonitor, "Tick this if your interface's direct monitor knob or switch is on: Campus then sets monitoring Off, so you do not hear yourself twice.");
     help (preset, "VStrip, the built-in vocal chain on insert 1. Off keeps it in place, bypassed.");
+    help (vpitchBox, "Adds VPitch after VStrip for the hard-tune sound while tracking. To fix notes after recording, use the Pitch tab instead (Ctrl+Shift+T).");
     help (buffer, "The audio device's buffer for the whole app. Smaller = less delay in the singer's headphones, more work for the computer.");
     help (reuseBooth, "Doubles and ad-libs: a new vocal track on the same input, preset and headphones.");
 
@@ -196,6 +197,7 @@ void VocalBoothPanel::create()
     o.withCueBus = hasCuePair && ! reuseBooth.getToggleState();
     o.directMonitoring = directMonitor.getToggleState();
     o.arm = armNow.getToggleState();
+    o.vpitch = vpitchBox.getToggleState();
     const int pid = preset.getSelectedId();
     if (pid == presetOff) { o.vstripOff = true; o.vstripPreset = "Off"; }
     else if (pid >= presetFirst && pid - presetFirst < (int) vstripPresets().size())
@@ -263,6 +265,8 @@ void VocalBoothPanel::resized()
     monitorNote.setBounds (r.removeFromTop (16).withTrimmedLeft (26));
     r.removeFromTop (10);
     row (presetLabel, preset);
+    vpitchBox.setBounds (r.removeFromTop (24).withTrimmedLeft (120));
+    r.removeFromTop (8);
     row (bufferLabel, buffer);
     latency.setBounds (r.removeFromTop (18).withTrimmedLeft (120));
     r.removeFromTop (8);
