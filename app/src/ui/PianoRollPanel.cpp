@@ -1,6 +1,9 @@
 // LKA Campus basic piano roll. AGPLv3.
 #include "PianoRollPanel.h"
+#include "PitchAnalyses.h"
+#include <array>
 #include <cmath>
+#include <optional>
 #include <limits>
 
 namespace campus
@@ -34,15 +37,56 @@ public:
     Canvas (PianoRollPanel& p, PatternUi& u) : panel (p), ui (u)
     {
         setWantsKeyboardFocus (false);
+        setRows ({});
         help (*this, "Click to draw a note, drag right for its length. Drag a note to move it, its right edge to stretch it; "
                      "right-click deletes. Ctrl-drag selects, Shift-drag copies, Alt turns snap off. Double-click toggles slide.");
     }
 
-    static constexpr int keysWidth = 54, rulerHeight = 22, velocityHeight = 64;
+    // The top 14 px of the ruler is the chord strip (Spec 15): names of the chords in the row.
+    static constexpr int keysWidth = 54, chordStripHeight = 14, rulerHeight = 36, velocityHeight = 64;
     double pixelsPerTick = 0.25, scrollTick = 0;
     float rowHeight = 13.0f;
-    double topNote = 84;          // note at the top edge (fractional while scrolling)
+    double topNote = 84;          // row position at the top edge (fractional while scrolling); = note with Fold off
     juce::int64 playTick = -1;
+
+    // Fold (Spec 15): the rows shown, low to high, and each note's position among them. A note
+    // on a folded-away row sits at the position of the shown row below it.
+    std::vector<int> rows;
+    std::array<int, 128> posOf {};
+    std::array<bool, 128> shown {};
+
+    // Chord tool hover (Spec 15): the chord that a click would draw.
+    std::optional<StampedChord> hoverChord;
+    juce::int64 hoverTick = 0;
+
+    void setRows (std::vector<int> r)
+    {
+        if (r.empty()) for (int n = 0; n < 128; ++n) r.push_back (n);
+        // Keep the note in the middle of the view in the middle.
+        const bool had = ! rows.empty();
+        const int centreNote = had ? noteAt ((float) noteArea().getCentreY()) : 60;
+        const bool same = r == rows;
+        rows = std::move (r);
+        shown.fill (false);
+        int pos = 0;
+        for (int n = 0; n < 128; ++n)
+        {
+            while (pos + 1 < (int) rows.size() && rows[(size_t) pos + 1] <= n) ++pos;
+            posOf[(size_t) n] = pos;
+        }
+        for (int n : rows) shown[(size_t) n] = true;
+        if (had && ! same)
+        {
+            const double visible = (double) noteArea().getHeight() / rowHeight;
+            topNote = (double) posOf[(size_t) juce::jlimit (0, 127, centreNote)] + visible * 0.5;
+        }
+        clampTop();
+    }
+    void clampTop()
+    {
+        const double visible = (double) noteArea().getHeight() / rowHeight;
+        topNote = juce::jlimit (juce::jmin (visible - 1.0, (double) rows.size() - 1.0), juce::jmax (0.0, (double) rows.size() - 1.0), topNote);
+    }
 
     Pattern pattern() const { return ui.pattern(); }
     Row row() const { return ui.row(); }
@@ -52,8 +96,20 @@ public:
 
     float xOf (juce::int64 tick) const { return (float) keysWidth + (float) (((double) tick - scrollTick) * pixelsPerTick); }
     juce::int64 tickAt (float x) const { return (juce::int64) std::floor (scrollTick + (double) (x - (float) keysWidth) / pixelsPerTick); }
-    float yOf (int note) const { return (float) rulerHeight + (float) (topNote - (double) note) * rowHeight; }
-    int noteAt (float y) const { return juce::jlimit (0, 127, (int) std::ceil (topNote - (double) (y - (float) rulerHeight) / rowHeight)); }
+    float yOf (int note) const { return (float) rulerHeight + (float) (topNote - (double) posOf[(size_t) juce::jlimit (0, 127, note)]) * rowHeight; }
+    int noteAt (float y) const
+    {
+        if (rows.empty()) return juce::jlimit (0, 127, (int) std::ceil (topNote - (double) (y - (float) rulerHeight) / rowHeight));
+        const int pos = juce::jlimit (0, (int) rows.size() - 1, (int) std::ceil (topNote - (double) (y - (float) rulerHeight) / rowHeight));
+        return rows[(size_t) pos];
+    }
+    /** The shown rows between two notes (inclusive), for painting. */
+    std::vector<int> rowsBetween (int lo, int hi) const
+    {
+        std::vector<int> out;
+        for (int n : rows) if (n >= lo && n <= hi) out.push_back (n);
+        return out;
+    }
 
     juce::Rectangle<float> rectOf (const NoteData& n) const
     {
@@ -71,9 +127,10 @@ public:
         // Centre the row's notes, or its root when it is empty (Spec 13).
         int lo = 127, hi = 0;
         for (auto& rn : rowNotes (p, row().getId())) { lo = juce::jmin (lo, rn.data.note); hi = juce::jmax (hi, rn.data.note); }
-        const double centre = lo <= hi ? (lo + hi) * 0.5 : (double) row().getRoot();
+        const double centre = lo <= hi ? (posOf[(size_t) lo] + posOf[(size_t) hi]) * 0.5 : (double) posOf[(size_t) juce::jlimit (0, 127, row().getRoot())];
         const double visible = (double) noteArea().getHeight() / rowHeight;
-        topNote = juce::jlimit (visible - 1.0, 127.0, centre + visible * 0.5);
+        topNote = centre + visible * 0.5;
+        clampTop();
         repaint();
     }
 
@@ -102,7 +159,7 @@ public:
         g.saveState();
         g.reduceClipRegion (area);
         const int first = noteAt ((float) area.getBottom()), last = noteAt ((float) area.getY());
-        for (int n = first; n <= last; ++n)
+        for (int n : rowsBetween (first, last))
         {
             const float y = yOf (n);
             auto c = inKey (n, key) ? juce::Colour (0xff202020) : juce::Colour (0xff141414);
@@ -129,8 +186,21 @@ public:
             g.fillRect (juce::Rectangle<float> (xOf (len), (float) area.getY(), (float) area.getRight() - xOf (len), (float) area.getHeight()));
         }
 
+        // Ghost notes (Spec 15): other rows' notes, faint, behind; never selectable, never played.
+        for (auto& gh : panel.ghosts)
+        {
+            if (! shown[(size_t) juce::jlimit (0, 127, gh.note)] || gh.tick >= len) continue;
+            auto r = rectOf ({ {}, gh.tick, gh.length, 0, gh.note, false }).reduced (0.5f, 2.0f);
+            const auto gc = colourFromHex (gh.colour);
+            g.setColour (gc.withAlpha (0.22f));
+            g.fillRoundedRectangle (r, 3.0f);
+            g.setColour (gc.withAlpha (0.45f));
+            g.drawRoundedRectangle (r, 3.0f, 1.0f);
+        }
+
         // Notes.
         const auto notes = rowNotes (p, rw.getId());
+        const auto chords = findChords (p, rw.getId(), key);
         for (auto& rn : notes)
         {
             if (rn.data.tick >= len) continue;   // hidden past the end until the pattern grows again
@@ -142,9 +212,14 @@ public:
             g.drawRoundedRectangle (r, 3.0f, sel ? 1.5f : 1.0f);
             if (r.getWidth() > 34.0f && rowHeight >= 11.0f)
             {
+                // The top note of a recognised chord carries the chord's name when there is room (Spec 15).
+                juce::String text = noteName (rn.data.note);
+                for (auto& ch : chords)
+                    if (ch.tick == rn.data.tick && ch.highNote == rn.data.note && r.getWidth() > 70.0f)
+                        text << "  " << ch.name;
                 g.setColour (Pal::ink());
                 g.setFont (lkc::Fonts::body (juce::jmin (10.5f, rowHeight - 2.0f), true));
-                g.drawText (noteName (rn.data.note), r.reduced (4.0f, 0.0f).toNearestInt(), juce::Justification::centredLeft, false);
+                g.drawText (text, r.reduced (4.0f, 0.0f).toNearestInt(), juce::Justification::centredLeft, false);
             }
             if (rn.data.slide)
             {
@@ -155,6 +230,17 @@ public:
             {
                 g.setColour (Pal::tangerine());
                 g.fillEllipse (r.getX() - 3.0f, r.getCentreY() - 2.5f, 5.0f, 5.0f);
+            }
+        }
+        if (hoverChord.has_value())
+        {
+            for (int n : hoverChord->notes)
+            {
+                auto r = rectOf ({ {}, hoverTick, juce::jmin (ui.newNoteTicks, len - hoverTick), 0, n, false }).reduced (0.5f, 1.0f);
+                g.setColour (colour.withAlpha (0.25f));
+                g.fillRoundedRectangle (r, 3.0f);
+                g.setColour (Pal::text().withAlpha (0.8f));
+                g.drawRoundedRectangle (r, 3.0f, 1.0f);
             }
         }
         if (! box.isEmpty())
@@ -172,7 +258,7 @@ public:
         g.restoreState();
 
         paintKeys (g, key);
-        paintRuler (g, len);
+        paintRuler (g, len, chords);
         paintVelocity (g, notes, colour, len);
     }
 
@@ -184,13 +270,13 @@ public:
         g.setColour (Pal::surface());
         g.fillRect (area);
         const int first = noteAt ((float) area.getBottom()), last = noteAt ((float) area.getY());
-        for (int n = first; n <= last; ++n)
+        for (int n : rowsBetween (first, last))
         {
             const float y = yOf (n);
             const bool black = isBlackKey (n);
             g.setColour (black ? juce::Colour (0xff111111) : juce::Colour (0xffd9d4c8));
             g.fillRect (black ? 0.0f : 0.0f, y, black ? (float) keysWidth * 0.62f : (float) keysWidth - 1.0f, rowHeight - 1.0f);
-            if (n % 12 == 0 && rowHeight >= 9.0f)
+            if ((n % 12 == 0 || (int) rows.size() < 128) && rowHeight >= 9.0f)
             {
                 g.setColour (juce::Colour (0xff222222));
                 g.setFont (lkc::Fonts::body (juce::jmin (10.0f, rowHeight - 1.0f), true));
@@ -207,13 +293,41 @@ public:
         g.fillRect (keysWidth - 1, rulerHeight, 1, area.getHeight());
     }
 
-    void paintRuler (juce::Graphics& g, juce::int64 len)
+    void paintRuler (juce::Graphics& g, juce::int64 len, const std::vector<FoundChord>& chords)
     {
-        auto r = juce::Rectangle<int> (0, 0, getWidth(), rulerHeight);
+        // Chord strip (Spec 15): any group of notes that starts together and forms a known chord.
+        auto strip = juce::Rectangle<int> (0, 0, getWidth(), chordStripHeight);
+        g.setColour (Pal::bg());
+        g.fillRect (strip);
+        g.saveState();
+        g.reduceClipRegion (strip.withTrimmedLeft (keysWidth));
+        for (size_t i = 0; i < chords.size(); ++i)
+        {
+            const auto& ch = chords[i];
+            if (ch.tick >= len) continue;
+            const float x = xOf (ch.tick);
+            const float end = i + 1 < chords.size() ? xOf (chords[i + 1].tick) : xOf (ch.tick + ch.length) + 60.0f;
+            g.setColour (Pal::yellow().withAlpha (0.7f));
+            g.fillRect (x, 2.0f, 1.0f, (float) chordStripHeight - 3.0f);
+            g.setColour (Pal::text());
+            g.setFont (lkc::Fonts::body (10.0f, true));
+            g.drawText (ch.name, juce::Rectangle<float> (x + 3.0f, 0.0f, juce::jmax (8.0f, end - x - 5.0f), (float) chordStripHeight).toNearestInt(),
+                        juce::Justification::centredLeft, true);
+        }
+        g.restoreState();
+        g.setColour (Pal::muted());
+        g.setFont (lkc::Fonts::body (9.5f, true));
+        g.drawText ("chords", juce::Rectangle<int> (0, 0, keysWidth, chordStripHeight), juce::Justification::centred);
+
+        g.saveState();
+        g.setOrigin (0, chordStripHeight);
+        constexpr int barHeight = rulerHeight - chordStripHeight;
+        auto r = juce::Rectangle<int> (0, 0, getWidth(), barHeight);
         g.setColour (Pal::surface());
         g.fillRect (r);
         g.setColour (Pal::outline());
-        g.fillRect (0, rulerHeight - 1, getWidth(), 1);
+        g.fillRect (0, barHeight - 1, getWidth(), 1);
+        g.fillRect (0, -1, getWidth(), 1);
         g.saveState();
         g.reduceClipRegion (r.withTrimmedLeft (keysWidth));
         for (juce::int64 t = juce::jmax<juce::int64> (0, floorToGrid ((juce::int64) scrollTick, 960)); xOf (t) < (float) getWidth(); t += 960)
@@ -239,7 +353,8 @@ public:
         g.restoreState();
         g.setColour (Pal::muted());
         g.setFont (lkc::Fonts::body (10.0f, true));
-        g.drawText ("keys", juce::Rectangle<int> (0, 0, keysWidth, rulerHeight), juce::Justification::centred);
+        g.drawText ("keys", juce::Rectangle<int> (0, 0, keysWidth, barHeight), juce::Justification::centred);
+        g.restoreState();
     }
 
     void paintVelocity (juce::Graphics& g, const std::vector<RowNote>& notes, juce::Colour colour, juce::int64 len)
@@ -447,6 +562,26 @@ public:
             return;
         }
 
+        // Empty spot with the Chord tool (Spec 15): the clicked row is the root; drag right for the length.
+        if (ui.chordTool)
+        {
+            const auto snap = snapOf (e);
+            const auto start = juce::jlimit<juce::int64> (0, p.getLengthTicks() - 1, floorToGrid (anchorTick, snap));
+            const auto chord = buildChord (pitchFor (anchorNote), ui.chord, SongKey::of (ui.song()));
+            std::vector<NoteData> data;
+            for (int n : chord.notes) data.push_back ({ rw.getId(), start, juce::jmin (ui.newNoteTicks, p.getLengthTicks() - start), 100, n, false });
+            begin ("Stamp chord " + chord.name());
+            auto made = editor().addNotes (p.getId(), data);
+            select (made);
+            capture (made);
+            for (int n : chord.notes) ui.preview (trackId, rw.getId(), n);
+            ui.say ("Chord: " + chord.readout());
+            hoverChord.reset();
+            drag = Drag::draw;
+            panel.selectionEdited (made);
+            return;
+        }
+
         // Empty spot: Draw (and Smart) add a note; Paint lays a run of them.
         const auto snap = snapOf (e);
         const auto start = juce::jlimit<juce::int64> (0, p.getLengthTicks() - 1, floorToGrid (anchorTick, snap));
@@ -599,10 +734,71 @@ public:
         panel.refresh();
     }
 
+    void mouseMove (const juce::MouseEvent& e) override
+    {
+        // Chord tool: a ghost of the chord a click would draw, and its name in the toolbar.
+        auto p = pattern();
+        std::optional<StampedChord> next;
+        if (ui.chordTool && p.isValid() && row().isValid() && noteArea().toFloat().contains (e.position) && hitAt (e.position).index < 0)
+        {
+            next = buildChord (pitchFor (noteAt (e.position.y)), ui.chord, SongKey::of (ui.song()));
+            hoverTick = juce::jlimit<juce::int64> (0, juce::jmax<juce::int64> (0, p.getLengthTicks() - 1), floorToGrid (tickAt (e.position.x), snapOf (e)));
+        }
+        const auto text = next.has_value() ? "Chord: " + next->readout() : juce::String();
+        if (text != panel.chordReadout || next.has_value() != hoverChord.has_value() || next.has_value())
+        {
+            hoverChord = next;
+            if (text != panel.chordReadout) { panel.chordReadout = text; panel.repaint(); }
+            repaint();
+        }
+    }
+
+    void mouseExit (const juce::MouseEvent&) override
+    {
+        if (! hoverChord.has_value()) return;
+        hoverChord.reset();
+        panel.chordReadout.clear();
+        panel.repaint();
+        repaint();
+    }
+
+    /** The ghost under a point, if any (top-most first). */
+    const Ghost* ghostAt (juce::Point<float> pos) const
+    {
+        for (auto it = panel.ghosts.rbegin(); it != panel.ghosts.rend(); ++it)
+            if (shown[(size_t) juce::jlimit (0, 127, it->note)] && rectOf ({ {}, it->tick, it->length, 0, it->note, false }).contains (pos))
+                return &*it;
+        return nullptr;
+    }
+
     void mouseDoubleClick (const juce::MouseEvent& e) override
     {
         auto p = pattern();
         const auto hit = hitAt (e.position);
+        if (p.isValid() && hit.index < 0)
+        {
+            // Double-clicking a ghost opens its own row (Spec 15).
+            if (auto* gh = ghostAt (e.position))
+            {
+                if (gh->patternId.isEmpty())
+                {
+                    ui.say ("That is the singer's note (VPitch). Ctrl+Shift+T opens the Pitch tab to tune it.");
+                }
+                else
+                {
+                    auto gp = ui.song().findPattern (gh->patternId);
+                    if (gp.isValid() && gp.getId() != p.getId())
+                    {
+                        ui.selectTrack (gp.getTrackId());
+                        ui.setCurrentPattern (gp.getTrackId(), gp.getId());
+                    }
+                    ui.pianoRow = gh->rowId;
+                    ui.say ("Opened the ghost's row.");
+                }
+                ui.state.changed();
+            }
+            return;
+        }
         if (! p.isValid() || hit.index < 0) return;
         auto d = NoteData::from (p.getNotes()[(size_t) hit.index]);
         d.slide = ! d.slide;
@@ -635,8 +831,7 @@ public:
         {
             topNote += dy > 0 ? 3.0 : -3.0;
         }
-        const double visible = (double) noteArea().getHeight() / rowHeight;
-        topNote = juce::jlimit (visible - 1.0, 127.0, topNote);
+        clampTop();
         repaint();
     }
 
@@ -754,7 +949,7 @@ PianoRollPanel::PianoRollPanel (PatternUi& u)
         b->setWantsKeyboardFocus (false);
         const auto t = tools[i];
         help (*b, nameOf (t) + " (" + juce::String::charToString ((juce::juce_wchar) keyFor (t)) + "). " + helpFor (t));
-        b->onClick = [this, t] { ui.state.tools.setCurrent (t); ui.state.changed(); };
+        b->onClick = [this, t] { setChordTool (false); ui.state.tools.setCurrent (t); ui.state.changed(); };
         addAndMakeVisible (b);
     }
 
@@ -775,7 +970,28 @@ PianoRollPanel::PianoRollPanel (PatternUi& u)
     octUp.onClick = [this] { keyPressed (juce::KeyPress (juce::KeyPress::upKey, juce::ModifierKeys::shiftModifier, 0)); };
     octDown.onClick = [this] { keyPressed (juce::KeyPress (juce::KeyPress::downKey, juce::ModifierKeys::shiftModifier, 0)); };
     keyLabel.setEnabled (false);
-    for (auto* b : { &snapButton, &lengthButton, &keyLabel, &keepButton, &octUp, &octDown, &rowButton, &hearButton })
+
+    // Spec 15: chord stamp, ghosts, fold.
+    help (chordButton, "Chord tool (C): click a row to draw a chord with that row as its root, built from the song key. Drag right for its length.");
+    help (sizeButton, "Triad (3) or 7th chord (7).");
+    help (inversionButton, "Inversion (I cycles it). Inversions move the lowest notes up an octave, so the chord rises from the row you click.");
+    help (qualityButton, "Auto builds whatever the key gives on the clicked root. Pick a fixed quality for a borrowed chord.");
+    help (ghostsButton, "Ghost notes: other notes drawn faintly behind this row, to write against. Double-click a ghost to open its row.");
+    help (foldButton, "Fold: show only the rows in the key, or only rows that hold notes.");
+    chordButton.onClick = [this] { setChordTool (! ui.chordTool); };
+    sizeButton.onClick = [this]
+    {
+        ui.chord.setSize (ui.chord.size == 3 ? 4 : 3);
+        ui.say (ui.chord.size == 4 ? "7th chords (4 notes)." : "Triads (3 notes).");
+        ui.state.changed();
+    };
+    inversionButton.onClick = [this] { ui.chord.cycleInversion(); ui.say ("Chord: " + inversionName (ui.chord.inversion) + "."); ui.state.changed(); };
+    qualityButton.onClick = [this] { showQualityMenu(); };
+    ghostsButton.onClick = [this] { showGhostsMenu(); };
+    foldButton.onClick = [this] { showFoldMenu(); };
+
+    for (auto* b : { &snapButton, &lengthButton, &keyLabel, &keepButton, &octUp, &octDown, &rowButton, &hearButton,
+                     &chordButton, &sizeButton, &inversionButton, &qualityButton, &ghostsButton, &foldButton })
     {
         b->setWantsKeyboardFocus (false);
         addAndMakeVisible (b);
@@ -799,7 +1015,23 @@ void PianoRollPanel::refresh()
     const auto active = ui.state.tools.getActive();
     const Tool tools[] { Tool::draw, Tool::paint, Tool::slice, Tool::slip, Tool::mute, Tool::erase, Tool::select, Tool::playback };
     for (int i = 0; i < toolButtons.size(); ++i)
-        toolButtons[i]->setToggleState (tools[i] == active || (active == Tool::smart && tools[i] == Tool::draw), juce::dontSendNotification);
+        toolButtons[i]->setToggleState (! ui.chordTool && (tools[i] == active || (active == Tool::smart && tools[i] == Tool::draw)), juce::dontSendNotification);
+
+    // Spec 15 controls.
+    chordButton.setToggleState (ui.chordTool, juce::dontSendNotification);
+    chordButton.setButtonText ("Chord");
+    sizeButton.setButtonText (ui.chord.size == 4 ? "7th" : "Triad");
+    const juce::String invNames[] { "Root", "1st inv", "2nd inv", "3rd inv" };
+    inversionButton.setButtonText (invNames[juce::jlimit (0, 3, ui.chord.inversion)]);
+    const auto q = ui.chord.quality();
+    qualityButton.setButtonText (juce::String (q.has_value() ? menuNameOf (*q) : "Auto") + arrow);
+    const char* ghostNames[] { "Off", "This pattern", "Chosen rows", "Vocal" };
+    ghostsButton.setButtonText (juce::String ("Ghosts: ") + ghostNames[(int) ui.ghosts] + arrow);
+    const char* foldNames[] { "Off", "Scale", "Used" };
+    foldButton.setButtonText (juce::String ("Fold: ") + foldNames[(int) ui.fold] + arrow);
+    foldButton.setToggleState (ui.fold != Fold::off, juce::dontSendNotification);
+    foldButton.setFilledWhenOn (false);
+    gatherGhosts();
 
     juce::String snap = "1/16", len = "1/4";
     for (auto& c : snapChoices()) if (c.ticks == ui.snapTicks) snap = c.label;
@@ -841,13 +1073,24 @@ void PianoRollPanel::paint (juce::Graphics& g)
     g.setColour (Pal::outline());
     g.fillRect (0, toolbarHeight - 1, getWidth(), 1);
     if (! toolButtons.isEmpty())
-        g.fillRect (toolButtons.getLast()->getRight() + 8, 9, 1, toolbarHeight - 18);
+        g.fillRect (toolButtons.getLast()->getRight() + 8, 9, 1, 40 - 18);
+    // The chord readout (Spec 15), right of the second row.
+    const auto readout = chordReadout.isNotEmpty() ? chordReadout
+                       : ui.chordTool ? juce::String ("Chord: hover a row to see its chord") : juce::String();
+    if (readout.isNotEmpty())
+    {
+        g.setColour (chordReadout.isNotEmpty() ? Pal::yellow() : Pal::muted());
+        g.setFont (lkc::Fonts::body (12.5f, true));
+        const int left = foldButton.getRight() + 16;
+        g.drawText (readout, left, 40, getWidth() - left - 12, toolbarHeight - 40 - 2, juce::Justification::centredRight, true);
+    }
 }
 
 void PianoRollPanel::resized()
 {
     auto r = getLocalBounds();
-    auto bar = r.removeFromTop (toolbarHeight).reduced (10, 0);
+    auto bars = r.removeFromTop (toolbarHeight);
+    auto bar = bars.removeFromTop (40).reduced (10, 0);
     for (auto* b : toolButtons)
     {
         b->setBounds (bar.removeFromLeft (30).withSizeKeepingCentre (30, 26));
@@ -867,6 +1110,14 @@ void PianoRollPanel::resized()
     place (octUp, octUp.idealWidth());
     place (octDown, octDown.idealWidth());
     place (hearButton, hearButton.idealWidth());
+
+    bar = bars.reduced (10, 0).withTrimmedBottom (4);
+    place (chordButton, chordButton.idealWidth(), 4);
+    place (sizeButton, juce::jmax (52, sizeButton.idealWidth()), 4);
+    place (inversionButton, juce::jmax (62, inversionButton.idealWidth()), 4);
+    place (qualityButton, juce::jmax (62, qualityButton.idealWidth()), 18);
+    place (ghostsButton, ghostsButton.idealWidth());
+    place (foldButton, foldButton.idealWidth());
     inspector->setBounds (r.removeFromLeft (inspectorWidth));
     canvas->setBounds (r);
     // Opening another pattern or row frames its notes (Spec 13).
@@ -915,6 +1166,214 @@ void PianoRollPanel::showRowMenu()
                      [this, ids] (int r) { if (r > 0) { ui.pianoRow = ids[(size_t) r - 1]; ui.state.changed(); } });
 }
 
+void PianoRollPanel::showChordHoverForScene (int note, juce::int64 tick)
+{
+    canvas->hoverChord = buildChord (note, ui.chord, SongKey::of (ui.song()));
+    canvas->hoverTick = tick;
+    chordReadout = "Chord: " + canvas->hoverChord->readout();
+    repaint();
+    canvas->repaint();
+}
+
+void PianoRollPanel::setChordTool (bool on)
+{
+    if (ui.chordTool == on) return;
+    ui.chordTool = on;
+    if (on)
+    {
+        if (ui.state.tools.getActive() != Tool::draw && ui.state.tools.getActive() != Tool::smart) ui.state.tools.setCurrent (Tool::draw);
+        ui.say ("Chord tool: click a row to draw a chord on that root. 3 / 7 triad or 7th, I inversion.");
+    }
+    else
+    {
+        chordReadout.clear();
+        canvas->hoverChord.reset();
+    }
+    ui.state.changed();
+}
+
+void PianoRollPanel::showQualityMenu()
+{
+    juce::PopupMenu m;
+    const auto current = ui.chord.quality();
+    m.addItem (1, "Auto (from the key)", true, ! current.has_value());
+    m.addSeparator();
+    const auto& list = fixedQualities (ui.chord.size);
+    for (size_t i = 0; i < list.size(); ++i)
+        m.addItem ((int) i + 2, menuNameOf (list[i]), true, current == list[i]);
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (qualityButton), [this] (int r)
+    {
+        if (r <= 0) return;
+        const auto& l = fixedQualities (ui.chord.size);
+        ui.chord.setQuality (r == 1 ? std::nullopt : std::optional<Quality> (l[(size_t) r - 2]));
+        ui.state.changed();
+    });
+}
+
+void PianoRollPanel::showGhostsMenu()
+{
+    juce::PopupMenu m;
+    m.addItem (1, "Off", true, ui.ghosts == PatternUi::Ghosts::off);
+    m.addItem (2, "This pattern", true, ui.ghosts == PatternUi::Ghosts::thisPattern);
+    m.addItem (3, "Choose rows...", true, ui.ghosts == PatternUi::Ghosts::chosen);
+    m.addItem (4, "Vocal (the notes VPitch found in the vocal)", true, ui.ghosts == PatternUi::Ghosts::vocal);
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (ghostsButton), [this] (int r)
+    {
+        if (r <= 0) return;
+        ui.ghosts = (PatternUi::Ghosts) (r - 1);
+        if (ui.ghosts == PatternUi::Ghosts::vocal && ghosts.empty())
+            ui.say ("Vocal ghosts show once a vocal comp plays under a clip of this pattern and VPitch has analysed it.");
+        ui.state.changed();
+        if (r == 3) showChooseRowsMenu();
+    });
+}
+
+void PianoRollPanel::showChooseRowsMenu()
+{
+    auto p = ui.pattern();
+    auto rw = ui.row();
+    if (! p.isValid() || ! rw.isValid()) return;
+    const auto song = ui.song();
+    const auto self = RowRef { p.getId(), rw.getId() }.key();
+    auto& chosen = ui.chosenGhostRows[self];
+    std::vector<RowRef> refs;
+    juce::PopupMenu m;
+    m.addSectionHeader ("Ghost rows for " + rw.getName());
+    for (auto& ref : allNoteRows (song))
+    {
+        if (ref.key() == self) continue;
+        auto gp = song.findPattern (ref.patternId);
+        juce::String rowName = ref.rowId;
+        for (auto& r : song.findTrack (gp.getTrackId()).getRows()) if (r.getId() == ref.rowId) rowName = r.getName();
+        refs.push_back (ref);
+        m.addItem ((int) refs.size(), gp.getName() + ": " + rowName, true, chosen.count (ref.key()) > 0);
+    }
+    if (refs.empty()) m.addItem (-1, "No other note rows yet", false);
+    // The menu reopens after each tick, so several rows can be picked in a row.
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (ghostsButton), [this, refs, self] (int r)
+    {
+        if (r <= 0) return;
+        auto& set = ui.chosenGhostRows[self];
+        const auto k = refs[(size_t) r - 1].key();
+        if (set.count (k) > 0) set.erase (k); else set.insert (k);
+        ui.ghosts = PatternUi::Ghosts::chosen;
+        ui.state.changed();
+        showChooseRowsMenu();
+    });
+}
+
+void PianoRollPanel::showFoldMenu()
+{
+    juce::PopupMenu m;
+    m.addItem (1, "Off: every row", true, ui.fold == Fold::off);
+    m.addItem (2, "Scale: only rows in the key", true, ui.fold == Fold::scale);
+    m.addItem (3, "Used: only rows with notes", true, ui.fold == Fold::used);
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (foldButton), [this] (int r)
+    {
+        if (r <= 0) return;
+        ui.fold = (Fold) (r - 1);
+        ui.state.changed();
+    });
+}
+
+namespace
+{
+/** Vocal ghosts (Spec 15): the notes VPitch found in every vocal comp that plays under the
+    edited pattern's clip (the selected clip of it, else its first on the timeline), as heard
+    (after tuning), in the pattern's ticks. Only the clip's first pass through the pattern. */
+std::vector<Ghost> vocalGhosts (const PatternUi& ui, const Pattern& p)
+{
+    std::vector<Ghost> out;
+    if (ui.analyses == nullptr || ! p.isValid()) return out;
+    const auto song = ui.song();
+    const auto map = song.getTempoMap();
+    Clip best;
+    juce::int64 bestStart = std::numeric_limits<juce::int64>::max();
+    for (auto& lane : song.findTrack (p.getTrackId()).getLanes())
+        for (auto& c : lane.getClips())
+        {
+            if (c.getSource() != p.getId()) continue;
+            const auto st = c.getStartSamples (map);
+            const bool sel = ui.state.selectedClips.count (c.getId()) > 0;
+            if (sel || st < bestStart) { best = c; bestStart = sel ? std::numeric_limits<juce::int64>::min() : st; }
+        }
+    if (! best.isValid()) return out;
+    const auto clipTick = map.samplesToTicks (best.getStartSamples (map));
+    const auto span = juce::jmin (best.getLength(), p.getLengthTicks() - best.getOffset());
+    if (span <= 0) return out;
+    const auto from = map.ticksToSamples (clipTick), to = map.ticksToSamples (clipTick + span);
+    const auto folder = ui.analyses->getSongFolder();
+    if (folder == juce::File()) return out;
+
+    for (auto& t : song.getTracks())
+    {
+        if (t.getType() != TrackType::vocal) continue;
+        for (auto& seg : t.getComp())
+        {
+            const auto segFrom = juce::jmax (from, seg.start), segTo = juce::jmin (to, seg.end());
+            if (segTo <= segFrom) continue;
+            Take tk (song.findById (seg.take));
+            if (! tk.isValid()) continue;
+            for (auto& c : tk.getClips())
+            {
+                if (c.getKind() != ClipKind::audio || c.isMuted()) continue;
+                auto af = song.findAudioFile (c.getSource());
+                if (! af.isValid() || af.isMissing()) continue;
+                const auto edits = pitch::PitchEdits::fromVar (c.getPitch());
+                auto analysis = ui.analyses->get (folder.getChildFile (af.getFile()), af.getHash(), edits.range, true, false);
+                if (analysis == nullptr) continue;
+                const auto cStart = c.getStartSamples (map);
+                const auto lo = juce::jmax (segFrom, cStart), hi = juce::jmin (segTo, cStart + c.getLength());
+                if (hi <= lo) continue;
+                for (auto& n : pitch::notesFor (analysis->curve, analysis->notes, edits))
+                {
+                    const auto s0 = juce::jmax (lo, cStart + n.start - c.getOffset());
+                    const auto s1 = juce::jmin (hi, cStart + n.end() - c.getOffset());
+                    if (s1 <= s0) continue;
+                    const auto t0 = map.samplesToTicks (s0), t1 = map.samplesToTicks (s1);
+                    Ghost g;
+                    g.tick = t0 - clipTick + best.getOffset();
+                    g.length = juce::jmax<juce::int64> (1, t1 - t0);
+                    g.note = juce::jlimit (0, 127, (int) std::lround (n.tunedCentre()));
+                    g.colour = tk.getColour();
+                    if (g.tick >= 0 && g.tick < p.getLengthTicks()) out.push_back (g);
+                }
+            }
+        }
+    }
+    return out;
+}
+} // namespace
+
+void PianoRollPanel::gatherGhosts()
+{
+    ghosts.clear();
+    auto p = ui.pattern();
+    auto rw = ui.row();
+    if (p.isValid() && rw.isValid())
+    {
+        const auto song = ui.song();
+        switch (ui.ghosts)
+        {
+            case PatternUi::Ghosts::thisPattern: ghosts = rowGhosts (song, otherNoteRows (song, p, rw.getId()), p.getLengthTicks()); break;
+            case PatternUi::Ghosts::chosen:
+            {
+                std::vector<RowRef> refs;
+                for (auto& k : ui.chosenGhostRows[RowRef { p.getId(), rw.getId() }.key()]) refs.push_back (RowRef::fromKey (k));
+                ghosts = rowGhosts (song, refs, p.getLengthTicks());
+                break;
+            }
+            case PatternUi::Ghosts::vocal: ghosts = vocalGhosts (ui, p); break;
+            case PatternUi::Ghosts::off: break;
+        }
+    }
+    std::vector<int> used, ghostNotes;
+    if (p.isValid() && rw.isValid())
+        for (auto& rn : rowNotes (p, rw.getId())) if (rn.data.note >= 0) used.push_back (rn.data.note);
+    for (auto& g : ghosts) ghostNotes.push_back (g.note);
+    canvas->setRows (foldedRows (ui.fold, SongKey::of (ui.song()), used, ghostNotes));
+}
+
 bool PianoRollPanel::keyPressed (const juce::KeyPress& key)
 {
     auto p = ui.pattern();
@@ -940,6 +1399,29 @@ bool PianoRollPanel::keyPressed (const juce::KeyPress& key)
         return true;
     }
     if (mods.isCommandDown() || mods.isAltDown()) return false;   // Ctrl+Z and friends go to the window
+
+    // Spec 15: C picks the Chord tool, 3 and 7 switch its size, I cycles the inversion. Number
+    // pad 3 and 7 stay record and metronome (different key codes).
+    if (! mods.isShiftDown())
+    {
+        if (code == 'C' || code == 'c') { setChordTool (! ui.chordTool); return true; }
+        if (code == '3' || code == '7')
+        {
+            ui.chord.setSize (code == '7' ? 4 : 3);
+            ui.say (ui.chord.size == 4 ? "7th chords (4 notes)." : "Triads (3 notes).");
+            ui.state.changed();
+            return true;
+        }
+        if (code == 'I' || code == 'i')
+        {
+            ui.chord.cycleInversion();
+            ui.say ("Chord: " + inversionName (ui.chord.inversion) + ".");
+            ui.state.changed();
+            return true;
+        }
+        // Another tool letter leaves the Chord tool; the window then picks that tool.
+        if (ui.chordTool && toolForKey (code).has_value()) setChordTool (false);
+    }
 
     if (code == juce::KeyPress::deleteKey || code == juce::KeyPress::backspaceKey)
     {

@@ -7,7 +7,8 @@
 //                                  scenes: 1-3 timeline tools, 4 new song, 5 step grid,
 //                                  6 piano roll, 7 step grid maximised, 8 mixer, 9 mixer maximised,
 //                                  12 export panel, 13 Options > Plug-ins, 14 mixer with VST3 slots,
-//                                  15 Pitch tab (inline VPitch)
+//                                  15 Pitch tab (inline VPitch), 16 piano roll chord stamp and
+//                                  ghosts, 17 piano roll vocal ghosts folded to Used
 //                                  opens the demo, saves a picture of the window, then quits
 //   Campus --no-audio              runs without the audio engine (silent; the playhead still moves)
 //   Campus --bounce out.wav [--seconds N] [--pattern] [song.campus]
@@ -491,6 +492,80 @@ private:
                     main.openPitchForScene (r.track.getId());
                 }
             main.resized();
+        }
+        else if (scene == 16 || scene == 17)
+        {
+            auto& doc = s.getDocument();
+            auto song = doc.getSong();
+            auto kit = song.getTracks().front();
+            auto& ui = main.getPatternUi();
+            SongEditor ed (doc);
+            ed.setKey ("C", "minor");
+            const auto key = patterns::SongKey::of (doc.getSong());
+            main.getBottomPanel().setPanelHeight (470);
+            if (scene == 16)
+            {
+                // 16: chords stamped on Beat 2's Keys row (Cm, Ab / C, Fm7 in C minor),
+                // a Bass row as ghosts, the Chord tool hovering a 1st-inversion Gm7 on the empty last beat.
+                Pattern beat2;
+                for (auto& p : song.getPatterns()) if (p.getName() == "Beat 2") beat2 = p;
+                if (beat2.isValid())
+                {
+                    const auto keys = kit.getRows()[7].getId();
+                    std::vector<int> old;
+                    for (auto& rn : patterns::rowNotes (beat2, keys)) old.push_back (rn.index);
+                    ed.removeNotes (beat2.getId(), old);
+                    std::vector<NoteData> notes;
+                    auto stamp = [&] (int root, int size, int inv, juce::int64 tick, juce::int64 len)
+                    {
+                        patterns::ChordSettings cs;
+                        cs.setSize (size);
+                        cs.inversion = inv;
+                        for (int n : patterns::buildChord (root, cs, key).notes) notes.push_back ({ keys, tick, len, 92, n, false });
+                    };
+                    stamp (60, 3, 0, 0, 900);
+                    stamp (56, 3, 1, 960, 900);
+                    stamp (65, 4, 0, 1920, 900);
+                    ed.addNotes (beat2.getId(), notes);
+                    const auto bass = ed.addRow (kit.getId(), "Bass", RowKind::note, "", 36);
+                    ed.addNotes (beat2.getId(), { { bass, 0, 720, 100, 60, false }, { bass, 720, 240, 90, 63, false }, { bass, 960, 960, 100, 56, false },
+                                                  { bass, 1920, 720, 100, 65, false }, { bass, 2640, 240, 90, 63, false }, { bass, 2880, 960, 100, 67, false } });
+                    main.openPattern (beat2.getId());
+                    main.openPianoRoll (beat2.getId(), keys);
+                    ui.ghosts = PatternUi::Ghosts::thisPattern;
+                    ui.chordTool = true;
+                    ui.chord.setSize (4);
+                    ui.chord.inversion = 1;
+                    s.changed();
+                    main.getPianoRoll().refresh();
+                    main.getPianoRoll().showChordHoverForScene (67, 2880);
+                }
+            }
+            else
+            {
+                // 17: the Keys row of the pattern under Hook Vox, the singer's notes as ghosts, folded to Used.
+                Clip under;
+                juce::int64 vocalFrom = 0;
+                for (auto& t : song.getTracks())
+                    if (t.getName() == "Hook Vox" && ! t.getComp().empty()) vocalFrom = t.getComp().front().start;
+                const auto tm = song.getTempoMap();
+                for (auto& lane : kit.getLanes())
+                    for (auto& c : lane.getClips())
+                        if (c.getKind() == ClipKind::pattern && c.getStartSamples (tm) <= vocalFrom
+                            && tm.ticksToSamples (tm.samplesToTicks (c.getStartSamples (tm)) + c.getLength()) > vocalFrom)
+                            under = c;
+                if (under.isValid())
+                {
+                    s.selectedClips = { under.getId() };
+                    main.openPattern (under.getSource());
+                    main.openPianoRoll (under.getSource(), kit.getRows()[7].getId());
+                    ui.ghosts = PatternUi::Ghosts::vocal;
+                    ui.fold = patterns::Fold::used;
+                    s.changed();
+                    main.getPianoRoll().refresh();
+                    main.settlePitchAnalyses();
+                }
+            }
         }
         else if (scene >= 5 && scene <= 7)
         {

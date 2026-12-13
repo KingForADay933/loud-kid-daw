@@ -10,8 +10,6 @@ namespace campus::patterns
 {
 namespace
 {
-constexpr int majorSteps[] { 0, 2, 4, 5, 7, 9, 11 };
-constexpr int minorSteps[] { 0, 2, 3, 5, 7, 8, 10 };
 const char* const sharpNames[] { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
 
 int pitchClassOf (const juce::String& root)
@@ -31,20 +29,72 @@ int pitchClassOf (const juce::String& root)
 }
 } // namespace
 
+const std::vector<ScaleInfo>& scales()
+{
+    static const std::vector<ScaleInfo> all {
+        { Scale::major,           "major",            { 0, 2, 4, 5, 7, 9, 11 } },
+        { Scale::minor,           "minor",            { 0, 2, 3, 5, 7, 8, 10 } },
+        { Scale::harmonicMinor,   "harmonic minor",   { 0, 2, 3, 5, 7, 8, 11 } },
+        { Scale::dorian,          "dorian",           { 0, 2, 3, 5, 7, 9, 10 } },
+        { Scale::phrygian,        "phrygian",         { 0, 1, 3, 5, 7, 8, 10 } },
+        { Scale::mixolydian,      "mixolydian",       { 0, 2, 4, 5, 7, 9, 10 } },
+        { Scale::majorPentatonic, "major pentatonic", { 0, 2, 4, 7, 9 } },
+        { Scale::minorPentatonic, "minor pentatonic", { 0, 3, 5, 7, 10 } },
+        { Scale::blues,           "blues",            { 0, 3, 5, 6, 7, 10 } },
+    };
+    return all;
+}
+
+const ScaleInfo& infoOf (Scale s)
+{
+    for (auto& i : scales())
+        if (i.scale == s) return i;
+    return scales().front();
+}
+
+Scale scaleFromId (const juce::String& id)
+{
+    const auto t = id.trim();
+    for (auto& i : scales())
+        if (t.equalsIgnoreCase (i.id)) return i.scale;
+    if (t.equalsIgnoreCase ("natural minor") || t.equalsIgnoreCase ("aeolian")) return Scale::minor;
+    if (t.equalsIgnoreCase ("ionian")) return Scale::major;
+    return Scale::major;
+}
+
 SongKey SongKey::of (const Song& s)
 {
     SongKey k;
     k.root = pitchClassOf (s.getKeyRoot());
-    k.minor = s.getKeyScale().trim().equalsIgnoreCase ("minor");
+    k.scale = scaleFromId (s.getKeyScale());
     return k;
 }
 
-juce::String SongKey::name() const { return juce::String (sharpNames[root]) + (minor ? " minor" : " major"); }
+juce::String SongKey::name() const { return juce::String (sharpNames[root]) + " " + infoOf (scale).id; }
+
+SongKey SongKey::chordKey() const
+{
+    if (scale == Scale::majorPentatonic) return { root, Scale::major };
+    if (scale == Scale::minorPentatonic || scale == Scale::blues) return { root, Scale::minor };
+    return *this;
+}
+
+bool SongKey::prefersFlats() const
+{
+    // Semitones from the key's root to its relative major's root.
+    const auto s = chordKey().scale;
+    const int toMajor = (s == Scale::minor || s == Scale::harmonicMinor) ? 3
+                      : s == Scale::dorian ? -2
+                      : s == Scale::phrygian ? -4
+                      : s == Scale::mixolydian ? 5 : 0;
+    const int major = ((root + toMajor) % 12 + 12) % 12;
+    return major == 5 || major == 10 || major == 3 || major == 8 || major == 1;
+}
 
 bool inKey (int note, SongKey k)
 {
     const int pc = ((note - k.root) % 12 + 12) % 12;
-    for (int s : (k.minor ? minorSteps : majorSteps))
+    for (int s : k.steps())
         if (s == pc) return true;
     return false;
 }
@@ -308,4 +358,61 @@ std::vector<int> moveBy (SongEditor& ed, const Pattern& p, const std::vector<int
     }
     return copy ? ed.addNotes (p.getId(), d) : ed.updateNotes (p.getId(), indices, d);
 }
+// ---- Ghosts and fold (Spec 15) -------------------------------------------------------------
+
+std::vector<RowRef> otherNoteRows (const Song& s, const Pattern& p, const juce::String& rowId)
+{
+    std::vector<RowRef> out;
+    auto t = s.findTrack (p.getTrackId());
+    for (auto& r : t.getRows())
+        if (r.getKind() == RowKind::note && r.getId() != rowId)
+            out.push_back ({ p.getId(), r.getId() });
+    return out;
+}
+
+std::vector<RowRef> allNoteRows (const Song& s)
+{
+    std::vector<RowRef> out;
+    for (auto& p : s.getPatterns())
+        for (auto& r : s.findTrack (p.getTrackId()).getRows())
+            if (r.getKind() == RowKind::note)
+                out.push_back ({ p.getId(), r.getId() });
+    return out;
+}
+
+std::vector<Ghost> rowGhosts (const Song& s, const std::vector<RowRef>& rows, juce::int64 lengthTicks)
+{
+    std::vector<Ghost> out;
+    for (auto& ref : rows)
+    {
+        auto p = s.findPattern (ref.patternId);
+        if (! p.isValid()) continue;
+        const auto colour = s.findTrack (p.getTrackId()).getColour();
+        for (auto& rn : rowNotes (p, ref.rowId))
+        {
+            if (rn.data.note < 0 || rn.data.tick >= juce::jmin (lengthTicks, p.getLengthTicks())) continue;
+            out.push_back ({ rn.data.tick, rn.data.length, rn.data.note, ref.patternId, ref.rowId, colour });
+        }
+    }
+    return out;
+}
+
+std::vector<int> foldedRows (Fold fold, SongKey key, const std::vector<int>& used, const std::vector<int>& ghosts)
+{
+    std::set<int> rows;
+    if (fold == Fold::used)
+    {
+        for (int n : used) rows.insert (juce::jlimit (0, 127, n));
+        for (int n : ghosts) rows.insert (juce::jlimit (0, 127, n));
+    }
+    else if (fold == Fold::scale)
+    {
+        for (int n = 0; n < 128; ++n) if (inKey (n, key)) rows.insert (n);
+        for (int n : used) rows.insert (juce::jlimit (0, 127, n));
+    }
+    if (rows.empty())
+        for (int n = 0; n < 128; ++n) rows.insert (n);
+    return { rows.begin(), rows.end() };
+}
+
 } // namespace campus::patterns

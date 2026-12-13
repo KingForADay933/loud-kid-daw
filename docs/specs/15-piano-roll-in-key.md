@@ -87,3 +87,13 @@ Numbers run on from Spec 14.
 - [ ] **15. Vocal ghosts.** Default: offered in the Ghosts menu, using VPitch's analysis.
 - [ ] **16. Fold default.** Default: Off; Scale and Used in the menu.
 - [ ] **17. Scale list.** Default: the nine scales above.
+
+## As built (13 Dec 2026)
+
+- Logic is headless in `app/src/patterns/ChordLogic.*` (chord stamp, names, recognition) and `PatternLogic.*` (the nine scales, ghosts, fold); tests in `app/tests/PatternTests.cpp`.
+- Scale ids in the song's key: `major`, `minor`, `harmonic minor`, `dorian`, `phrygian`, `mixolydian`, `major pentatonic`, `minor pentatonic`, `blues`. A Campus that does not know an id reads it as major. No file-format bump.
+- The piano roll toolbar has a second row: Chord, size, inversion, quality, Ghosts, Fold, and the chord readout on the right. The chord strip sits above the ruler.
+- Auto on an out-of-key root (Keep in key off) uses the shape of the next in-key chord up and says "out of key" in the readout. Harmonic minor's third degree gives +maj7, which Auto can draw but the Quality menu does not offer.
+- Chord names spell with flats in keys whose relative major is F, Bb, Eb, Ab or Db; note names on the keys stay sharp as in Phase 1.
+- Vocal ghosts use the selected clip of the pattern, else its first clip, and show the clip's first pass through the pattern, at the pitch heard after tuning.
+- Screenshot scenes 16 (chord stamp and ghosts) and 17 (Vocal ghosts, Fold Used).

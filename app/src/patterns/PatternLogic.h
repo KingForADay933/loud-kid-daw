@@ -10,13 +10,35 @@ namespace campus::patterns
 {
 // ---- Song key (Spec 6, Spec 13 "Keep in key") ----------------------------------------------
 
-/** Phase 1 scales: major and natural minor of each of the 12 roots. */
+/** The song key's scales (Spec 6 had major and natural minor; Spec 15 adds seven more). The song
+    file's key "scale" holds the scale's id ("major", "minor", "harmonic minor", ...). */
+enum class Scale { major, minor, harmonicMinor, dorian, phrygian, mixolydian, majorPentatonic, minorPentatonic, blues };
+
+struct ScaleInfo
+{
+    Scale scale;
+    const char* id;             // in the song file, and shown after the root: "C harmonic minor"
+    std::vector<int> steps;     // semitones above the root
+};
+/** The nine scales, in the key picker's order. */
+const std::vector<ScaleInfo>& scales();
+const ScaleInfo& infoOf (Scale);
+/** Unknown or empty ids read as major (a song from a later Campus with a scale this one lacks). */
+Scale scaleFromId (const juce::String&);
+
 struct SongKey
 {
     int root = 0;          // pitch class, C = 0
-    bool minor = false;
+    Scale scale = Scale::major;
     static SongKey of (const Song&);
-    juce::String name() const;   // "C minor"
+    juce::String name() const;   // "C minor", "F# major pentatonic"
+    const std::vector<int>& steps() const { return infoOf (scale).steps; }
+    bool isSevenNote() const { return steps().size() == 7; }
+    /** The 7-note scale chords are built from: the key itself, or for pentatonic and blues keys
+        the parent major (major pentatonic) or natural minor (minor pentatonic, blues). */
+    SongKey chordKey() const;
+    /** Whether chord names spell with flats (keys whose relative major is F, Bb, Eb, Ab or Db). */
+    bool prefersFlats() const;
 };
 
 bool inKey (int note, SongKey);
@@ -82,4 +104,36 @@ std::vector<int> duplicateAfter (SongEditor&, const Pattern&, const std::vector<
 /** Moves notes by a time and pitch offset (a drag). With keep in key, notes landing out of
     key go up to the next in-key note. */
 std::vector<int> moveBy (SongEditor&, const Pattern&, const std::vector<int>& indices, juce::int64 dTicks, int dSemis, bool keepInKey, SongKey, bool copy);
+
+// ---- Ghost notes and fold (Spec 15) ---------------------------------------------------------
+
+/** A note drawn faintly behind the edited row. Never selectable, never played. */
+struct Ghost
+{
+    juce::int64 tick = 0, length = 0;
+    int note = 60;
+    juce::String patternId, rowId;   // where it lives (empty for vocal ghosts)
+    juce::String colour;             // hex, the owning track's (or take's) colour
+};
+
+/** A note row anywhere in the pool: "pattern id/row id". */
+struct RowRef
+{
+    juce::String patternId, rowId;
+    juce::String key() const { return patternId + "/" + rowId; }
+    static RowRef fromKey (const juce::String& k) { return { k.upToFirstOccurrenceOf ("/", false, false), k.fromFirstOccurrenceOf ("/", false, false) }; }
+};
+
+/** "This pattern" ghosts: every other note row of the pattern. */
+std::vector<RowRef> otherNoteRows (const Song&, const Pattern&, const juce::String& rowId);
+/** Every note row of every pattern in the pool, for "Choose rows..." (pattern order, then rows). */
+std::vector<RowRef> allNoteRows (const Song&);
+/** The notes of those rows, in the edited pattern's ticks (only what starts before `lengthTicks`). */
+std::vector<Ghost> rowGhosts (const Song&, const std::vector<RowRef>&, juce::int64 lengthTicks);
+
+enum class Fold { off, scale, used };
+/** The rows the piano roll shows, low to high. Off: all 128. Scale: in-key rows plus rows that
+    hold an out-of-key note. Used: rows holding a note of the row or its ghosts (all rows when
+    there are none, so an empty row can still be drawn on). */
+std::vector<int> foldedRows (Fold, SongKey, const std::vector<int>& rowNotesUsed, const std::vector<int>& ghostNotesUsed);
 } // namespace campus::patterns

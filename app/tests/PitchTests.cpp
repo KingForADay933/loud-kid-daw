@@ -168,7 +168,7 @@ void testNotesAndEdits()
     check (worst < 6.0f, "transition eases in (largest 1 ms step " + juce::String (worst) + " c)");
 
     // Keep in key (C minor): C4 up one step = D4; A3 is not in C minor, so up lands on Bb3.
-    patterns::SongKey cMinor { 0, true };
+    patterns::SongKey cMinor { 0, patterns::Scale::minor };
     auto moved = moveBySteps (none, notes, { 1 }, 1, true, cMinor);
     auto mn = notesFor (a->curve, a->notes, moved);
     check (mn.size() == 2 && juce::exactlyEqual (mn[1].target(), 62.0), "C4 up one scale step = D4");
