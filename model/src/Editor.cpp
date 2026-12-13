@@ -662,6 +662,14 @@ juce::String SongEditor::addVocalBooth (const BoothOptions& o)
         if (o.vstripOff)
             vstrip.setProperty (P::bypass, true, um);
     }
+    // VPitch, when ticked: after VStrip, in the first free slot (slot 2 on a new track).
+    if (o.vpitch)
+        for (int slot = 0; slot < insertSlotsPerStrip; ++slot)
+            if (! findInsert (id, slot).isValid())
+            {
+                setInsert (id, slot, InsertType::vpitch);
+                break;
+            }
     return id;
 }
 
@@ -1476,6 +1484,23 @@ void SongEditor::setClipGain (const juce::String& clipId, double db)
     if (! canEdit() || ! clip.hasType (NodeType::Clip)) return;
     ScopedCommand cmd (doc, "Clip gain");
     clip.setProperty (P::gain, clampLevel (db), cmd.um());
+}
+
+void SongEditor::setClipPitch (const juce::String& clipId, const juce::var& pitch, const juce::String& what)
+{
+    auto clip = song().findById (clipId);
+    if (! canEdit() || ! clip.hasType (NodeType::Clip) || clipKindFrom (clip[P::kind]) != ClipKind::audio) return;
+    const auto* notes = pitch["notes"].getArray();
+    // Empty = nothing to keep: no note edits and the default voice range (Spec 14).
+    const auto range = pitch["voiceRange"].toString();
+    const bool empty = pitch.getDynamicObject() == nullptr
+                       || ((notes == nullptr || notes->isEmpty()) && (range.isEmpty() || range == "mid"));
+    if (empty && ! clip.hasProperty (P::pitch)) return;
+    // Always a fresh object: copies of a clip share their property values until one is replaced.
+    if (! empty && juce::JSON::toString (pitch, true) == juce::JSON::toString (clip[P::pitch], true)) return;
+    ScopedCommand cmd (doc, what);
+    if (empty) clip.removeProperty (P::pitch, cmd.um());
+    else       clip.setProperty (P::pitch, pitch.clone(), cmd.um());
 }
 
 void SongEditor::setClipMuted (const juce::String& clipId, bool muted)

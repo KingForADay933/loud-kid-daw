@@ -191,6 +191,9 @@ public:
     /** Listen (Spec 8): this vocal track plays the whole take instead of its comp; empty = comp. */
     void setListenTake (const juce::String& trackId, const juce::String& takeId);
     juce::String getListenTake (const juce::String& trackId) const;
+    /** Inline tuning (Spec 14): where audio clips with pitch edits get their processor. Kept across
+        attach(). Call songChanged() when what it returns changes (an analysis finished). */
+    void setClipProcessorSource (decltype (SnapshotOptions::clipProcessor) source) { options.clipProcessor = std::move (source); songChanged(); }
     /** Call after any structural change (attach() does this for you). Batched: rebuilds at most
         every 20 ms, from service(). */
     void songChanged();

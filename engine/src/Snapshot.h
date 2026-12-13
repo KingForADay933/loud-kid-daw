@@ -6,6 +6,8 @@
 // notes are converted through the song's tempo map when the snapshot is taken.
 #pragma once
 #include <Model.h>
+#include "ClipProcessor.h"
+#include <functional>
 #include <map>
 #include <optional>
 #include <vector>
@@ -39,9 +41,17 @@ struct Region
     juce::int64 fileOffset = 0;     // file frame that plays at `start`
     float gain = 1.0f;              // clip gain, linear
     FadeShape fadeIn, fadeOut;
+    /** Inline tuning (Spec 14): plays the file through this instead of copying it. Null = plain. */
+    std::shared_ptr<const ClipProcessor> processor;
 
     juce::int64 end() const { return start + length; }
-    bool operator== (const Region&) const = default;
+    bool operator== (const Region& o) const
+    {
+        return file == o.file && start == o.start && length == o.length && fileOffset == o.fileOffset
+               && juce::exactlyEqual (gain, o.gain) && fadeIn == o.fadeIn && fadeOut == o.fadeOut
+               && (processor == nullptr) == (o.processor == nullptr)
+               && (processor == nullptr || processor == o.processor || processor->contentKey() == o.processor->contentKey());
+    }
 };
 
 /** A note for a track's instrument (from pattern clips). */
@@ -148,6 +158,10 @@ struct SnapshotOptions
     bool ignoreLoop = false;
     /** Listen (Spec 8): vocal track id -> the take it plays whole instead of its comp. */
     std::map<juce::String, juce::String> listenTakes;
+    /** Inline tuning (Spec 14): the processor an audio clip plays through, or null to play it as it
+        is (no edits, analysis not ready yet). Called on the message thread for every audio clip
+        with pitch edits. */
+    std::function<std::shared_ptr<const ClipProcessor> (const Clip&, const AudioFile&, const FileRef&)> clipProcessor;
 };
 
 /** Message thread. Reads the song; never changes it. */

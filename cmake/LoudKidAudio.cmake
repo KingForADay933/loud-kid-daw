@@ -16,7 +16,7 @@ include_guard(GLOBAL)
 
 # The loud-kid-audio commit Campus builds against. Bump this in its own small PR
 # after a LoudKidCore change has merged in loud-kid-audio.
-set(CAMPUS_LKA_COMMIT "33f7cf36944b063751a5a5571af7db4f48fbb6cb") # PR 73: PluginEntry.cpp, VStrip live switch, Talent Show 0.3
+set(CAMPUS_LKA_COMMIT "7275b4f353fe0d954c5287eea346b2b822facba1") # PR 74: VPitch DSP sources, offline analysis, driven PSOLA
 set(CAMPUS_LKA_REPOSITORY "https://github.com/KingForADay933/loud-kid-audio.git")
 
 set(CAMPUS_LKA_DIR "" CACHE PATH

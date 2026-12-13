@@ -151,10 +151,13 @@ jobs:
       - name: Build CampusTimelineTests
         run: cmake --build --preset app-tests
 
+      - name: Build CampusPitchTests (inline VPitch, Spec 14)
+        run: cmake --build --preset pitch-tests
+
       - name: Build CampusPluginTests (with CampusScan and two test VST3s)
         run: cmake --build --preset plugin-tests
 
-      - name: Run CampusTimelineTests and CampusPluginTests
+      - name: Run CampusTimelineTests, CampusPitchTests and CampusPluginTests
         run: ctest --test-dir build/app -C Release --verbose --no-tests=error
 
       - name: Build the Campus app
@@ -190,7 +193,7 @@ jobs:
         run: |
           exe=build/app/Campus_artefacts/Release/Campus.exe
           mkdir -p screenshots
-          for scene in 1 2 3 4 5 6 7 8 9 10 11 12 13 14; do
+          for scene in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
             timeout 120 "$exe" --screenshot "screenshots/campus-scene-$scene.png" --scene $scene --size 1600x900 || echo "scene $scene failed"
           done
           ls -la screenshots

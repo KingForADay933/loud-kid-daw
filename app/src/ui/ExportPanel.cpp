@@ -236,6 +236,7 @@ void ExportPanel::beginRender (const juce::File& target)
     job.doc = ctx.doc;
     job.songFolder = ctx.songFolder;
     job.factory = ctx.factory;
+    job.clipProcessor = ctx.clipProcessor;
     job.settings = s;
     job.range = rangeFor (s.range, ctx.contentEnd, ctx.loop, ctx.selection);
     job.target = target;

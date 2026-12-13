@@ -56,6 +56,42 @@ endif()
 if(CAMPUS_APP)
     include("${CMAKE_SOURCE_DIR}/cmake/LoudKidAudio.cmake")
 
+    # Inline VPitch (Spec 14): VPitch's plain C++ tuning engine (its VPITCH_DSP_SOURCES list, read
+    # from the plug-in's own CMakeLists.txt so a pin bump carries new files) plus Campus's pitch
+    # editing rules, analysis cache and tuned clip playback. Headless, so CampusPitchTests can test it.
+    set(CAMPUS_VPITCH_DIR "${CAMPUS_LKA_SOURCE_DIR}/plugins/VPitch")
+    file(READ "${CAMPUS_VPITCH_DIR}/CMakeLists.txt" _vpitch_cmake)
+    string(REGEX MATCH "set\\(VPITCH_DSP_SOURCES[^)]*\\)" _vpitch_dsp "${_vpitch_cmake}")
+    if(NOT _vpitch_dsp)
+        message(FATAL_ERROR "loud-kid-audio has no VPITCH_DSP_SOURCES list (needs loud-kid-audio PR 74 or later).")
+    endif()
+    string(REGEX MATCHALL "Source/Dsp/[A-Za-z0-9_]+\\.cpp" _vpitch_dsp_files "${_vpitch_dsp}")
+    add_library(CampusPitch INTERFACE)
+    foreach(src ${_vpitch_dsp_files})
+        target_sources(CampusPitch INTERFACE "${CAMPUS_VPITCH_DIR}/${src}")
+    endforeach()
+    target_sources(CampusPitch INTERFACE
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/pitch/PitchLogic.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/pitch/PitchAnalyses.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/pitch/TunedClip.cpp)
+    target_include_directories(CampusPitch INTERFACE
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/pitch
+        "${CAMPUS_VPITCH_DIR}/Source/Dsp")
+    target_link_libraries(CampusPitch INTERFACE CampusTimeline CampusEngine)
+
+    if(CAMPUS_APP_TESTS)
+        juce_add_console_app(CampusPitchTests PRODUCT_NAME "Campus Pitch Tests")
+        target_sources(CampusPitchTests PRIVATE tests/PitchTests.cpp)
+        target_compile_definitions(CampusPitchTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1)
+        target_link_libraries(CampusPitchTests
+            PRIVATE
+                CampusPitch
+            PUBLIC
+                juce::juce_recommended_config_flags
+                juce::juce_recommended_warning_flags)
+        add_test(NAME CampusPitchTests COMMAND CampusPitchTests)
+    endif()
+
     juce_add_gui_app(Campus
         PRODUCT_NAME "Campus"
         COMPANY_NAME "Loud Kid Audio"
@@ -82,6 +118,7 @@ if(CAMPUS_APP)
         src/ui/StepGridPanel.cpp
         src/ui/PianoRollPanel.cpp
         src/ui/VocalBoothPanel.cpp
+        src/ui/PitchPanel.cpp
         src/audio/StarterKit.cpp
         src/audio/BuiltinInstruments.cpp
         src/audio/BuiltinInserts.cpp
@@ -149,6 +186,11 @@ if(CAMPUS_APP)
     foreach(src FactoryPresets MasterModules Parameters PluginProcessor PluginEditor)
         target_sources(Campus PRIVATE "${CAMPUS_LKA_SOURCE_DIR}/plugins/HonorRoll/Source/${src}.cpp")
     endforeach()
+    # VPitch (Spec 14): its VPITCH_SOURCES; the tuning engine comes with CampusPitch.
+    foreach(src Harmony/PitchShifters Parameters PluginProcessor PluginEditor)
+        target_sources(Campus PRIVATE "${CAMPUS_LKA_SOURCE_DIR}/plugins/VPitch/Source/${src}.cpp")
+    endforeach()
+    campus_lka_version(VPitch CAMPUS_VPITCH_VERSION)
     target_include_directories(Campus PRIVATE "${CAMPUS_LKA_SOURCE_DIR}/plugins")
 
     # The starter kit: copied next to the app after each build; developer builds can also read
@@ -168,6 +210,7 @@ if(CAMPUS_APP)
         ASSEMBLY_VERSION_STRING="${CAMPUS_ASSEMBLY_VERSION}"
         ASSEMBLY_RELEASE_LABEL="Beta 1"
         HONORROLL_VERSION_STRING="${CAMPUS_HONORROLL_VERSION}"
+        VPITCH_VERSION_STRING="${CAMPUS_VPITCH_VERSION}"
         JUCE_PLUGINHOST_VST3=1   # Spec 11 (the VST3 SDK is MIT-licensed)
         JUCE_ASIO=1          # bundled ASIO headers (GPLv3 option), as in the spike and the engine
         JUCE_WASAPI=1
@@ -178,6 +221,7 @@ if(CAMPUS_APP)
     target_link_libraries(Campus
         PRIVATE
             CampusTimeline
+            CampusPitch
             CampusEngineDevice
             LoudKidCore
             juce::juce_audio_devices

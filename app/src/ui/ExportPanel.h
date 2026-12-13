@@ -19,6 +19,7 @@ public:
         exporting::RenderRange loop, selection; // song samples (empty when there is none)
         juce::int64 contentEnd = 0;
         std::function<void()> beforeRender;  // stop playback, write VST3 state into the song
+        decltype (engine::SnapshotOptions::clipProcessor) clipProcessor;   // inline VPitch (Spec 14)
     };
 
     explicit ExportPanel (Context);

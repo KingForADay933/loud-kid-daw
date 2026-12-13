@@ -49,6 +49,28 @@ Track trackNamed (const Song& s, const juce::String& name)
 }
 
 /** A song that uses every object type, with repeatable ids. Used for the format fixture. */
+/** Two edited notes, as the pitch editor saves them (Spec 14). */
+juce::var fixturePitch()
+{
+    auto note = [] (juce::int64 start, juce::int64 length, double target, double correct, double drift, double formant, bool split)
+    {
+        auto* n = new juce::DynamicObject();
+        n->setProperty ("start", start);
+        n->setProperty ("length", length);
+        n->setProperty ("targetNote", target);
+        n->setProperty ("correct", correct);
+        n->setProperty ("drift", drift);
+        n->setProperty ("formant", formant);
+        if (split) n->setProperty ("split", true);
+        return juce::var (n);
+    };
+    auto* p = new juce::DynamicObject();
+    p->setProperty ("voiceRange", "mid");
+    p->setProperty ("notes", juce::Array<juce::var> { note (192000, 21600, 67, 0.8, 0.0, 0.0, false),
+                                                       note (213600, 9600, 65, 1.0, 0.3, -1.5, true) });
+    return juce::var (p);
+}
+
 std::unique_ptr<SongDocument> fixtureSong()
 {
     Ids::seedForTests (20261211);
@@ -100,6 +122,17 @@ std::unique_ptr<SongDocument> fixtureSong()
     ed.renameTake (takes2[0], "Hook fix");
     ed.setCompFade (vox, 1, 4800);
     ed.setPunch (7680, 11520, true);
+
+    // Format 4 (Spec 14): inline tuning edits on the hook take's clip.
+    ed.setClipPitch (s.findTrack (vox).getTakes().back().getClips().front().getId(), fixturePitch());
+    return doc;
+}
+std::unique_ptr<SongDocument> fixtureSongWithoutPitch()
+{
+    auto doc = fixtureSong();
+    for (auto& t : trackNamed (doc->getSong(), "Lead Vox").getTakes())
+        for (auto& c : t.getClips())
+            c.state.removeProperty (P::pitch, nullptr);
     return doc;
 }
 } // namespace
@@ -157,7 +190,10 @@ static void testFileFormat()
     const auto text = save (*doc);
     expect (text == save (*doc), "two saves are byte-identical");
     expect (! text.containsChar ('\r'), "Unix line endings");
-    expect (text.startsWith ("{\n  \"format\": \"campus-song\",\n  \"formatVersion\": 3,"), "header first");
+    expect (text.startsWith ("{\n  \"format\": \"campus-song\",\n  \"formatVersion\": 4,"), "header first");
+    expect (text.contains ("\"pitch\": {") && text.contains ("\"targetNote\": 67") && text.contains ("\"voiceRange\": \"mid\"")
+                && text.contains ("\"split\": true") && text.indexOf ("\"fadeOut\"") < text.indexOf ("\"pitch\""),
+            "format 4: a clip's pitch edits, after its fades");
     expect (text.contains ("\"name\": \"Hook fix\"") && text.contains ("\"fade\": 4800") && text.contains ("\"punch\": {"),
             "format 2 keys: take name, comp fade, punch");
     expect (text.indexOf ("\"loop\"") < text.indexOf ("\"punch\"") && text.indexOf ("\"punch\"") < text.indexOf ("\"markers\""),
@@ -212,8 +248,8 @@ static void testFileFormat()
                     "the take's range becomes a time-locked clip, sample for sample");
             expect (takes[1].getName() == "Hook fix" && takes[1].getRating() == 0, "take name and rating kept");
         }
-        expect (SessionJson::write (f.song, f.savedBy) == SessionJson::write (fixtureSong()->getTree(), f.savedBy),
-                "fixture v2 upgrades to exactly today's fixture song");
+        expect (SessionJson::write (f.song, f.savedBy) == SessionJson::write (fixtureSongWithoutPitch()->getTree(), f.savedBy),
+                "fixture v2 upgrades to exactly today's fixture song (no pitch edits yet)");
     }
     auto fixture3 = juce::File (CAMPUS_MODEL_FIXTURES).getChildFile ("format-v3").getChildFile ("Late Night.campus");
     expect (fixture3.existsAsFile(), "format-v3 fixture is in the repo");
@@ -222,9 +258,24 @@ static void testFileFormat()
         const auto ft = fixture3.loadFileAsString();
         auto f = SessionJson::read (ft);
         expect (f.result.wasOk() && f.fileVersion == 3, "fixture v3 loads");
-        expect (SessionJson::write (f.song, f.savedBy) == ft, "fixture v3 re-saves byte for byte");
+        expect (SessionJson::write (f.song, f.savedBy) == ft.replace ("\"formatVersion\": 3", "\"formatVersion\": 4"),
+                "fixture v3 re-saves byte for byte (as format 4)");
+        expect (SessionJson::write (f.song, f.savedBy) == SessionJson::write (fixtureSongWithoutPitch()->getTree(), f.savedBy),
+                "fixture v3 matches today's fixture song (no pitch edits yet)");
+    }
+    auto fixture4 = juce::File (CAMPUS_MODEL_FIXTURES).getChildFile ("format-v4").getChildFile ("Late Night.campus");
+    expect (fixture4.existsAsFile(), "format-v4 fixture is in the repo");
+    if (fixture4.existsAsFile())
+    {
+        const auto ft = fixture4.loadFileAsString();
+        auto f = SessionJson::read (ft);
+        expect (f.result.wasOk() && f.fileVersion == 4, "fixture v4 loads");
+        expect (SessionJson::write (f.song, f.savedBy) == ft, "fixture v4 re-saves byte for byte");
         expect (SessionJson::write (f.song, f.savedBy) == SessionJson::write (fixtureSong()->getTree(), f.savedBy),
-                "fixture v3 matches today's fixture song");
+                "fixture v4 matches today's fixture song");
+        auto clip = trackNamed (Song (f.song), "Lead Vox").getTakes().back().getClips().front();
+        expect (clip.hasPitch() && clip.getPitch()["notes"].size() == 2 && (double) clip.getPitch()["notes"][1]["drift"] == 0.3,
+                "pitch edits read back");
     }
 
     expect (SessionJson::formatDecimal (-0.001, 2) == "0.0", "no -0.0");
@@ -248,7 +299,7 @@ static void testUnknownAndNewer()
             "unknown keys written back on save");
     expect (SessionJson::write (SessionJson::read (resaved).song, "Campus test") == resaved, "stable after a second round trip");
 
-    auto newer = text.replaceFirstOccurrenceOf ("\"formatVersion\": 3", "\"formatVersion\": 7");
+    auto newer = text.replaceFirstOccurrenceOf ("\"formatVersion\": 4", "\"formatVersion\": 7");
     auto n = SessionJson::read (newer);
     expect (n.result.wasOk() && n.newerThanApp && n.fileVersion == 7, "newer file opens, flagged newer");
 
@@ -271,8 +322,47 @@ static void testMigrations()
     expect (r.wasOk() && (int) root["b"] == 2 && (int) root["formatVersion"] == 3, "1 -> 2 -> 3 in order");
     juce::var root2 (new juce::DynamicObject());
     expect (migrate (root2, 1, 4, steps).failed(), "a missing step fails instead of guessing");
-    expect (shippedMigrations().size() == 2 && shippedMigrations()[0].fromVersion == 1 && shippedMigrations()[1].fromVersion == 2,
-            "two steps shipped: 1 -> 2, 2 -> 3");
+    expect (shippedMigrations().size() == 3 && shippedMigrations()[0].fromVersion == 1 && shippedMigrations()[1].fromVersion == 2
+                && shippedMigrations()[2].fromVersion == 3,
+            "three steps shipped: 1 -> 2, 2 -> 3, 3 -> 4");
+}
+
+static void testClipPitch()
+{
+    section ("Clip pitch edits (Spec 14)");
+    auto doc = fixtureSong();
+    SongEditor ed (*doc);
+    auto vox = trackNamed (doc->getSong(), "Lead Vox");
+    const auto first = vox.getTakes().front().getClips().front().getId();
+    auto clipOf = [&] (const juce::String& id) { return Clip (doc->getSong().findById (id)); };
+    expect (! clipOf (first).hasPitch(), "a fresh take clip has no pitch edits");
+    ed.setClipPitch (first, fixturePitch(), "Tune selected");
+    expect (clipOf (first).hasPitch() && doc->getUndoManager().getUndoDescription() == "Tune selected", "one named undo step");
+    const auto steps = doc->getUndoManager().getNumActionsInCurrentTransaction();
+    ed.setClipPitch (first, fixturePitch());
+    expect (doc->getUndoManager().getUndoDescription() == "Tune selected" && steps == doc->getUndoManager().getNumActionsInCurrentTransaction(),
+            "the same edits again change nothing");
+    // A copy shares nothing that an edit could change behind its back.
+    const auto copy = ed.duplicateClip (first, clipOf (first).getStart() + 1000000);
+    expect (copy.isEmpty() || clipOf (copy).hasPitch(), "a duplicated clip keeps its pitch edits");
+    juce::var empty (new juce::DynamicObject());
+    ed.setClipPitch (first, empty, "Reset");
+    expect (! clipOf (first).hasPitch(), "no notes left = no pitch object");
+    expect (copy.isEmpty() || clipOf (copy).getPitch()["notes"].size() == 2, "the copy is untouched");
+    doc->undoLast();
+    expect (clipOf (first).hasPitch(), "undo brings the edits back");
+    {
+        // A voice range other than Mid is kept even with no note edits: it picks the analysis.
+        auto* o = new juce::DynamicObject();
+        o->setProperty ("voiceRange", "low");
+        o->setProperty ("notes", juce::Array<juce::var>());
+        ed.setClipPitch (copy.isEmpty() ? first : copy, juce::var (o), "Voice range");
+        expect (copy.isEmpty() || clipOf (copy).getPitch()["voiceRange"].toString() == "low", "a range-only pitch object is kept");
+        doc->undoLast();
+    }
+    const auto pattern = trackNamed (doc->getSong(), "Kit").getLanes().front().getClips().front().getId();
+    ed.setClipPitch (pattern, fixturePitch());
+    expect (! clipOf (pattern).hasPitch(), "pattern clips can't be tuned");
 }
 
 static void testUndo()
@@ -610,6 +700,12 @@ static void testComp()
     expect (! s2.findTrack (booth).isValid(), "booth undoes in one step");
     bo.vstripOff = true;
     expect (s2.findTrack (e2.addVocalBooth (bo)).getStrip().getInsertInSlot (0).isBypassed(), "VStrip preset Off = bypassed");
+    expect (! s2.findTrack (e2.addVocalBooth (bo)).getStrip().getInsertInSlot (1).isValid(), "VPitch box unticked: no VPitch");
+    bo.vpitch = true;
+    {
+        auto vp = s2.findTrack (e2.addVocalBooth (bo)).getStrip().getInsertInSlot (1);
+        expect (vp.isValid() && vp.getType() == InsertType::vpitch, "VPitch box ticked: VPitch in slot 2 (Spec 14)");
+    }
     expect (checkIntegrity (s2).isEmpty(), "integrity clean: " + checkIntegrity (s2).joinIntoString ("; "));
 }
 
@@ -800,7 +896,7 @@ static void testSongFolder()
     expect (folder.getFolder() == newFolder && loaded.doc->getSong().getName() == "Late Night v2", "document now belongs to the new folder");
 
     // A file from a newer Campus opens read-only and is never saved over.
-    auto newerText = session.loadFileAsString().replace ("\"formatVersion\": 3", "\"formatVersion\": 4");
+    auto newerText = session.loadFileAsString().replace ("\"formatVersion\": 4", "\"formatVersion\": 5");
     writeFileAtomically (session, newerText);
     auto newer = SongFolder (folderFile).load();
     expect (newer.result.wasOk() && newer.readOnly && newer.doc->isReadOnly(), "newer file opens read-only");
@@ -908,6 +1004,7 @@ int main (int argc, char** argv)
     testUnknownAndNewer();
     testMigrations();
     testUndo();
+    testClipPitch();
     testPatterns();
     testPatternEditing();
     testComp();

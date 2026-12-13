@@ -6,7 +6,8 @@
 //   Campus --screenshot out.png [--scene N] [--size 1600x900]
 //                                  scenes: 1-3 timeline tools, 4 new song, 5 step grid,
 //                                  6 piano roll, 7 step grid maximised, 8 mixer, 9 mixer maximised,
-//                                  12 export panel, 13 Options > Plug-ins, 14 mixer with VST3 slots
+//                                  12 export panel, 13 Options > Plug-ins, 14 mixer with VST3 slots,
+//                                  15 Pitch tab (inline VPitch)
 //                                  opens the demo, saves a picture of the window, then quits
 //   Campus --no-audio              runs without the audio engine (silent; the playhead still moves)
 //   Campus --bounce out.wav [--seconds N] [--pattern] [song.campus]
@@ -24,6 +25,7 @@
 #include "ExportPanel.h"
 #include "Exporter.h"
 #include "MainComponent.h"
+#include "TunedClip.h"
 #include "CrashMarker.h"
 #include "PluginHost.h"
 #include "PluginsWindow.h"
@@ -234,8 +236,16 @@ private:
         job.factory = pluginHost != nullptr ? pluginHost->factory (makeBuiltinFactory()) : makeBuiltinFactory();
         job.settings.mixOnly = mixOnly;
         job.settings.bits = bits == 16 || bits == 32 ? bits : 24;
+        // Inline VPitch (Spec 14): tuned clips export tuned. Building a snapshot queues the
+        // analysis of any tuned clip whose cache is missing; wait for those first.
+        pitch::PitchAnalyses analyses;
+        pitch::TunedClips tuned (analyses);
+        analyses.setSongFolder (job.songFolder);
         engine::SnapshotOptions o;
+        o.clipProcessor = tuned.source();
         job.range = { 0, engine::makeSnapshot (doc.getSong(), job.songFolder, o).contentEnd };
+        analyses.waitUntilIdle (600000);
+        job.clipProcessor = tuned.source();
         job.target = out;
         Exporter ex (job);
         if (auto r = ex.begin(); r.failed()) { std::printf ("Export failed: %s\n", r.getErrorMessage().toRawUTF8()); return 1; }
@@ -468,6 +478,19 @@ private:
                 }
             main.resized();
             if (scene == 11) main.showBoothPanel();
+        }
+        else if (scene == 15)
+        {
+            // The Pitch tab (Spec 14) on Hook Vox's comp, a few notes tuned and one selected.
+            main.getBottomPanel().setPanelHeight (430);
+            s.view.showRange (bar * 4, bar * 8);
+            for (auto& r : rows)
+                if (r.track.getName() == "Hook Vox")
+                {
+                    s.selectedTracks = { r.track.getId() };
+                    main.openPitchForScene (r.track.getId());
+                }
+            main.resized();
         }
         else if (scene >= 5 && scene <= 7)
         {

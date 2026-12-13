@@ -67,6 +67,9 @@ const std::vector<MigrationStep>& shippedMigrations()
         // length); now a take is a lane of ordinary clips. Each take becomes a lane holding one
         // time-locked clip with exactly that range, so every comp plays the same samples.
         { 2, [] (juce::var& root) { return takesToClips (root); } },
+        // 3 -> 4 (Spec 14): adds the optional clip "pitch" object only. A format 3 song has no
+        // pitch edits, so nothing to change.
+        { 3, [] (juce::var&) { return juce::Result::ok(); } },
     };
     return steps;
 }

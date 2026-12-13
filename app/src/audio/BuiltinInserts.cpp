@@ -1,10 +1,11 @@
-// LKA Campus: VStrip, Assembly and Honor Roll as engine inserts. AGPLv3.
+// LKA Campus: VStrip, VPitch, Assembly and Honor Roll as engine inserts. AGPLv3.
 #include "BuiltinInserts.h"
 #include "Ducker.h"
 #include "Model.h"
 #include "VStrip/Source/PluginProcessor.h"
 #include "Assembly/Source/PluginProcessor.h"
 #include "HonorRoll/Source/PluginProcessor.h"
+#include "VPitch/Source/PluginProcessor.h"
 
 namespace campus
 {
@@ -105,6 +106,12 @@ std::shared_ptr<engine::Processor> makeBuiltinInsert (const engine::InsertInfo& 
         auto& s = p->getValueTreeState();
         return std::make_shared<PluginInsert> (std::move (p), s, info);
     }
+    if (info.type == InsertType::vpitch)
+    {
+        auto p = std::make_unique<lkavpitch::VPitchProcessor>();
+        auto& s = p->getValueTreeState();
+        return std::make_shared<PluginInsert> (std::move (p), s, info);
+    }
     if (info.type == InsertType::duck)
         return std::make_shared<Ducker> (info.params);
     return nullptr;
@@ -116,12 +123,13 @@ juce::String builtinName (const juce::String& type)
     if (type == InsertType::assembly) return "Assembly";
     if (type == InsertType::honorRoll) return "Honor Roll";
     if (type == InsertType::talentShow) return "Talent Show";
+    if (type == InsertType::vpitch) return "VPitch";
     if (type == InsertType::duck) return "Duck";
     return type;
 }
 
 juce::StringArray builtinInsertTypes()
 {
-    return { InsertType::vstrip, InsertType::assembly, InsertType::honorRoll, InsertType::duck };
+    return { InsertType::vstrip, InsertType::vpitch, InsertType::assembly, InsertType::honorRoll, InsertType::duck };
 }
 } // namespace campus

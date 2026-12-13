@@ -61,6 +61,7 @@ struct BoothOptions
     juce::var vstripParams;          // the preset's values by LoudKidCore id; void = defaults
     juce::String vstripPreset;       // shown in the mixer; empty = VStrip's default chain
     bool vstripOff = false;          // "Off": VStrip stays in slot 1, bypassed
+    bool vpitch = false;             // Spec 14: VPitch in slot 2 for live tuning (unticked by default)
     juce::String colour;             // empty = the next track colour
 };
 
@@ -210,6 +211,9 @@ public:
     void setClipLock (const juce::String& clipId, LockMode);
     void setClipGain (const juce::String& clipId, double db);
     void setClipMuted (const juce::String& clipId, bool);
+    /** Inline tuning (Spec 14): replaces the clip's pitch edits (void or an object without notes
+        removes them). Merges inside a gesture, so a note drag is one undo step. */
+    void setClipPitch (const juce::String& clipId, const juce::var& pitch, const juce::String& what = "Tune");
     void setFade (const juce::String& clipId, bool fadeIn, juce::int64 lengthSamples, double curve, bool manual = true);
     void deleteClip (const juce::String& clipId);
 

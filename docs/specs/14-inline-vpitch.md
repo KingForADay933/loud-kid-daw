@@ -1,6 +1,6 @@
 # LKA Campus Spec 14: Inline VPitch
 
-Status: draft for owner review, 11 Dec 2026. Phase 2 spec; no code until approved.
+Status: approved 11 Dec 2026 (PR #11). Built 13 Dec 2026; see "As built" at the end for where the code differs from the text.
 
 ## Goal
 
@@ -13,7 +13,7 @@ Inline VPitch is for **correcting** a recorded performance after the fact. The l
 ```mermaid
 flowchart LR
     TAKE["Take WAV<br/>(never changed, Spec 2)"] --> AN["Analysis worker<br/>pitch curve + notes"]
-    AN --> CACHE["Cache/pitch/&lt;hash&gt;.json<br/>(rebuildable)"]
+    AN --> CACHE["Cache/pitch/&lt;hash&gt;-&lt;range&gt;.pitch<br/>(rebuildable)"]
     CACHE --> ED["Pitch editor<br/>(bottom panel)"]
     ED -- "edits = commands (Spec 1)" --> SONG["Session file<br/>pitch edits on the take"]
     TAKE --> PLAY["Clip player<br/>VPitch PSOLA, read ahead"]
@@ -49,7 +49,7 @@ This is the same rule Spec 17 uses for clip gain, and the opposite of clip FX, w
 
 ## The pitch editor
 
-A "Pitch" tab in the bottom panel, beside Step grid, Piano roll and Mixer, with the same Maximise and Restore (Spec 13). It shows the selected vocal or audio clip. Opening it: the **Tune** button on a Vocal track's header, double-click on a comp segment with Alt held, or Ctrl+Shift+P.
+A "Pitch" tab in the bottom panel, beside Step grid, Piano roll and Mixer, with the same Maximise and Restore (Spec 13). It shows the selected vocal or audio clip. Opening it: the **Tune** button on a Vocal track's header, double-click on a comp segment with Alt held, or Ctrl+Shift+T (Ctrl+Shift+P was already Punch).
 
 ```
  [Select|Split]  Key: C minor [Keep in key: on]  Voice [Mid v]   Correct [ 80% ]  Drift [  0% ]  [Tune selected]  [Reset]
@@ -149,8 +149,22 @@ Each has a default the build uses unless the owner changes it. Numbers run on ac
 - [ ] **2. Edits belong to the take.** Default: on Vocal tracks, pitch edits stay with the take and follow it in and out of the comp.
 - [ ] **3. Analyse automatically.** Default: every vocal take is analysed in the background as soon as its pass ends; other audio only when opened in the editor.
 - [ ] **4. Tune selected amounts.** Default: Correct 80 %, Drift 0 %.
-- [ ] **5. Opening the editor.** Default: Tune button on the vocal track header, Ctrl+Shift+P, or Alt + double-click a comp segment (plain double-click still selects the clip, Spec 9).
+- [ ] **5. Opening the editor.** Default: Tune button on the vocal track header, Ctrl+Shift+T (built; Ctrl+Shift+P is Punch), or Alt + double-click a comp segment (plain double-click still selects the clip, Spec 9).
 - [ ] **6. Note splitting.** Default: a new note starts after an unvoiced gap over 30 ms, or when the pitch moves to a new note and holds it for 40 ms.
 - [ ] **7. No timing edits in Phase 2.** Default: pitch only; moving notes in time waits for Phase 3 stretching.
 - [ ] **8. VPitch insert.** Default: VPitch becomes a built-in insert in Phase 2, with an unticked "VPitch" box in "Add vocal booth".
 - [ ] **9. Gate test.** Default: 4 of 5 testers tune a 3-minute vocal to a releasable result in Campus alone, with no new clicks or doubled consonants.
+
+## As built (13 Dec 2026)
+
+What the code does where it differs from, or adds to, the text above. Each is a guess the owner can change.
+
+- **Edits are saved on the take's clip.** Since free take lanes (format 3), a take is a lane of clips, so the edits sit on the audio clip (session format 4, an optional `pitch` object: `voiceRange` and `notes`). A clip moved to another take lane, or swiped into the comp, carries its edits. Positions are in file samples, so trims and moves never shift them.
+- **Shortcut is Ctrl+Shift+T**, because Ctrl+Shift+P was already Punch markers. Pressing it again closes the tab.
+- **The analysis cache is a small binary file** (`Cache/pitch/<hash>-<range>.pitch`) instead of JSON: a 3-minute take is a few MB as JSON. It is rebuilt when missing or when VPitch's analysis version changes.
+- **Tuning runs in the disk reader**, which already renders about 2 s ahead of the playhead, so the tuned clip adds no latency and nothing new runs on the audio thread. Export uses the same player and waits for any analysis still running.
+- **Transition** defaults to 30 ms (cosine ease into each note). Gaps under 100 ms glide between notes; longer gaps return to the sung pitch.
+- **Note finding:** a new note starts when the pitch moves more than 0.75 semitone and holds 40 ms; blips under 25 ms join their neighbour. A note's sung pitch is the median of its body, leaving out its first and last 30 ms (scoops and fall-offs), so a held note tunes to its centre.
+- **Split** keeps both parts at least 20 ms long; **J** joins notes less than 100 ms apart.
+- **VPitch insert** goes in the first free slot after VStrip (slot 2 on a new booth) when its box is ticked.
+

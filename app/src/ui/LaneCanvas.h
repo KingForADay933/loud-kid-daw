@@ -19,6 +19,9 @@ public:
     std::function<void (const juce::StringArray& files, const juce::String& laneId, juce::int64 tick)> onFilesDropped;
     /** Double-click on a pattern clip (opens the step grid once it exists). */
     std::function<void (const juce::String& patternId)> onOpenPattern;
+    /** Alt+double-click on a vocal track's comp (Spec 14): opens the pitch editor on it, or on the
+        take whose lane was clicked (takeId), or on an audio clip elsewhere (clipId). */
+    std::function<void (const juce::String& trackId, const juce::String& takeId, const juce::String& clipId)> onOpenPitch;
 
     void paint (juce::Graphics&) override;
     void mouseMove (const juce::MouseEvent&) override;

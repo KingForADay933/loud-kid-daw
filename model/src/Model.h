@@ -43,6 +43,8 @@ namespace InsertType
     inline constexpr const char* assembly   = "lka.assembly";
     inline constexpr const char* honorRoll  = "lka.honorroll";
     inline constexpr const char* talentShow = "lka.talentshow";
+    /** VPitch, the live tuner (Spec 14: a built-in insert from Phase 2; not in the default chain). */
+    inline constexpr const char* vpitch     = "lka.vpitch";
     /** Campus's own sidechain compressor (Spec 10 sidechain; no LKA plug-in has a sidechain input). */
     inline constexpr const char* duck       = "lka.duck";
     inline constexpr const char* vst3       = "vst3";
@@ -127,6 +129,12 @@ struct Clip : Node
     bool isMuted() const { return state[P::muted]; }
     Fade getFadeIn() const { return Fade (state.getChildWithName (NodeType::FadeIn)); }
     Fade getFadeOut() const { return Fade (state.getChildWithName (NodeType::FadeOut)); }
+    /** Inline tuning edits (Spec 14; format 4): { voiceRange, notes: [...] }, or void when the clip
+        has none. Positions inside are samples of the clip's audio file, so the edits follow the
+        audio wherever the clip goes (a take lane, the comp, a copy). Read it through
+        campus::pitch::PitchEdits (app/src/pitch). */
+    juce::var getPitch() const { return state[P::pitch]; }
+    bool hasPitch() const { return state.hasProperty (P::pitch) && ! state[P::pitch].isVoid(); }
     /** Start in samples, whatever the lock mode. */
     juce::int64 getStartSamples (const TempoMap&) const;
 };

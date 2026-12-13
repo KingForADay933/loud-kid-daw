@@ -59,6 +59,11 @@ public:
     std::shared_ptr<engine::Processor> findProcessor (const juce::String& id) override { return engine.findProcessor (id); }
     double getSampleRate() const override { return engine.core().getSampleRate() > 0 ? engine.core().getSampleRate() : 48000.0; }
 
+    /** Inline VPitch (Spec 14): what tunes a clip while it plays. clipProcessorsChanged() after an
+        analysis finishes, so clips waiting for one are built again. */
+    void setClipProcessorSource (decltype (engine::SnapshotOptions::clipProcessor) s) { engine.setClipProcessorSource (std::move (s)); }
+    void clipProcessorsChanged() { engine.songChanged(); }
+
     juce::AudioDeviceManager& deviceManager() { return device.manager(); }
     /** Writes the device settings to Campus.settings (after the Audio settings window closes). */
     void saveDeviceSettings();
