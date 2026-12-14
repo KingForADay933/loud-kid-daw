@@ -16,6 +16,7 @@ target_sources(CampusTimeline INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/src/timeline/TimelineEdits.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/patterns/PatternLogic.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/patterns/ChordLogic.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/patterns/MidiRecord.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/transport/StubTransport.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/mixer/MixerLogic.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/mixer/PluginWindowLogic.cpp
@@ -28,7 +29,7 @@ target_include_directories(CampusTimeline INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/src/export
     ${CMAKE_CURRENT_SOURCE_DIR}/src/vocal
     ${CMAKE_CURRENT_SOURCE_DIR}/src/transport)
-target_link_libraries(CampusTimeline INTERFACE CampusModel juce::juce_graphics juce::juce_gui_basics)   # gui_basics: KeyPress (plug-in window keys)
+target_link_libraries(CampusTimeline INTERFACE CampusModel juce::juce_audio_basics juce::juce_graphics juce::juce_gui_basics)   # gui_basics: KeyPress (plug-in window keys)
 
 set(CAMPUS_APP_DEFS
     JUCE_WEB_BROWSER=0
@@ -38,7 +39,7 @@ set(CAMPUS_APP_DEFS
 
 if(CAMPUS_APP_TESTS)
     juce_add_console_app(CampusTimelineTests PRODUCT_NAME "Campus Timeline Tests")
-    target_sources(CampusTimelineTests PRIVATE tests/TimelineTests.cpp tests/PatternTests.cpp tests/MixerTests.cpp tests/ExportTests.cpp tests/VocalTests.cpp tests/ImportTests.cpp
+    target_sources(CampusTimelineTests PRIVATE tests/TimelineTests.cpp tests/PatternTests.cpp tests/MidiRecordTests.cpp tests/MixerTests.cpp tests/ExportTests.cpp tests/VocalTests.cpp tests/ImportTests.cpp
         src/audio/Ducker.cpp src/audio/AudioImport.cpp src/ui/Keymap.cpp)
     target_include_directories(CampusTimelineTests PRIVATE src/audio ${CMAKE_SOURCE_DIR}/engine/src)
     target_compile_definitions(CampusTimelineTests PRIVATE ${CAMPUS_APP_DEFS}

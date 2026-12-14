@@ -99,6 +99,10 @@ public:
     // ---- Recording controls (Spec 8) -------------------------------------------------------
     vocal::RollSettings roll;
     bool loopRecord = false;
+    // MIDI keyboard recording (Spec 16), per user like the rest of the record settings.
+    bool midiReplace = false;      // record menu: Replace instead of overdub
+    bool midiQuantize = false;     // record menu: Quantize as I play (to the snap)
+    bool midiRecording = false;    // a MIDI pass is running (the record button lights)
     /** Opens the "Add vocal booth" panel (the window sets it). */
     std::function<void()> onAddVocalBooth;
     void pushRecordSettings() { transport.setPrePostRoll (roll.pre(), roll.post()); transport.setLoopRecord (loopRecord); }

@@ -16,6 +16,8 @@
 #pragma once
 #include "SongDocument.h"
 #include <optional>
+#include <vector>
+#include <juce_audio_basics/juce_audio_basics.h>
 
 namespace campus
 {
@@ -82,6 +84,23 @@ public:
         transport runs: clicking a row name, a piano key, or drawing a note (Specs 6, 13).
         `note` is the pitch for note rows and ignored for hit rows. */
     virtual void previewNote (const juce::String& /*trackId*/, const juce::String& /*rowId*/, int /*note*/, int /*velocity*/) {}
+
+    // ---- MIDI keyboard (Spec 16) ------------------------------------------------------------
+    /** Where the MIDI keyboard plays: an instrument track (empty = nowhere). noteChannel 1-16
+        rewrites every note's channel (a Talent Show chromatic pad listens on its own); 0 keeps
+        the channel played. */
+    virtual void setLiveMidiTarget (const juce::String& /*trackId*/, int /*noteChannel*/) {}
+    /** A message from the keyboard and the audible position (samples) when it arrived: where the
+        player heard the music. Negative while a count-in plays (samples before it ends). */
+    struct TimedMidi { juce::MidiMessage message; juce::int64 sample = 0; };
+    /** While on, keyboard messages are kept for takeCapturedMidi(). */
+    virtual void setMidiCapture (bool) {}
+    virtual std::vector<TimedMidi> takeCapturedMidi() { return {}; }
+    /** The MIDI inputs Campus listens to (every one connected). */
+    virtual juce::StringArray getMidiInputNames() const { return {}; }
+    /** Play after `samples` of click; the position holds still meanwhile (Pattern-mode count-in). */
+    virtual void playWithCountIn (juce::int64 /*samples*/) { play(); }
+    virtual bool isCountingIn() const { return false; }
 
     /** The metronome (Spec 8: one switch, plays in playback and recording when on). */
     virtual void setMetronome (bool) {}

@@ -63,3 +63,12 @@ Numbers run on from Spec 15.
 - [ ] **23. Sustain pedal.** Default: becomes note lengths; no pedal data kept.
 - [ ] **24. Bend and mod wheel.** Default: played live, not recorded, in Phase 2.
 - [ ] **25. Step input.** Default: not in Phase 2.
+
+## As built (14 Dec 2026)
+
+- Phase 1 never connected a MIDI keyboard, so this adds live playing too. Campus opens every MIDI input it finds (and ones plugged in later, checked every 2 s). The keyboard plays the armed instrument track, else the step grid's track. Messages go straight from the MIDI driver's thread to the engine (`Engine::sendLiveInput`), not through the message thread.
+- Instrument tracks have an R (arm) button. Ctrl+Space with an instrument track armed (or selected, when nothing is armed) records the keyboard.
+- Picking a row name in the step grid picks where the keys go: a note row takes every key; a hit row (or nothing picked) leaves keys 36 to 99 on their Talent Show pads.
+- The 1-bar count-in is in the engine (`TransportCommand::countIn`): the position holds still and only the click plays.
+- The MIDI chip in the transport bar holds Overdub / Replace, Quantize as I play (to the piano roll's snap), and lists the keyboards Campus hears.
+- Logic is headless in `app/src/patterns/MidiRecord.*`, tested in `app/tests/MidiRecordTests.cpp`; the count-in in `engine/tests/EngineLibTests.cpp`.

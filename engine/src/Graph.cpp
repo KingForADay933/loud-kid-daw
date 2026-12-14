@@ -343,6 +343,37 @@ void CompiledGraph::renderSource (Node& node, const BlockInfo& b, EngineStats& s
     }
 }
 
+void CompiledGraph::addCountIn (const BlockInfo& b, float* const* outs, int numOuts) noexcept
+{
+    // The same click as the metronome, on the count-in's own beats (Spec 16), whatever the
+    // metronome switch says.
+    const auto& snap = *input.snapshot;
+    const double spb = 60.0 * snap.sampleRate / juce::jmax (1.0, snap.bpm);
+    const int len = (int) (0.015 * snap.sampleRate);
+    const auto at = b.countInPos;
+    const auto lo = (juce::int64) std::floor ((double) (at - len) / spb);
+    for (auto k = juce::jmax<juce::int64> (0, lo); (double) k * spb < (double) (at + b.numSamples); ++k)
+    {
+        const auto beat = (juce::int64) std::llround ((double) k * spb);
+        const bool accent = snap.beatsPerBar > 0 && (k % snap.beatsPerBar) == 0;
+        const double freq = accent ? 1500.0 : 1000.0;
+        for (int i = 0; i < b.numSamples; ++i)
+        {
+            const auto t = at + i - beat;
+            if (t < 0 || t >= len) continue;
+            const double env = std::exp (-(double) t / (0.003 * snap.sampleRate));
+            const float v = b.metronomeGain * (float) (env * std::sin (juce::MathConstants<double>::twoPi * freq * (double) t / snap.sampleRate));
+            for (int first : { masterPhysFirst, cuePhysFirst })
+            {
+                if (first < 0) continue;
+                for (int c = first; c < juce::jmin (numOuts, first + 2); ++c)
+                    outs[c][i] += v;
+                if (first == cuePhysFirst && cuePhysFirst == masterPhysFirst) break;
+            }
+        }
+    }
+}
+
 void CompiledGraph::addMetronome (const BlockInfo& b, float* const* outs, int numOuts) noexcept
 {
     const auto& snap = *input.snapshot;
@@ -596,6 +627,8 @@ void CompiledGraph::process (const BlockInfo& b, float* const* outputs, int numO
 
     if (b.metronome && b.playing)
         addMetronome (blk, phys, outs);
+    if (b.countIn)
+        addCountIn (blk, phys, outs);
 
     for (int c = 0; c < outs; ++c)
         juce::FloatVectorOperations::add (phys[c], mon[c], n);

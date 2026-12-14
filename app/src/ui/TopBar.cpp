@@ -41,6 +41,8 @@ TopBar::TopBar (TimelineState& s) : state (s)
     rollButton.onClick = [this] { pickRoll(); };
     punchButton.onClick = [this] { if (onCommand) onCommand (Command::togglePunch); };
     loopRecButton.onClick = [this] { if (onCommand) onCommand (Command::toggleLoopRecord); };
+    midiButton.onClick = [this] { pickMidi(); };
+    help (midiButton, "MIDI keyboard recording (Spec 16): overdub or replace, quantize as you play, and which keyboards Campus hears.");
     clickButton.onClick = [this] { if (onCommand) onCommand (Command::toggleMetronome); };
     loopButton.onClick = [this]
     {
@@ -62,7 +64,7 @@ TopBar::TopBar (TimelineState& s) : state (s)
 
     for (auto* b : { &stopButton, &playButton, &recordButton, &loopButton, &patternButton, &songButton, &tempoButton,
                      &keyButton, &stayButton, &snapButton, &mixerButton, &boothButton,
-                     &rollButton, &punchButton, &loopRecButton, &clickButton })
+                     &rollButton, &punchButton, &loopRecButton, &midiButton, &clickButton })
     {
         b->setWantsKeyboardFocus (false);
         addAndMakeVisible (b);
@@ -98,7 +100,8 @@ void TopBar::refresh()
     clickButton.setToggleState (t.getMetronome(), juce::dontSendNotification);
     clickButton.setFilledWhenOn (false);
     // While punched in, the record button blinks pink (QuickPunch, R2).
-    recordButton.setToggleState (t.isRecording() && (t.isPunchedIn() || (juce::Time::getMillisecondCounter() / 400) % 2 == 0),
+    midiButton.setButtonText (juce::String (state.midiReplace ? "MIDI: replace" : "MIDI: overdub") + (state.midiQuantize ? ", Q" : "") + juce::String (juce::CharPointer_UTF8 (" \xe2\x96\xbe")));
+    recordButton.setToggleState ((t.isRecording() || state.midiRecording) && (t.isPunchedIn() || (juce::Time::getMillisecondCounter() / 400) % 2 == 0),
                                  juce::dontSendNotification);
     resized();
     repaint (lcdArea);
@@ -170,6 +173,7 @@ void TopBar::resized()
     place (rollButton, rollButton.idealWidth(), 30);
     place (punchButton, punchButton.idealWidth(), 30);
     place (loopRecButton, loopRecButton.idealWidth(), 30);
+    place (midiButton, midiButton.idealWidth(), 30);
     place (clickButton, clickButton.idealWidth(), 30);
 
     auto right = r;
@@ -259,5 +263,27 @@ void TopBar::pickKey()
             if (si >= list.size()) return;
             SongEditor (state.getDocument()).setKey (roots[(id - 1) % 100], list[si].id);
         });
+}
+void TopBar::pickMidi()
+{
+    juce::PopupMenu menu;
+    menu.addSectionHeader ("Recording a MIDI keyboard");
+    menu.addItem (1, "Overdub: each loop adds notes", true, ! state.midiReplace);
+    menu.addItem (2, "Replace: each loop clears the row first", true, state.midiReplace);
+    menu.addSeparator();
+    menu.addItem (3, "Quantize as I play (to the piano roll's snap)", true, state.midiQuantize);
+    menu.addSeparator();
+    const auto inputs = state.getTransport().getMidiInputNames();
+    menu.addSectionHeader (inputs.isEmpty() ? "No MIDI keyboard found" : "Listening to");
+    for (auto& name : inputs) menu.addItem (-1, name, false);
+    menu.addItem (-1, "Arm an instrument track (R) and press Ctrl+Space", false);
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (midiButton), [this] (int id)
+    {
+        if (id == 1) state.midiReplace = false;
+        else if (id == 2) state.midiReplace = true;
+        else if (id == 3) state.midiQuantize = ! state.midiQuantize;
+        else return;
+        state.changed();
+    });
 }
 } // namespace campus

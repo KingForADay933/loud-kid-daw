@@ -936,6 +936,28 @@ void testMetronome()
     expect (std::abs (rig.left[1]) > std::abs (rig.left[beat1 + 1]) * 0.5f, "an accent exists on the bar");
 }
 
+void testCountIn()
+{
+    section ("Count-in: one bar of click, the position holding still (Spec 16)");
+    Rig rig ("countin");
+    rig.engine.setMetronome (false);
+    const double spb = 60.0 * sr / 140.0;
+    const auto bar = (juce::int64) std::llround (spb * 4.0);
+    rig.engine.playWithCountIn (bar);
+    rig.run (20);
+    expect (rig.engine.getPosition() == 0 && rig.engine.core().getCountInLeft() > 0, "the position holds during the count-in");
+    expect (rig.left[1] != 0.0f, "the count-in clicks even with the metronome off");
+    rig.run ((int) (bar / block) + 40);
+    expect (rig.engine.core().getCountInLeft() == 0 && rig.engine.getPosition() > 0, "then the transport moves");
+    rig.engine.stop();
+    rig.run (4);
+    rig.engine.playWithCountIn (bar);
+    rig.run (4);
+    rig.engine.stop();
+    rig.run (4);
+    expect (rig.engine.core().getCountInLeft() == 0, "stop ends a count-in");
+}
+
 void testThreaded()
 {
     section ("With real threads: disk reader, batched rebuilds on the builder thread, take writer");
@@ -1011,6 +1033,7 @@ int main (int argc, char** argv)
     testMonitoring();
     testMixerTaps();
     testMetronome();
+    testCountIn();
     testSnapshotRouting();
     testThreaded();
     std::printf ("\n%d checks, %d failed\n", checks, failures);

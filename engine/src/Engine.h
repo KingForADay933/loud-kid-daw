@@ -30,10 +30,11 @@ struct EngineStats
 /** A message from the message thread to the audio thread, acted on at the next block boundary. */
 struct TransportCommand
 {
-    enum class Type { play, stop, locate, beginPass, punchIn, punchOut, schedule, discardPass };
+    enum class Type { play, stop, locate, beginPass, punchIn, punchOut, schedule, discardPass, countIn };
     Type type = Type::play;
     juce::int64 a = 0, b = 0, c = 0;   // locate: a = pos. beginPass: a = preroll, b = punch now.
                                        // schedule: a = punch-in at, b = punch-out at, c = stop at (-1 = none)
+                                       // countIn: a = samples of click before the next play moves
 };
 
 /** The real-time core. Platform-neutral: a device callback feeds it, and tests call process()
@@ -67,6 +68,8 @@ public:
     bool isPunchedIn() const noexcept      { return punchedIn.load(); }
     bool isWriting() const noexcept        { return writingPass.load(); }
     juce::int64 getPosition() const noexcept { return position.load(); }
+    /** Samples of count-in still to play (Spec 16); the position holds still meanwhile. */
+    juce::int64 getCountInLeft() const noexcept { return countInLeft.load(); }
     void setMetronome (bool on) noexcept   { metronome.store (on); }
     bool getMetronome() const noexcept     { return metronome.load(); }
     void setMetronomeGain (float g) noexcept { metronomeGain.store (g); }
@@ -106,11 +109,13 @@ private:
     std::atomic<float> metronomeGain { 0.5f };   // -6 dB (Spec 8 default)
     std::atomic<int> startTimeoutMs { 500 };
     std::atomic<juce::int64> position { 0 };
+    std::atomic<juce::int64> countInLeft { 0 };
     LoopState loopState;
 
     // Audio thread only
     juce::int64 punchInAt = -1, punchOutAt = -1, stopAt = -1;
     int beginPreroll = -1;            // a pass waiting for the transport to start
+    juce::int64 countInPending = 0, countInTotal = 0;   // count-in asked for by the next play
     bool beginPunch = false;
     int startWaited = 0;
     bool pendingDiscontinuity = true;
@@ -259,8 +264,14 @@ public:
     std::function<void (const juce::String&)> onProblem;
 
     // ---- Live MIDI, meters ---------------------------------------------------------------
-    /** A MIDI keyboard playing an instrument track live (Spec 6: Phase 1 plays, does not record). */
+    /** A note played live into an instrument track (grid clicks, piano keys). Message thread. */
     void sendLiveMidi (const juce::String& trackId, const juce::MidiMessage&);
+    /** Where the MIDI keyboard plays (Spec 16): an instrument track, or empty for nowhere. Message thread. */
+    void setLiveInputTrack (const juce::String& trackId);
+    /** The MIDI keyboard: any thread (the MIDI driver's), lock-free for the audio thread. */
+    void sendLiveInput (const juce::MidiMessage&) noexcept;
+    /** Play after `samples` of click (Spec 16 Pattern-mode count-in); the position holds still meanwhile. */
+    void playWithCountIn (juce::int64 samples);
     struct Meter { float left = 0, right = 0, rmsLeft = 0, rmsRight = 0; };
     /** Peak and loudest block RMS since the last call, linear. */
     Meter readMeter (const juce::String& trackId);
@@ -300,6 +311,9 @@ private:
     std::shared_ptr<const SessionSnapshot> snapshot;
     std::shared_ptr<const std::vector<FileRef>> files;
     std::map<juce::String, std::shared_ptr<TrackState>> trackStates;
+    juce::SpinLock liveLock;                    // two senders (message thread, MIDI thread) share each queue
+    juce::String liveInputTrack;
+    std::shared_ptr<TrackState> liveInput;
     std::map<juce::String, std::shared_ptr<InsertSlot>> slots;
     std::map<juce::String, std::shared_ptr<std::atomic<float>>> sendLevels;
     std::map<juce::String, std::shared_ptr<TrackStream>> streams;

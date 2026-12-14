@@ -383,6 +383,10 @@ public:
         if (e.x < nameWidth)
         {
             cursorLine = li; cursorStep = -1;
+            // Picking a row also picks where a MIDI keyboard plays (Spec 16): a note row takes
+            // every key; a hit row leaves the keys on their pads.
+            ui.selectTrack (l.track.getId());
+            ui.pianoRow = l.row.getId();
             if (e.mods.isPopupMenu()) showRowMenu (l);
             else ui.preview (l.track.getId(), l.row.getId(), l.row.getRoot());
             repaint();

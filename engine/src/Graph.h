@@ -90,6 +90,10 @@ struct BlockInfo
     float metronomeGain = 0.5f;
     const float* const* inputs = nullptr;
     int numInputs = 0;
+    /** Count-in (Spec 16): the transport holds still and only the click plays. countInPos counts
+        from the count-in's first beat (0). */
+    bool countIn = false;
+    juce::int64 countInPos = 0;
 };
 
 /** The compiled playback graph: a flat, pre-sorted node list with every buffer allocated
@@ -157,6 +161,7 @@ private:
     void renderSource (Node&, const BlockInfo&, EngineStats&, bool live) noexcept;
     void scheduleNotes (Node&, const BlockInfo&) noexcept;
     void addMetronome (const BlockInfo&, float* const* outs, int numOuts) noexcept;
+    void addCountIn (const BlockInfo&, float* const* outs, int numOuts) noexcept;
 
     GraphInput input;                  // keeps every shared object alive while this graph exists
     std::vector<Node> nodes;           // processing order

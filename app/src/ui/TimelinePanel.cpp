@@ -324,7 +324,8 @@ TrackHeaders::Buttons TrackHeaders::buttonsFor (const TimelineRow& r, int y) con
         return b;
     }
     int x = bx;
-    if (r.track.getType() == TrackType::audio || r.track.getType() == TrackType::vocal)
+    // Instrument tracks arm too (Spec 16): the MIDI keyboard plays and records into them.
+    if (r.track.getType() == TrackType::audio || r.track.getType() == TrackType::vocal || r.track.getType() == TrackType::instrument)
     {
         b.arm = { x, by, 22, 20 };
         x += 26;

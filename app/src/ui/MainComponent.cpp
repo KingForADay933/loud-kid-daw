@@ -337,6 +337,34 @@ void MainComponent::startRecording()
     auto& doc = session.getDocument();
     auto song = doc.getSong();
     auto& t = *transport;
+
+    // Spec 16: an armed instrument track records the MIDI keyboard. Pattern mode records only
+    // that; Song mode can run beside an audio pass.
+    Track armedInstrument;
+    bool audioArmed = false;
+    for (auto& tr : song.getTracks())
+    {
+        if (! tr.isArmed()) continue;
+        if (tr.getType() == TrackType::instrument && ! armedInstrument.isValid()) armedInstrument = tr;
+        if (tr.getType() == TrackType::vocal || tr.getType() == TrackType::audio) audioArmed = true;
+    }
+    if (! vocal::anyArmed (song) && ! state.selectedTracks.isEmpty())
+        if (auto sel = song.findTrack (state.selectedTracks[0]); sel.getType() == TrackType::instrument)
+        {
+            SongEditor (doc).setArmed (sel.getId(), true);   // R1 for instrument tracks
+            armedInstrument = doc.getSong().findTrack (sel.getId());
+        }
+    if (armedInstrument.isValid() && midiSession == nullptr)
+    {
+        const bool patternMode = song.getPlayMode() == PlayMode::pattern;
+        if (! startMidiRecording (armedInstrument, audioArmed && ! patternMode)) return;
+        if (patternMode || ! audioArmed) { state.changed(); return; }
+    }
+    else if (midiSession != nullptr && ! audioArmed)
+    {
+        return;   // already recording MIDI; Space stops
+    }
+
     if (t.isPlaying())
     {
         // QuickPunch without a mode (R2): punch in, and on the next press out; Space stops.
@@ -359,6 +387,126 @@ void MainComponent::startRecording()
     if (range) t.recordRange (std::make_pair (map.ticksToSamples (range->start), map.ticksToSamples (range->end)));
     else t.record();
     state.changed();
+}
+
+bool MainComponent::startMidiRecording (const Track& track, bool audioToo)
+{
+    auto& doc = session.getDocument();
+    auto song = doc.getSong();
+    auto& t = *transport;
+    const auto map = state.map();
+    patterns::MidiRecordSession::Options options;
+    options.replace = state.midiReplace;
+    options.quantize = state.midiQuantize;
+    options.quantizeTicks = patternUi.snapTicks;
+    if (t.getMidiInputNames().isEmpty())
+        state.transientMessage = "No MIDI keyboard found. Plug one in (Campus listens to every keyboard), or draw notes in the piano roll.";
+
+    if (song.getPlayMode() == PlayMode::pattern)
+    {
+        // Into the track's current pattern, looping from its start after a 1-bar count-in.
+        patternUi.selectTrack (track.getId());
+        auto pattern = patternUi.patternFor (track);
+        if (! pattern.isValid())
+        {
+            const auto id = SongEditor (doc).addPattern (track.getId());
+            patternUi.setCurrentPattern (track.getId(), id);
+            pattern = doc.getSong().findPattern (id);
+        }
+        midiSession = patterns::MidiRecordSession::forPattern (doc, track.getId(), pattern.getId(), options);
+        if (midiSession == nullptr) return false;
+        if (t.isPlaying()) t.stop();
+        t.setPositionSamples (0);
+        state.playStartedAt = 0;
+        t.setMidiCapture (true);
+        t.playWithCountIn (map.ticksToSamples (map.ticksPerBar()));
+        state.transientMessage = "Recording " + pattern.getName() + ": 1 bar count-in, then every loop "
+                               + (options.replace ? "replaces" : "adds to") + " the notes. Ctrl+Z takes off the last loop; Space stops.";
+    }
+    else
+    {
+        // Song mode: a new pattern over what is played (selection or punch markers keep only their range).
+        std::optional<std::pair<juce::int64, juce::int64>> range;
+        if (auto r = vocal::recordRange (song, { state.range.start, state.range.end })) range = std::make_pair (r->start, r->end);
+        const auto here = map.samplesToTicks (t.getPositionSamples());
+        midiSession = patterns::MidiRecordSession::forSong (doc, track.getId(), range ? range->first : here, range, options);
+        t.setMidiCapture (true);
+        midiStopAtTick = -1;
+        if (! audioToo && ! t.isPlaying())
+        {
+            // No audio pass to drive the transport: pre-roll and post-roll as an audio pass would.
+            state.pushRecordSettings();
+            const auto bar = map.ticksPerBar();
+            if (range)
+            {
+                const auto pre = state.roll.enabled ? (juce::int64) std::llround (state.roll.pre() * (double) bar) : 0;
+                const auto post = state.roll.enabled ? (juce::int64) std::llround (state.roll.post() * (double) bar) : 0;
+                t.setPositionSamples (map.ticksToSamples (std::max<juce::int64> (0, range->first - pre)));
+                midiStopAtTick = range->second + post;
+            }
+            state.playStartedAt = t.getPositionSamples();
+            t.play();
+        }
+        state.transientMessage = "Recording " + track.getName() + " into a new pattern. Space stops.";
+    }
+    state.midiRecording = true;
+    midiLastTick = 0;
+    return true;
+}
+
+void MainComponent::midiTick()
+{
+    if (midiSession == nullptr) return;
+    auto& t = *transport;
+    const auto map = state.map();
+    auto toTicks = [&] (juce::int64 s) { return s >= 0 ? map.samplesToTicks (s) : -map.samplesToTicks (-s); };
+    const auto row = patternUi.pianoRow;
+    for (auto& m : t.takeCapturedMidi())
+    {
+        const auto tick = toTicks (m.sample);
+        midiSession->add (m.message, tick, row);
+        if (tick >= 0) midiLastTick = tick;
+    }
+    if (! t.isPlaying()) { finishMidiRecording(); return; }
+    if (t.isCountingIn()) return;
+    const auto now = toTicks (t.getPositionSamples());
+    midiLastTick = now;
+    midiSession->advance (now);
+    if (midiStopAtTick >= 0 && now >= midiStopAtTick)
+    {
+        state.togglePlay();
+        finishMidiRecording();
+    }
+}
+
+void MainComponent::finishMidiRecording()
+{
+    if (midiSession == nullptr) return;
+    auto& t = *transport;
+    const auto map = state.map();
+    for (auto& m : t.takeCapturedMidi())
+        midiSession->add (m.message, m.sample >= 0 ? map.samplesToTicks (m.sample) : -map.samplesToTicks (-m.sample), patternUi.pianoRow);
+    t.setMidiCapture (false);
+    const auto text = midiSession->finish (midiLastTick);
+    if (! midiSession->isPatternMode() && midiSession->getPatternId().isNotEmpty())
+        patternUi.setCurrentPattern (midiSession->getTrackId(), midiSession->getPatternId());
+    midiSession.reset();
+    midiStopAtTick = -1;
+    state.midiRecording = false;
+    state.transientMessage = text;
+    messageShownAt = 0;
+    state.changed();
+}
+
+void MainComponent::updateMidiTarget()
+{
+    auto song = session.getDocument().getSong();
+    Track target;
+    for (auto& tr : song.getTracks())
+        if (tr.isArmed() && tr.getType() == TrackType::instrument) { target = tr; break; }
+    if (! target.isValid()) target = patternUi.track();
+    transport->setLiveMidiTarget (target.isValid() ? target.getId() : juce::String(),
+                                  target.isValid() ? patterns::liveChannelFor (target, patternUi.pianoRow) : 0);
 }
 
 void MainComponent::stepCompTake (int dir)
@@ -443,6 +591,8 @@ juce::String MainComponent::helpText() const
 
 void MainComponent::timerCallback()
 {
+    updateMidiTarget();
+    midiTick();
     if (transport->isPlaying())
     {
         followPlayhead();
@@ -623,6 +773,15 @@ void MainComponent::perform (Command c)
             if (transport->getStatusText().startsWith ("No audio engine")) say ("This window runs without the audio engine, so nothing is recorded.");
             break;
         case Command::discardPass:
+            if (midiSession != nullptr)
+            {
+                transport->setMidiCapture (false);
+                midiSession->discard();
+                midiSession.reset();
+                state.midiRecording = false;
+                if (transport->isPlaying()) state.togglePlay();
+                say ("MIDI pass discarded: its notes are gone.");
+            }
             if (transport->isRecording())
             {
                 transport->discardPass();
