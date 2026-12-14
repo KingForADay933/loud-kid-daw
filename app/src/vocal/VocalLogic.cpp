@@ -49,6 +49,12 @@ int takeNumber (const Track& track, const juce::String& takeId)
     return 0;
 }
 
+juce::String passLabel (const Take& take)
+{
+    const auto p = take.getPass();
+    return p.isValid() && p.getNumber() > 0 ? "P" + juce::String (p.getNumber()) : juce::String();
+}
+
 juce::String takeName (const Track& track, const Take& take)
 {
     const auto own = take.getName();

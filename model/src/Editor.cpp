@@ -1768,6 +1768,8 @@ juce::StringArray SongEditor::recordPass (const juce::String& trackId, const Rec
     auto takes = list (track.state, P::takes, um);
     auto comp = track.getComp();
     const auto created = juce::Time::getCurrentTime().toISO8601 (true);
+    // Spec 19: the colour belongs to the pass, shared by every track it recorded on.
+    if (passId.isNotEmpty()) ensurePass (passId, um);
     for (auto& r : ranges)
     {
         if (r.length <= 0) continue;
@@ -1776,8 +1778,9 @@ juce::StringArray SongEditor::recordPass (const juce::String& trackId, const Rec
         t.setProperty (P::id, takeId, nullptr)
          .setProperty (P::pass, passId, nullptr)
          .setProperty (P::rating, (juce::int64) 0, nullptr)
-         .setProperty (P::color, Colours::accents[takes.getNumChildren() % Colours::accents.size()], nullptr)
          .setProperty (P::created, created, nullptr);
+        if (passId.isEmpty())
+            t.setProperty (P::color, Colours::accents[takes.getNumChildren() % Colours::accents.size()], nullptr);
         // The take lane's one clip: the recorded range, time-locked, like any audio clip.
         juce::ValueTree c (NodeType::Clip);
         c.setProperty (P::id, firstClipIdOf (takeId), nullptr)
@@ -1853,12 +1856,38 @@ void SongEditor::rateTake (const juce::String& takeId, int rating)
     take.setProperty (P::rating, (juce::int64) juce::jlimit (0, 5, rating), cmd.um());
 }
 
-void SongEditor::setTakeColour (const juce::String& takeId, const juce::String& colour)
+void SongEditor::setTakeColour (const juce::String& takeId, const juce::String& colour, bool thisLaneOnly)
 {
     auto take = song().findById (takeId);
     if (! canEdit() || ! take.hasType (NodeType::Take)) return;
     ScopedCommand cmd (doc, "Take colour");
-    take.setProperty (P::color, colour, cmd.um());
+    auto pass = Take (take).getPass();
+    if (thisLaneOnly || ! pass.isValid())
+    {
+        take.setProperty (P::color, colour, cmd.um());
+        return;
+    }
+    pass.state.setProperty (P::color, colour, cmd.um());
+    const auto passId = pass.getId();
+    for (auto& t : song().getTracks())
+        for (auto& tk : t.getTakes())
+            if (tk.getPassId() == passId && tk.hasOwnColour())
+                tk.state.removeProperty (P::color, cmd.um());
+}
+
+juce::ValueTree SongEditor::ensurePass (const juce::String& passId, juce::UndoManager* um)
+{
+    auto passes = list (doc.getTree(), P::passes, um);
+    auto existing = passes.getChildWithProperty (P::id, passId);
+    if (existing.isValid()) return existing;
+    // Each new pass takes the next colour in the owner's order, so one track alone looks as before.
+    const int n = passes.getNumChildren();
+    juce::ValueTree p (NodeType::Pass);
+    p.setProperty (P::id, passId, nullptr)
+     .setProperty (P::number, (juce::int64) (n + 1), nullptr)
+     .setProperty (P::color, Colours::accents[n % Colours::accents.size()], nullptr);
+    passes.appendChild (p, um);
+    return p;
 }
 
 void SongEditor::deleteTake (const juce::String& takeId)

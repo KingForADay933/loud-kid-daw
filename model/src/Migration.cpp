@@ -1,5 +1,6 @@
 // LKA Campus session file: stepwise format upgrades. AGPLv3.
 #include "Migration.h"
+#include <algorithm>
 
 namespace campus
 {
@@ -53,6 +54,51 @@ juce::Result takesToClips (juce::var& root)
     }
     return juce::Result::ok();
 }
+juce::Result passColours (juce::var& root)
+{
+    // Spec 19: the colour moves from each take to its pass. A pass keeps the colour of its first
+    // take (so one track alone looks the same), and every take of it takes that colour.
+    auto* song = root["song"].getDynamicObject();
+    auto* tracks = root["song"]["tracks"].getArray();
+    if (song == nullptr || tracks == nullptr) return juce::Result::ok();
+    struct Found { juce::String id, colour, created; int order; };
+    std::vector<Found> passes;
+    int order = 0;
+    for (auto& track : *tracks)
+        if (auto* takes = track["takes"].getArray())
+            for (auto& take : *takes)
+            {
+                auto* t = take.getDynamicObject();
+                if (t == nullptr) continue;
+                const auto pass = t->getProperty ("pass").toString();
+                if (pass.isEmpty()) continue;
+                const auto created = t->getProperty ("created").toString();
+                auto it = std::find_if (passes.begin(), passes.end(), [&] (const Found& f) { return f.id == pass; });
+                if (it == passes.end())
+                    passes.push_back ({ pass, t->getProperty ("color").toString(), created, order++ });
+                else if (created.isNotEmpty() && (it->created.isEmpty() || created < it->created))
+                    it->created = created;
+                t->removeProperty ("color");
+            }
+    if (passes.empty()) return juce::Result::ok();
+    // Numbered in recording order (the earliest take of each), ties in file order.
+    std::stable_sort (passes.begin(), passes.end(), [] (const Found& a, const Found& b)
+    {
+        if (a.created != b.created) return a.created < b.created;
+        return a.order < b.order;
+    });
+    juce::Array<juce::var> list;
+    for (size_t i = 0; i < passes.size(); ++i)
+    {
+        auto* p = new juce::DynamicObject();
+        p->setProperty ("id", passes[i].id);
+        p->setProperty ("number", (int) i + 1);
+        p->setProperty ("color", passes[i].colour);
+        list.add (juce::var (p));
+    }
+    song->setProperty ("passes", list);
+    return juce::Result::ok();
+}
 } // namespace
 
 const std::vector<MigrationStep>& shippedMigrations()
@@ -76,6 +122,9 @@ const std::vector<MigrationStep>& shippedMigrations()
         // 5 -> 6 (Spec 18): adds optional keys only (track "automation"; song
         // "automationFollowsEdits", "automationSuspended"). Nothing to change.
         { 5, [] (juce::var&) { return juce::Result::ok(); } },
+        // 6 -> 7 (Spec 19): pass colours. The song gains "passes" ({ id, number, color }) and a
+        // take's "color" moves to its pass; takes that were not recorded keep their own.
+        { 6, [] (juce::var& root) { return passColours (root); } },
     };
     return steps;
 }

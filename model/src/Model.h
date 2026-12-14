@@ -158,10 +158,25 @@ struct Lane : Node
 /** A take lane (Spec 8; format 3): one recorded pass, or anything the user moved there. It holds
     ordinary audio clips, so a take's audio moves, trims, splits, fades and copies like any clip;
     the comp chooses which take lane plays over each range of time. */
+/** One recording pass (Spec 19; format 7): every take recorded by one press of record (or one
+    Capture) shares it, on every track, so they share a colour and a number ("P4"). */
+struct Pass : Node
+{
+    using Node::Node;
+    int getNumber() const { return state[P::number]; }
+};
+
 struct Take : Node
 {
     using Node::Node;
     juce::String getPassId() const { return state[P::pass]; }
+    /** The take's own colour if it was recoloured on its own (Alt), else its pass's colour
+        (Spec 19), else empty. */
+    juce::String getColour() const;
+    /** True when the take keeps its own colour instead of its pass's. */
+    bool hasOwnColour() const { return state[P::color].toString().isNotEmpty(); }
+    /** Its pass (Spec 19), or invalid for a lane that was not recorded. */
+    Pass getPass() const;
     int getRating() const { return state[P::rating]; }              // 0 = unrated, 1 to 5
     std::vector<Clip> getClips() const;
     /** Where the lane has audio: the first clip's start to the last clip's end, in samples (an
@@ -318,6 +333,9 @@ struct Song : Node
     Track findTrack (const juce::String& id) const;
     Pattern findPattern (const juce::String& id) const;
     AudioFile findAudioFile (const juce::String& id) const;
+    /** Recording passes that made takes, in the order they were recorded (Spec 19). */
+    std::vector<Pass> getPasses() const;
+    Pass findPass (const juce::String& id) const;
     /** Any object with this id anywhere in the song, or an invalid tree. */
     juce::ValueTree findById (const juce::String& id) const;
 };

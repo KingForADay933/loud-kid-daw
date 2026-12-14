@@ -1,6 +1,7 @@
 // LKA Campus engine: the recording path (Spec 4). AGPLv3.
 #pragma once
 #include "Lockfree.h"
+#include "Capture.h"
 #include "WavFile.h"
 #include <optional>
 
@@ -73,7 +74,9 @@ public:
     /** Collects a pass the writer has finished, if any. */
     std::optional<PassResult> takeFinished();
     /** Runs the writer on the calling thread (tests). */
-    void serviceWriterNow() { serviceWriter(); }
+    void serviceWriterNow() { serviceWriter(); if (captureBuffer != nullptr) captureBuffer->service(); }
+    /** The capture buffer (Spec 19) shares this thread: its files are written here too. */
+    void setCaptureBuffer (CaptureBuffer* c) noexcept { captureBuffer = c; }
     void startWriterThread() { if (! isThreadRunning()) startThread (juce::Thread::Priority::high); }
     void stopWriterThread() { stopThread (4000); }
     bool writerRunning() const { return isThreadRunning(); }
@@ -102,6 +105,7 @@ private:
 
     double rate = 48000.0;
     int inputs = 0;
+    CaptureBuffer* captureBuffer = nullptr;
 
     // Audio thread only
     std::array<std::vector<float>, maxInputChannels> history;

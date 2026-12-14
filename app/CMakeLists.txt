@@ -20,6 +20,7 @@ target_sources(CampusTimeline INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/src/patterns/PatternLogic.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/patterns/ChordLogic.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/patterns/MidiRecord.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/patterns/MidiCapture.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/transport/StubTransport.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/mixer/MixerLogic.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/mixer/PluginWindowLogic.cpp

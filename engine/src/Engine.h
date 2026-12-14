@@ -79,6 +79,9 @@ public:
     void setStartTimeoutMs (int ms) noexcept { startTimeoutMs.store (ms); }
 
     Recorder& recorder() noexcept { return rec; }
+    /** Spec 19: the last minutes of every armed input, on disk. */
+    CaptureBuffer& captureBuffer() noexcept { return capture; }
+    const CaptureBuffer& captureBuffer() const noexcept { return capture; }
     /** The loop the disk reader follows. The message thread sets it before a graph's streams fill. */
     LoopState& diskLoop() noexcept { return loopState; }
     /** Message thread, after the device stopped or was lost: ends the transport and any pass,
@@ -122,6 +125,7 @@ private:
     float peakHold = 0.0f;
 
     Recorder rec;
+    CaptureBuffer capture;
 };
 
 /** Graph builder thread (Spec 3 step 2). Batches edits that arrive within 20 ms. */
@@ -263,6 +267,27 @@ public:
         device lost); the text is for the user. */
     std::function<void (const juce::String&)> onProblem;
 
+    // ---- Capture (Spec 19) ----------------------------------------------------------------
+    /** Preferences (per user, not song data): "Keep a capture buffer while armed" and its length. */
+    void setCaptureSettings (bool enabled, double minutes);
+    bool getCaptureEnabled() const noexcept { return captureEnabled; }
+    double getCaptureMinutes() const noexcept { return captureMinutes; }
+    /** The transport bar's "Capture on" light: a track is armed and its input is being kept. */
+    bool isCaptureOn() const noexcept { return captureEnabled && engineCore.captureBuffer().isOn(); }
+    struct CaptureResult
+    {
+        bool toTimeline = false;              // playing: new takes; stopped: files for the Captures list
+        CommitResult commit;                  // toTimeline: the takes (one undo step)
+        juce::Array<juce::File> files;        // stopped: the WAVs written to the Captures folder
+        double seconds = 0.0;                 // how much was captured
+    };
+    /** Ctrl+Shift+C. Playing: everything since play started (up to the buffer's length) becomes a
+        take on each armed track, where it was heard, winning its comp range. Stopped: the last
+        phrase (ended by 2 s of silence) is written to `capturesFolder`. Recording: refused. */
+    juce::Result capture (const juce::File& capturesFolder, CaptureResult& out);
+    /** Below this a sample counts as silence when finding the last phrase (-50 dBFS). */
+    static constexpr float captureSilence = 0.0031623f;
+
     // ---- Live MIDI, meters ---------------------------------------------------------------
     /** A note played live into an instrument track (grid clicks, piano keys). Message thread. */
     void sendLiveMidi (const juce::String& trackId, const juce::MidiMessage&);
@@ -301,6 +326,8 @@ private:
     juce::Result openPass (bool punchNow, int preroll, bool loopRec);
     std::shared_ptr<InsertSlot> slotFor (const InsertInfo&);
     void checkLatencyChanges();
+    void updateCapture();
+    std::vector<const TrackInfo*> armedInputs() const;
 
     EngineCore engineCore;
     DiskReader disk { engineCore.diskLoop() };
@@ -340,5 +367,9 @@ private:
     bool loopRecord = false;
     juce::String passId;
     int passNumber = 0;
+    bool captureEnabled = true;
+    double captureMinutes = 5.0;               // Spec 19 default
+    std::shared_ptr<const SessionSnapshot> captureMaskFor;   // the snapshot the armed-input mask came from
+    juce::File captureTemp;                    // rolling files of a song that has no folder yet
 };
 } // namespace campus::engine

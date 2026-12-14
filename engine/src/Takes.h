@@ -30,5 +30,5 @@ struct CommitResult
     update (Spec 1: recording a pass is one step). A discarded pass (Ctrl+Period) only adds its
     files to the audio pool, so they show under "Clean up unused audio" and the discard can be
     undone (Spec 8). A pass with no punch adds nothing: its files are already gone. */
-CommitResult commitPass (SongDocument&, const SongFolder&, const PassResult&);
+CommitResult commitPass (SongDocument&, const SongFolder&, const PassResult&, const juce::String& undoName = {});
 } // namespace campus::engine

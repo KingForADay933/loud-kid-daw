@@ -17,7 +17,7 @@ float levelToGain (const juce::var& v)
 } // namespace
 
 //==============================================================================
-EngineCore::EngineCore() = default;
+EngineCore::EngineCore() { rec.setCaptureBuffer (&capture); }
 
 EngineCore::~EngineCore()
 {
@@ -36,6 +36,7 @@ void EngineCore::prepare (double sampleRate, int maxBlockSize, int numInputs, in
     outputs.store (numOutputs);
     configSerial.fetch_add (1);
     rec.prepare (sampleRate, numInputs);
+    capture.prepare (sampleRate, numInputs);
     stats.masterTap.allocate (2, juce::jmax (4096, (int) sampleRate));   // 1 s
     playing.store (false);
     starting.store (false);
@@ -298,6 +299,7 @@ void EngineCore::process (const float* const* in, int numIn, float* const* out, 
             outSub[(size_t) c] = out[c] != nullptr ? out[c] + done : nullptr;
 
         rec.capture (inSub.data(), numInSub, len);
+        capture.push (inSub.data(), numInSub, len, pos, play && ! counting);
         if (play && ! counting && rec.isWriting())
             rec.write (inSub.data(), numInSub, len);
 
@@ -494,10 +496,16 @@ void Engine::attach (SongDocument& d, const juce::File& songFolder)
     options.listenTakes.clear();
     if (engineCore.getMaxBlock() > 0)
         rebuildNow();
+    captureMaskFor.reset();
+    updateCapture();
 }
 
 void Engine::detach()
 {
+    // Spec 19: the rolling capture files go when the song closes.
+    engineCore.captureBuffer().setStorage ({}, 0.0);
+    engineCore.captureBuffer().setChannels (0);
+    captureMaskFor.reset();
     if (doc == nullptr) return;
     doc->onStructureChanged = chainedStructure;
     doc->onParameterChanged = chainedParameter;
@@ -922,6 +930,8 @@ void Engine::service()
         builder.submit (resolve (snap));
     }
 
+    updateCapture();
+
     auto& rec = engineCore.recorder();
     if (rec.hasFailed() && engineCore.isWriting())
     {
@@ -995,6 +1005,151 @@ bool Engine::sampleRateMismatch() const
 {
     return snapshot != nullptr && engineCore.getSampleRate() > 0
         && std::abs (snapshot->sampleRate - engineCore.getSampleRate()) > 0.5;
+}
+
+//==============================================================================
+std::vector<const TrackInfo*> Engine::armedInputs() const
+{
+    std::vector<const TrackInfo*> armed;
+    if (snapshot != nullptr)
+        for (auto& t : snapshot->tracks)
+            if (t.armed && t.inputFirst >= 0 && t.inputChannels > 0 && (t.type == TrackType::vocal || t.type == TrackType::audio))
+                armed.push_back (&t);
+    return armed;
+}
+
+void Engine::setCaptureSettings (bool enabled, double minutes)
+{
+    captureEnabled = enabled;
+    captureMinutes = juce::jlimit (0.5, 60.0, minutes);
+    captureMaskFor.reset();
+    updateCapture();
+}
+
+void Engine::updateCapture()
+{
+    auto& cb = engineCore.captureBuffer();
+    if (doc == nullptr || nonRealtime || ! captureEnabled)
+    {
+        cb.setChannels (0);
+        cb.setStorage ({}, 0.0);
+        return;
+    }
+    // Cache/Capture in the song folder; a song not saved yet keeps it in the temp folder.
+    juce::File where;
+    if (folder != nullptr && folder->getFolder() != juce::File())
+        where = folder->getSubfolder ("Cache").getChildFile ("Capture");
+    else
+    {
+        if (captureTemp == juce::File())
+            captureTemp = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                              .getChildFile ("Campus capture " + juce::String (juce::Time::currentTimeMillis()));
+        where = captureTemp;
+    }
+    cb.setStorage (where, captureMinutes);
+    if (snapshot == captureMaskFor) return;
+    captureMaskFor = snapshot;
+    juce::uint32 mask = 0;
+    for (auto* t : armedInputs())
+        for (int c = 0; c < t->inputChannels; ++c)
+            if (t->inputFirst + c < CaptureBuffer::maxChannels) mask |= 1u << (t->inputFirst + c);
+    cb.setChannels (mask);
+}
+
+juce::Result Engine::capture (const juce::File& capturesFolder, CaptureResult& out)
+{
+    out = {};
+    if (doc == nullptr || snapshot == nullptr) return juce::Result::fail ("No song is open");
+    if (! captureEnabled)
+        return juce::Result::fail ("The capture buffer is off (Options > Keep a capture buffer while armed).");
+    const auto armed = armedInputs();
+    if (armed.empty())
+        return juce::Result::fail ("Arm a track first: Capture keeps what armed tracks hear.");
+    if (engineCore.isPunchedIn())
+        return juce::Result::fail ("Already recording: this pass is being recorded, so there is nothing to capture.");
+
+    updateCapture();
+    auto& cb = engineCore.captureBuffer();
+    cb.flush();
+    const double rate = cb.getSampleRate();
+    juce::uint32 mask = 0;
+    for (auto* t : armed)
+        for (int c = 0; c < t->inputChannels; ++c) mask |= 1u << (t->inputFirst + c);
+    const auto end = cb.end();
+    const auto first = cb.firstKept (mask);
+
+    if (! isPlaying())
+    {
+        // Stopped: the last phrase goes to the Captures list as audio files (Spec 19).
+        juce::int64 from = 0, to = 0;
+        if (! cb.lastPhrase (mask, captureSilence, (juce::int64) (2.0 * rate), (juce::int64) (0.25 * rate), from, to))
+            return juce::Result::fail ("Nothing to capture: the armed inputs were silent.");
+        if (! capturesFolder.createDirectory())
+            return juce::Result::fail ("Could not create " + capturesFolder.getFullPathName());
+        const auto stamp = juce::Time::getCurrentTime().formatted ("%Y-%m-%d %H-%M-%S");
+        for (auto* t : armed)
+        {
+            auto f = capturesFolder.getChildFile (SongFolder::safeFileName (t->name) + " capture " + stamp + ".wav").getNonexistentSibling();
+            auto r = cb.extract (t->inputFirst, t->inputChannels, from, to, f);
+            if (r.failed()) return r;
+            out.files.add (f);
+        }
+        out.seconds = (double) (to - from) / rate;
+        return juce::Result::ok();
+    }
+
+    // Playing: everything since play started becomes a take where it was heard (Spec 19).
+    if (folder == nullptr || folder->getFolder() == juce::File())
+        return juce::Result::fail ("Save the song first: captured takes are written into the song's folder.");
+    if (doc->isReadOnly())
+        return juce::Result::fail ("This song was made by a newer Campus and opens read-only");
+    const auto segs = cb.segments();
+    int k = -1;
+    for (int i = (int) segs.size() - 1; i >= 0 && segs[(size_t) i].playing; --i)
+        k = i;
+    if (k < 0) return juce::Result::fail ("Nothing played yet: Capture keeps what was played since play started.");
+    auto start = juce::jmax (segs[(size_t) k].frame, first);
+    if (start >= end) return juce::Result::fail ("Nothing kept yet: the armed input was only just armed.");
+    // Up to 2 s of handle from before play started, as record on the fly has (Spec 4).
+    const auto handle = start == segs[(size_t) k].frame ? juce::jmin<juce::int64> ((juce::int64) (2.0 * rate), start - first) : 0;
+    int piece = k;
+    for (int i = k; i < (int) segs.size(); ++i)
+        if (segs[(size_t) i].frame <= start) piece = i;
+    const auto fileStart = start - handle;
+
+    PassResult pass;
+    pass.startTimeline = segs[(size_t) piece].timeline + (start - segs[(size_t) piece].frame) - handle;
+    pass.frames = end - fileStart;
+    pass.shift = placementShift();
+    pass.marks.push_back ({ PassMark::Kind::punchIn, handle, pass.startTimeline + handle });
+    for (int i = piece + 1; i < (int) segs.size(); ++i)
+        pass.marks.push_back ({ PassMark::Kind::jump, segs[(size_t) i].frame - fileStart, segs[(size_t) i].timeline });
+    pass.loopRecord = piece + 1 < (int) segs.size(); // loop cycles: one take each, the last full one wins
+
+    int number = 0;
+    pass.passId = SongEditor (*doc).allocatePass (&number);
+    pass.passNumber = number;
+    for (auto* t : armed)
+    {
+        PassTrack pt;
+        pt.trackId = t->id;
+        pt.trackName = t->name;
+        pt.inputFirst = t->inputFirst;
+        pt.numChannels = t->inputChannels;
+        pt.file = folder->newCaptureFile (t->name);
+        pt.file.getParentDirectory().createDirectory();
+        if (auto r = cb.extract (t->inputFirst, t->inputChannels, fileStart, end, pt.file); r.failed())
+        {
+            for (auto& done : pass.tracks) done.file.deleteFile();
+            return r;
+        }
+        pass.hashes.add (SongFolder::hashFile (pt.file));
+        pass.tracks.push_back (pt);
+    }
+    out.toTimeline = true;
+    out.commit = commitPass (*doc, *folder, pass, "Capture");
+    out.seconds = (double) (end - start) / rate;
+    return juce::Result::ok();
 }
 
 juce::Result Engine::openPass (bool punchNow, int preroll, bool loopRec)

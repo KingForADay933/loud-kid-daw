@@ -18,6 +18,8 @@ EngineTransport::EngineTransport (engine::ProcessorFactory factory)
     : engine (std::move (factory)), settings (openSettings())
 {
     engine.startThreads();
+    // Spec 19 preferences (per user): keep a capture buffer while armed, and its length.
+    engine.setCaptureSettings (settings->getBoolValue ("captureBuffer", true), settings->getDoubleValue ("captureMinutes", 5.0));
     auto saved = settings->getXmlValue ("audioDevice");
     deviceError = device.initialise (saved.get());
 
@@ -263,6 +265,43 @@ std::vector<Transport::TimedMidi> EngineTransport::takeCapturedMidi()
     return out;
 }
 
+void EngineTransport::setCaptureSettings (bool enabled, double minutes)
+{
+    engine.setCaptureSettings (enabled, minutes);
+    settings->setValue ("captureBuffer", enabled);
+    settings->setValue ("captureMinutes", minutes);
+    settings->saveIfNeeded();
+}
+
+void EngineTransport::setMidiHistory (bool on, double keepSeconds)
+{
+    const juce::ScopedLock sl (captureLock);
+    historySeconds = juce::jmax (1.0, keepSeconds);
+    if (! on) history.clear();   // forgotten as soon as nothing is armed
+    keepHistory.store (on);
+}
+
+std::vector<Transport::TimedMidi> EngineTransport::recentMidi() const
+{
+    const juce::ScopedLock sl (captureLock);
+    return { history.begin(), history.end() };
+}
+
+Transport::CaptureOutcome EngineTransport::captureAudio (const juce::File& capturesFolder)
+{
+    CaptureOutcome out;
+    engine::Engine::CaptureResult r;
+    auto result = engine.capture (capturesFolder, r);
+    out.ok = result.wasOk();
+    out.message = result.getErrorMessage();
+    out.toTimeline = r.toTimeline;
+    out.files = r.files;
+    out.seconds = r.seconds;
+    for (auto& [track, ids] : r.commit.takesByTrack) out.takes += ids.size();
+    if (out.ok && ! r.commit.problems.isEmpty()) out.message = r.commit.problems.joinIntoString (" ");
+    return out;
+}
+
 void EngineTransport::handleIncomingMidiMessage (juce::MidiInput*, const juce::MidiMessage& in)
 {
     // The MIDI driver's thread. Plays the instrument at once, and keeps the message (with where
@@ -272,10 +311,17 @@ void EngineTransport::handleIncomingMidiMessage (juce::MidiInput*, const juce::M
     const int ch = liveChannel.load();
     if (ch >= 1 && ch <= 16 && m.getChannel() > 0) m.setChannel (ch);
     engine.sendLiveInput (m);
-    if (! capturing.load()) return;
+    if (! capturing.load() && ! keepHistory.load()) return;
     const auto heard = engine.getAudiblePosition() - engine.core().getCountInLeft();
+    const TimedMidi timed { m, heard, juce::Time::getMillisecondCounterHiRes(), engine.isPlaying() && engine.core().getCountInLeft() <= 0 };
     const juce::ScopedLock sl (captureLock);
-    if (captured.size() < 100000) captured.push_back ({ m, heard });
+    if (capturing.load() && captured.size() < 100000) captured.push_back (timed);
+    if (keepHistory.load())
+    {
+        history.push_back (timed);
+        while (! history.empty() && (timed.ms - history.front().ms > historySeconds * 1000.0 || history.size() > 200000))
+            history.pop_front();
+    }
 }
 
 void EngineTransport::timerCallback()

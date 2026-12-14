@@ -74,6 +74,21 @@ std::vector<Note> Pattern::getNotes() const { return wrap<Note> (state, P::notes
 std::vector<Clip> Lane::getClips() const    { return wrap<Clip> (state, P::clips); }
 std::vector<Clip> Take::getClips() const    { return wrap<Clip> (state, P::clips); }
 
+Pass Take::getPass() const
+{
+    const auto id = getPassId();
+    if (id.isEmpty()) return {};
+    return Pass (state.getRoot().getChildWithName (P::passes).getChildWithProperty (P::id, id));
+}
+
+juce::String Take::getColour() const
+{
+    const auto own = state[P::color].toString();
+    if (own.isNotEmpty()) return own;
+    auto pass = getPass();
+    return pass.isValid() ? pass.getColour() : juce::String();
+}
+
 juce::int64 Take::getStart() const
 {
     auto clips = getClips();
@@ -305,6 +320,13 @@ Pattern Song::findPattern (const juce::String& id) const
 AudioFile Song::findAudioFile (const juce::String& id) const
 {
     return AudioFile (state.getChildWithName (P::audioPool).getChildWithProperty (P::id, id));
+}
+
+std::vector<Pass> Song::getPasses() const { return wrap<Pass> (state, P::passes); }
+
+Pass Song::findPass (const juce::String& id) const
+{
+    return Pass (state.getChildWithName (P::passes).getChildWithProperty (P::id, id));
 }
 
 juce::ValueTree Song::findById (const juce::String& id) const

@@ -83,6 +83,9 @@ std::vector<KeyBinding> makeKeymap()
         { Command::keepLastMove,     "Keep last move",           "Ctrl+Alt+K",       "Campus", { key ('K', ctrl | alt) } },
         { Command::toggleAutomationFollowsEdits, "Automation follows edits", "",     "Pro Tools", {} },
         { Command::suspendAutomation, "Suspend automation",      "",                 "Campus", {} },
+        // Spec 19
+        { Command::capture,          "Capture",                  "Ctrl+Shift+C",     "Ableton Live", { key ('C', ctrl | shift) } },
+        { Command::toggleCaptureBuffer, "Keep a capture buffer while armed", "",     "Campus", {} },
     };
 }
 

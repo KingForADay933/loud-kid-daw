@@ -24,6 +24,14 @@ public:
     void setPositionSamples (juce::int64 p) override;
 
     juce::String getStatusText() const override { return "No audio engine yet"; }
+    /** Lit when an audio or vocal track is armed, as the engine's would be (screenshots). */
+    bool isCaptureOn() const override
+    {
+        if (song == nullptr) return false;
+        for (auto& t : song->getSong().getTracks())
+            if (t.isArmed() && (t.getType() == TrackType::vocal || t.getType() == TrackType::audio)) return true;
+        return false;
+    }
 
     /** Tests: the clock in milliseconds (defaults to the system's). */
     std::function<double()> clock = [] { return juce::Time::getMillisecondCounterHiRes(); };

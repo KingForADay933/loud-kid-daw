@@ -1,6 +1,7 @@
 // LKA Campus: MIDI keyboard recording tests (Spec 16). AGPLv3.
 // Run from CampusTimelineTests' main().
 #include "MidiRecord.h"
+#include "MidiCapture.h"
 #include "NewSong.h"
 #include <cstdio>
 
@@ -194,6 +195,61 @@ void testSongMode()
     check (p.isValid() && p.getLengthTicks() == 2 * 3840 && rowNotes (p, r.keys).size() == 1 && rowNotes (p, r.keys)[0].data.length == 3840,
            "a selection keeps only what is inside it, cut at its end");
 }
+
+void testCapture()
+{
+    std::printf ("MIDI capture: notes played without pressing record (Spec 19)\n");
+    auto ev = [] (juce::MidiMessage m, double ms, bool playing = false, juce::int64 sample = 0)
+    { return TimedMidi { m, sample, ms, playing }; };
+
+    std::vector<TimedMidi> h { ev (on (60), 0), ev (off (60), 200), ev (on (62), 3000), ev (off (62), 3300) };
+    auto ph = lastPhrase (h);
+    check (ph.size() == 2 && ph[0].message.getNoteNumber() == 62, "2.8 s with nothing sounding ends a phrase");
+    std::vector<TimedMidi> pedal { ev (on (60), 0), ev (juce::MidiMessage::controllerEvent (1, 64, 127), 100), ev (off (60), 200),
+                                   ev (juce::MidiMessage::controllerEvent (1, 64, 0), 2900), ev (on (62), 3000), ev (off (62), 3300) };
+    check (lastPhrase (pedal).size() == pedal.size(), "a held pedal keeps the phrase going");
+    check (lastPhrase ({ ev (juce::MidiMessage::controllerEvent (1, 1, 20), 5) }).empty(), "no notes, no phrase");
+    std::vector<TimedMidi> mixed { ev (on (60), 100, false), ev (off (60), 150, false), ev (on (61), 1000, true), ev (off (61), 1100, true) };
+    check (playedSince (mixed, 900).size() == 2 && playedSince (mixed, 1050).size() == 1, "played since play started: only while playing, from then on");
+
+    // Stopped: a pattern at the song's tempo (140 BPM: a beat is 428.57 ms), first note on beat 1.
+    KitSong k;
+    const auto before = k.doc->getSong().getPatterns().size();
+    const double beat = 60000.0 / 140.0;
+    std::vector<TimedMidi> phrase { ev (on (60), 5000), ev (off (60), 5000 + beat), ev (on (64, 90), 5000 + 4 * beat), ev (off (64), 5000 + 5 * beat),
+                                    ev (on (67), 5000 + 40 * beat), ev (off (67), 5000 + 41 * beat) };
+    auto r = capturePhrase (*k.doc, k.kit.getId(), phrase, k.keys);
+    auto song = k.doc->getSong();
+    check (r.ok && song.getPatterns().size() == before + 1, "a new pattern: " + r.message);
+    auto p = song.findPattern (r.patternId);
+    const auto notes = rowNotes (p, k.keys);
+    check (p.isValid() && p.getLengthTicks() == 8 * 3840, "sized to whole bars, at most 8 (the note in bar 11 is left out)");
+    check (notes.size() == 2 && notes[0].data.tick == 0 && notes[0].data.length == 960 && notes[1].data.tick == 3840 && notes[1].data.velocity == 90,
+           "first note on beat 1, the next a bar later, lengths and velocity as played");
+    k.doc->undoLast();
+    check (k.doc->getSong().getPatterns().size() == before, "one undo step takes it all off");
+    std::vector<TimedMidi> shortPhrase { ev (on (60), 0), ev (off (60), beat / 2) };
+    auto r2 = capturePhrase (*k.doc, k.kit.getId(), shortPhrase, k.keys);
+    check (r2.ok && k.doc->getSong().findPattern (r2.patternId).getLengthTicks() == 3840, "a short phrase makes a 1-bar pattern");
+
+    // Playing, Pattern mode: into the current pattern, as a Spec 16 pass would have.
+    KitSong pm;
+    const auto map = pm.doc->getSong().getTempoMap();
+    const auto was = pm.notesOn (pm.keys).size();
+    std::vector<TimedMidi> played { ev (on (60), 1000, true, map.ticksToSamples (100)), ev (off (60), 1100, true, map.ticksToSamples (500)) };
+    auto r3 = capturePlayed (*pm.doc, pm.kit.getId(), played, true, pm.beat.getId(), 0, 600, pm.keys);
+    check (r3.ok && pm.notesOn (pm.keys).size() == was + 1 && r3.patternId == pm.beat.getId(), "Pattern mode: the notes land in the pattern");
+    pm.doc->undoLast();
+    check (pm.notesOn (pm.keys).size() == was, "one undo step");
+
+    // Playing, Song mode: new patterns over what was played.
+    KitSong sm;
+    const auto pats = sm.doc->getSong().getPatterns().size();
+    std::vector<TimedMidi> songPlayed { ev (on (60), 1000, true, map.ticksToSamples (7680 + 10)), ev (off (60), 1100, true, map.ticksToSamples (7680 + 500)) };
+    auto r4 = capturePlayed (*sm.doc, sm.kit.getId(), songPlayed, false, {}, 7680, 7680 + 960, sm.keys);
+    check (r4.ok && sm.doc->getSong().getPatterns().size() == pats + 1, "Song mode: a new pattern clip where it was played");
+    check (! capturePlayed (*sm.doc, sm.kit.getId(), {}, false, {}, 0, 100, sm.keys).ok, "nothing played: nothing captured");
+}
 } // namespace
 
 int runMidiRecordTests (int& checks, int& failures)
@@ -201,6 +257,7 @@ int runMidiRecordTests (int& checks, int& failures)
     testAssembler();
     testPatternMode();
     testSongMode();
+    testCapture();
     checks += mchecks;
     failures += mfailures;
     return mfailures;

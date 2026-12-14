@@ -1225,6 +1225,171 @@ void testSnapshotRouting()
 }
 } // namespace
 
+// ---- Capture buffer (Spec 19) ------------------------------------------------------------------
+float readWavSample (const juce::File& f, juce::int64 at, int channel = 0)
+{
+    juce::AudioFormatManager fm;
+    fm.registerBasicFormats();
+    std::unique_ptr<juce::AudioFormatReader> r (fm.createReaderFor (f));
+    if (r == nullptr) return -99.0f;
+    juce::AudioBuffer<float> b ((int) r->numChannels, 1);
+    r->read (&b, 0, 1, at, true, true);
+    return b.getSample (juce::jmin (channel, b.getNumChannels() - 1), 0);
+}
+
+void testCaptureBuffer()
+{
+    section ("Capture buffer: rolling files on disk (Spec 19)");
+    auto dir = scratch ("capture-buffer");
+    {
+        CaptureBuffer cb;
+        cb.prepare (1000.0, 2);
+        cb.setStorage (dir, 0.01);                       // 600 frames
+        cb.setChannels (1);                              // In 1 only
+        expect (cb.capacityFrames() == 600 && cb.isOn(), "0.01 min at 1 kHz keeps 600 frames");
+        std::vector<float> a (50), b (50);
+        bool noAlloc = true;
+        for (int f = 0; f < 1000; f += 50)
+        {
+            for (int i = 0; i < 50; ++i) { a[(size_t) i] = (float) (f + i) / 2000.0f; b[(size_t) i] = 0.25f; }
+            const float* ch[2] { a.data(), b.data() };
+            const bool playing = f >= 200;
+            rt::resetCounters();
+            {
+                rt::AudioThreadScope scope;
+                cb.push (ch, 2, 50, playing ? 5000 + (f - 200) : 0, playing);
+            }
+            noAlloc = noAlloc && rt::allocationsOnAudioThread() == 0;
+            if (f % 200 == 0) cb.service();
+        }
+        cb.flush();
+        expect (noAlloc, "push never allocates (audio thread)");
+        expect (cb.end() == 1000, "1000 frames written");
+        expect (cb.firstKept (1) == 400, "the oldest 400 have been written over (" + juce::String (cb.firstKept (1)) + ")");
+        expect (cb.firstKept (2) == cb.end(), "In 2 is not armed, so nothing of it is kept");
+        expect (dir.getChildFile ("In 1.f32").existsAsFile() && ! dir.getChildFile ("In 2.f32").exists(), "one rolling file, for the armed input only");
+        auto wav = dir.getChildFile ("x.wav");
+        expect (cb.extract (0, 1, 400, 1000, wav).wasOk(), "extract the whole buffer");
+        bool same = true;
+        for (int i : { 0, 1, 199, 200, 201, 599 })
+            same = same && readWavSample (wav, i) == (float) (400 + i) / 2000.0f;
+        expect (same, "the extract reads round the wrap, sample for sample");
+        expect (cb.extract (0, 1, 300, 1000, dir.getChildFile ("y.wav")).failed(), "asking for frames written over fails");
+        expect (cb.extract (1, 1, 500, 600, dir.getChildFile ("z.wav")).failed(), "asking for an unarmed input fails");
+        const auto segs = cb.segments();
+        expect (segs.size() == 1 && segs[0].playing && segs[0].frame == 200 && segs[0].timeline == 5000,
+                "the stopped stretch fell out of the buffer; play started at frame 200 = timeline 5000");
+
+        cb.setChannels (0);
+        cb.service();
+        expect (! dir.getChildFile ("In 1.f32").exists(), "disarming deletes the input's rolling file");
+    }
+
+    section ("Capture buffer: the last phrase (silence over the gap ends it)");
+    {
+        CaptureBuffer cb;
+        cb.prepare (1000.0, 1);
+        cb.setStorage (dir, 0.1);                        // 6000 frames
+        cb.setChannels (1);
+        auto feed = [&] (int frames, float v)
+        {
+            std::vector<float> x ((size_t) frames, v);
+            const float* ch[1] { x.data() };
+            cb.push (ch, 1, frames, 0, false);
+            cb.service();
+        };
+        feed (500, 0.0f); feed (300, 0.5f); feed (2500, 0.0f); feed (400, -0.5f); feed (300, 0.0f);
+        juce::int64 from = 0, to = 0;
+        expect (cb.lastPhrase (1, 0.01f, 2000, 100, from, to) && from == 3280 && to == 3800,
+                "2.5 s of silence before it: the phrase is frames 3300-3699, plus edges (" + juce::String (from) + "-" + juce::String (to) + ")");
+        expect (cb.lastPhrase (1, 0.01f, 3000, 100, from, to) && from == 480,
+                "with a 3 s gap the earlier sound joins the phrase");
+        CaptureBuffer quiet;
+        quiet.prepare (1000.0, 1);
+        quiet.setStorage (dir.getChildFile ("quiet"), 0.1);
+        quiet.setChannels (1);
+        std::vector<float> z (500, 0.0f);
+        const float* ch[1] { z.data() };
+        quiet.push (ch, 1, 500, 0, false);
+        expect (! quiet.lastPhrase (1, 0.01f, 2000, 100, from, to), "silence only: nothing to capture");
+    }
+}
+
+void testCapture()
+{
+    section ("Capture while playing: everything since play started becomes a take (Spec 19)");
+    RecordRig rig ("capture");
+    rig.run (300);                                   // stopped, armed: the buffer fills
+    expect (rig.engine.isCaptureOn(), "the Capture on light is lit while a track is armed");
+    const auto playFrame = rig.inputFrame;
+    rig.engine.locate (48000);
+    rig.engine.play();
+    rig.run (500);
+    Engine::CaptureResult cr;
+    auto r = rig.engine.capture (rig.songDir.getChildFile ("Captures"), cr);
+    expect (r.wasOk() && cr.toTimeline, "Capture works while playing: " + r.getErrorMessage());
+    auto takes = rig.takes();
+    expect (takes.size() == 1, "one take on the armed track");
+    if (takes.size() == 1)
+    {
+        const auto& t = takes.front();
+        const auto handle = t.getOffset() - 147;   // up to 2 s; here only what the buffer had before play
+        expect (t.getStart() == 48000, "placed where play started (" + juce::String (t.getStart()) + ")");
+        expect (handle >= 298 * block && handle <= 300 * block, "offset = handle (what was kept before play, at most 2 s) + the shift (" + juce::String (t.getOffset()) + ")");
+        expect (t.getLength() == 500 * block - 147, "length = played frames minus the shift");
+        expect (rig.fileSample (t, 0) == RecordRig::inputAt (playFrame + 147), "the first sample is what was sung 147 frames after play started");
+        expect (rig.fileSample (t, -handle - 147 + 5) == RecordRig::inputAt (playFrame - handle + 5), "the handle holds the input from before play");
+        auto af = rig.doc->getSong().findAudioFile (t.getAudioId());
+        expect (af.getFile().endsWith ("Vox C1.wav"), "the file is Audio/Vox C1.wav (" + af.getFile() + ")");
+        expect (t.getPassId().isNotEmpty(), "a captured take is a pass of its own");
+        const auto comp = rig.doc->getSong().findTrack (rig.vox).getComp();
+        expect (comp.size() == 1 && comp[0].take == t.getId(), "it wins its range in the comp");
+        expect (rig.doc->getUndoManager().getUndoDescription() == "Capture", "one undo step named Capture");
+    }
+    expect (rig.engine.isPlaying(), "the transport keeps playing");
+
+    section ("Capture while recording does nothing");
+    rig.engine.record();
+    rig.run (10);
+    Engine::CaptureResult cr2;
+    expect (rig.engine.capture ({}, cr2).failed() && rig.takes().size() == 1, "punched in: refused");
+    rig.engine.stop();
+    rig.run (5);
+
+    section ("Capture while stopped: the last phrase goes to the Captures folder");
+    RecordRig quiet ("capture-stopped");
+    quiet.liveInput = false;
+    quiet.run (1200);                                // 3.2 s of silence
+    const auto soundFrom = quiet.inputFrame;
+    quiet.liveInput = true;
+    quiet.run (400);                                 // sound
+    quiet.liveInput = false;
+    quiet.run (200);                                 // then a little silence
+    Engine::CaptureResult cr3;
+    auto dir = quiet.songDir.getParentDirectory().getChildFile ("Captures");
+    auto r3 = quiet.engine.capture (dir, cr3);
+    expect (r3.wasOk() && ! cr3.toTimeline && cr3.files.size() == 1, "one file for the one armed track: " + r3.getErrorMessage());
+    expect (quiet.takes().empty(), "nothing lands on the timeline");
+    if (cr3.files.size() == 1)
+    {
+        const auto lead = (juce::int64) (0.25 * 48000) / 5;
+        expect (cr3.files[0].getFileName().startsWith ("Vox capture "), "named after the track (" + cr3.files[0].getFileName() + ")");
+        expect (readWavSample (cr3.files[0], lead) == RecordRig::inputAt (soundFrom), "it starts at the sound (after a short lead-in)");
+        expect (std::abs (cr3.seconds - (400 * block + lead + 0.25 * 48000) / 48000.0) < 0.01, "about the sound's length plus edges (" + juce::String (cr3.seconds) + " s)");
+    }
+
+    section ("Capture off, or nothing armed");
+    quiet.engine.setCaptureSettings (false, 5.0);
+    Engine::CaptureResult cr4;
+    expect (quiet.engine.capture (dir, cr4).failed() && ! quiet.engine.isCaptureOn(), "off in Preferences: refused, light off");
+    quiet.engine.setCaptureSettings (true, 5.0);
+    quiet.ed->setArmed (quiet.vox, false);
+    quiet.rebuild();
+    expect (quiet.engine.capture (dir, cr4).failed() && ! quiet.engine.isCaptureOn(), "nothing armed: refused, light off");
+    quiet.engine.detach();
+    expect (! quiet.songDir.getChildFile ("Cache").getChildFile ("Capture").getChildFile ("In 1.f32").exists(), "closing the song deletes the rolling files");
+}
+
 int main (int argc, char** argv)
 {
     juce::ignoreUnused (argc, argv);
@@ -1251,6 +1416,8 @@ int main (int argc, char** argv)
     testCountIn();
     testClipGainAndFx();
     testSnapshotRouting();
+    testCaptureBuffer();
+    testCapture();
     testThreaded();
     std::printf ("\n%d checks, %d failed\n", checks, failures);
     return failures == 0 ? 0 : 1;

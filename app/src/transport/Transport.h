@@ -92,7 +92,13 @@ public:
     virtual void setLiveMidiTarget (const juce::String& /*trackId*/, int /*noteChannel*/) {}
     /** A message from the keyboard and the audible position (samples) when it arrived: where the
         player heard the music. Negative while a count-in plays (samples before it ends). */
-    struct TimedMidi { juce::MidiMessage message; juce::int64 sample = 0; };
+    struct TimedMidi
+    {
+        juce::MidiMessage message;
+        juce::int64 sample = 0;
+        double ms = 0.0;          // when it arrived (Time::getMillisecondCounterHiRes), for capture while stopped
+        bool playing = false;     // the transport was playing (Spec 19 MIDI capture)
+    };
     /** While on, keyboard messages are kept for takeCapturedMidi(). */
     virtual void setMidiCapture (bool) {}
     virtual std::vector<TimedMidi> takeCapturedMidi() { return {}; }
@@ -101,6 +107,29 @@ public:
     /** Play after `samples` of click; the position holds still meanwhile (Pattern-mode count-in). */
     virtual void playWithCountIn (juce::int64 /*samples*/) { play(); }
     virtual bool isCountingIn() const { return false; }
+
+    // ---- Capture (Spec 19) --------------------------------------------------------------------
+    /** Ctrl+Shift+C for the armed audio inputs. Playing: the takes land in the song (one undo
+        step). Stopped: the last phrase is written to `capturesFolder`. */
+    struct CaptureOutcome
+    {
+        bool ok = false, toTimeline = false;
+        juce::String message;          // why not, when !ok
+        juce::Array<juce::File> files; // stopped: the WAVs written
+        double seconds = 0.0;
+        int takes = 0;
+    };
+    virtual CaptureOutcome captureAudio (const juce::File& /*capturesFolder*/) { return { false, false, "No audio engine: Capture needs the audio interface.", {}, 0.0, 0 }; }
+    /** The "Capture on" light: an armed track's input is being kept. */
+    virtual bool isCaptureOn() const { return false; }
+    /** Preferences: "Keep a capture buffer while armed" and its length in minutes (1, 5 or 15). */
+    virtual void setCaptureSettings (bool /*enabled*/, double /*minutes*/) {}
+    virtual bool getCaptureEnabled() const { return true; }
+    virtual double getCaptureMinutes() const { return 5.0; }
+    /** MIDI capture: while on (an Instrument track is armed), keyboard messages are kept for
+        `keepSeconds`. recentMidi() returns them, oldest first. */
+    virtual void setMidiHistory (bool /*on*/, double /*keepSeconds*/) {}
+    virtual std::vector<TimedMidi> recentMidi() const { return {}; }
 
     // ---- Automation (Spec 18) ----------------------------------------------------------------
     /** While `active`, a lane plays `value` (a control being held or latched) instead of its
