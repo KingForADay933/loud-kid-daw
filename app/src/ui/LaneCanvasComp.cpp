@@ -109,7 +109,8 @@ void LaneCanvas::drawComp (juce::Graphics& g, const Track& track, const Timeline
             }
             g.setColour (Pal::ink());
             g.setFont (lkc::Fonts::body (11.0f, true));
-            g.drawText (vocal::takeName (track, take), r.reduced (5, 1).withHeight (14), juce::Justification::centredLeft, true);
+            const auto pass = vocal::passLabel (take);
+            g.drawText (vocal::takeName (track, take) + (pass.isNotEmpty() ? "  " + pass : juce::String()), r.reduced (5, 1).withHeight (14), juce::Justification::centredLeft, true);
         }
         if (selected)
         {

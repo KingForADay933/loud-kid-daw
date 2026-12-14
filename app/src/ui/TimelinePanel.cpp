@@ -408,6 +408,17 @@ void TrackHeaders::paintTakeLane (juce::Graphics& g, const TimelineRow& r, const
     g.setColour (Pal::text());
     g.setFont (lkc::Fonts::body (12.0f, true));
     g.drawText (vocal::takeName (r.track, take), p.name, juce::Justification::centredLeft, true);
+    // Spec 19: the pass number, the same on every track recorded in that pass.
+    if (const auto pass = vocal::passLabel (take); pass.isNotEmpty())
+    {
+        const int x = p.stars[4].getRight() + 4;
+        if (p.listen.getX() - x >= 22)
+        {
+            g.setColour (colour);
+            g.setFont (lkc::Fonts::body (10.0f, true));
+            g.drawText (pass, juce::Rectangle<int> (x, p.name.getY(), p.listen.getX() - x - 2, p.name.getHeight()), juce::Justification::centredLeft, true);
+        }
+    }
     for (int i = 0; i < 5; ++i)
     {
         const bool on = take.getRating() > i;
@@ -491,7 +502,8 @@ void TrackHeaders::showTakeMenu (const juce::String& trackId, const juce::String
     const juce::StringArray names { "Yellow", "Pink", "Violet", "Tangerine" };
     for (int i = 0; i < Colours::accents.size(); ++i)
         colours.addItem (10 + i, names[i]);
-    m.addSubMenu ("Colour", colours);
+    auto take = Take (state.getDocument().getSong().findById (takeId));
+    m.addSubMenu (take.getPass().isValid() ? "Colour (whole pass; hold Alt for this lane only)" : "Colour", colours);
     m.addItem (2, "Rate...", false);
     m.addSeparator();
     m.addItem (3, "Delete take (its comp ranges go silent)");
@@ -502,7 +514,14 @@ void TrackHeaders::showTakeMenu (const juce::String& trackId, const juce::String
         auto take = Take (state.getDocument().getSong().findById (takeId));
         if (! take.isValid()) return;
         if (choice == 1) renameTake (trackId, takeId, y);
-        if (choice >= 10 && choice < 10 + Colours::accents.size()) ed.setTakeColour (takeId, Colours::accents[choice - 10]);
+        if (choice >= 10 && choice < 10 + Colours::accents.size())
+        {
+            // Spec 19: the colour follows the pass across tracks; Alt while picking = this lane only.
+            const bool laneOnly = juce::ModifierKeys::getCurrentModifiersRealtime().isAltDown();
+            ed.setTakeColour (takeId, Colours::accents[choice - 10], laneOnly);
+            if (auto pass = vocal::passLabel (take); pass.isNotEmpty())
+                state.transientMessage = laneOnly ? "Recoloured this lane only (Alt)." : "Recoloured " + pass + " on every track it recorded on. Hold Alt while picking to recolour one lane.";
+        }
         if (choice == 3)
         {
             if (state.listening.count (trackId) > 0 && state.listening[trackId] == takeId) state.setListen (trackId, {});

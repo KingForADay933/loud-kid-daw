@@ -91,6 +91,11 @@ public:
         number added if the name is taken. An existing file is never replaced. */
     juce::File newTakeFile (const juce::String& trackName, int passNumber, int takeNumber) const;
 
+    /** "<Track> C<n>.wav" in Audio/: a captured take (Spec 19), the first free number. */
+    juce::File newCaptureFile (const juce::String& trackName) const;
+    /** A name with the characters Windows forbids in file names replaced. */
+    static juce::String safeFileName (const juce::String&);
+
     /** Copies a file into Audio/ (Spec 2 import rule) under a free name. Returns the copy. */
     juce::Result importCopy (const juce::File& source, juce::File& copyOut) const;
 

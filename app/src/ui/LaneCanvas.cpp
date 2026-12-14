@@ -1314,7 +1314,8 @@ void LaneCanvas::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWhe
 
 bool LaneCanvas::isInterestedInDragSource (const SourceDetails& d)
 {
-    return d.description.toString().startsWith ("source:");
+    const auto s = d.description.toString();
+    return s.startsWith ("source:") || s.startsWith ("file:"); // file: a capture from the browser (Spec 19)
 }
 
 void LaneCanvas::itemDragMove (const SourceDetails& d)
@@ -1340,6 +1341,19 @@ void LaneCanvas::itemDragExit (const SourceDetails&)
 void LaneCanvas::itemDropped (const SourceDetails& d)
 {
     auto rs = rows();
+    if (const auto s = d.description.toString(); s.startsWith ("file:"))
+    {
+        // A capture: imported like a file dragged in from outside (copied into Audio/).
+        juce::String lane;
+        if (dropRow >= 0 && dropRow < (int) rs.size() && ! rs[(size_t) dropRow].noClips() && rs[(size_t) dropRow].track.getType() != TrackType::instrument)
+            lane = rs[(size_t) dropRow].laneId;
+        const auto tick = juce::jmax<juce::int64> (0, dropTick);
+        dropTick = -1;
+        dropRow = -1;
+        if (onFilesDropped) onFilesDropped ({ s.fromFirstOccurrenceOf ("file:", false, false) }, lane, tick);
+        state.changed();
+        return;
+    }
     const auto src = d.description.toString().fromFirstOccurrenceOf ("source:", false, false);
     if (dropRow >= 0 && dropRow < (int) rs.size() && ! rs[(size_t) dropRow].noClips())
     {

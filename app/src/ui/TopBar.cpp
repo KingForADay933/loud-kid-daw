@@ -46,6 +46,10 @@ TopBar::TopBar (TimelineState& s) : state (s)
     clickButton.onClick = [this] { if (onCommand) onCommand (Command::toggleMetronome); };
     autoButton.onClick = [this] { if (onCommand) onCommand (Command::suspendAutomation); };
     help (autoButton, "Automation (Spec 18): on, every lane plays. Click to suspend all of it and hear the song without automation.");
+    captureButton.onClick = [this] { if (onCommand) onCommand (Command::capture); };
+    help (captureButton, "Capture (Ctrl+Shift+C, Spec 19): playing, everything since play started becomes a take on the armed tracks "
+                         "(or notes on an armed instrument); stopped, the last phrase goes to Captures in the browser. "
+                         "The dot is lit while an armed input is being kept.");
     loopButton.onClick = [this]
     {
         auto loop = state.getDocument().getTree().getChildWithName (NodeType::Loop);
@@ -66,7 +70,7 @@ TopBar::TopBar (TimelineState& s) : state (s)
 
     for (auto* b : { &stopButton, &playButton, &recordButton, &loopButton, &patternButton, &songButton, &tempoButton,
                      &keyButton, &stayButton, &snapButton, &mixerButton, &boothButton,
-                     &rollButton, &punchButton, &loopRecButton, &midiButton, &clickButton, &autoButton })
+                     &rollButton, &punchButton, &loopRecButton, &midiButton, &clickButton, &autoButton, &captureButton })
     {
         b->setWantsKeyboardFocus (false);
         addAndMakeVisible (b);
@@ -106,6 +110,13 @@ void TopBar::refresh()
         autoButton.setToggleState (! suspended, juce::dontSendNotification);
         autoButton.setFilledWhenOn (false);
         autoButton.setButtonText (suspended ? "Auto off" : "Auto");
+    }
+    {
+        // The "Capture on" light (Spec 19): an armed input is being written to the capture buffer.
+        const bool on = state.captureOn;
+        captureButton.setToggleState (on, juce::dontSendNotification);
+        captureButton.setFilledWhenOn (false);
+        captureButton.setButtonText (on ? juce::String (juce::CharPointer_UTF8 ("\xe2\x97\x8f Capture")) : juce::String ("Capture"));
     }
     // While punched in, the record button blinks pink (QuickPunch, R2).
     midiButton.setButtonText (juce::String (state.midiReplace ? "MIDI: replace" : "MIDI: overdub") + (state.midiQuantize ? ", Q" : "") + juce::String (juce::CharPointer_UTF8 (" \xe2\x96\xbe")));
@@ -170,6 +181,7 @@ void TopBar::resized()
     place (playButton, 34, 34);
     place (recordButton, 34, 34);
     place (loopButton, 34, 34);
+    place (captureButton, captureButton.idealWidth(), 30);
     lcdArea = r.removeFromLeft (100).withSizeKeepingCentre (100, 36);
     r.removeFromLeft (8);
     place (patternButton, patternButton.idealWidth(), 30, 0);

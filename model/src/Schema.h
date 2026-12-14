@@ -40,6 +40,7 @@ namespace NodeType
     CAMPUS_ID (FxRange)  // format 5 (Spec 17): clip FX on a stretch of a Vocal track's comp
     CAMPUS_ID (AutoLane) // format 6 (Spec 18): one automation lane of a track
     CAMPUS_ID (AutoClip) // format 6 (Spec 18): an automation clip on a lane
+    CAMPUS_ID (Pass)     // format 7 (Spec 19): one recording pass, its number and colour
 #undef CAMPUS_ID
 }
 
@@ -52,7 +53,7 @@ namespace P
     // song
     CAMPUS_P (sampleRate) CAMPUS_P (tempo) CAMPUS_P (timeSignature) CAMPUS_P (key) CAMPUS_P (loop)
     CAMPUS_P (punch) CAMPUS_P (markers) CAMPUS_P (patternLink) CAMPUS_P (playMode) CAMPUS_P (passCount)
-    CAMPUS_P (audioPool) CAMPUS_P (patterns) CAMPUS_P (tracks)
+    CAMPUS_P (audioPool) CAMPUS_P (patterns) CAMPUS_P (tracks) CAMPUS_P (passes)
     CAMPUS_P (bar) CAMPUS_P (bpm) CAMPUS_P (numerator) CAMPUS_P (denominator)
     CAMPUS_P (root) CAMPUS_P (scale) CAMPUS_P (enabled) CAMPUS_P (start) CAMPUS_P (end)
     CAMPUS_P (tick) CAMPUS_P (number)
@@ -129,11 +130,12 @@ struct Field
 const std::vector<Field>* fieldsFor (const juce::Identifier& nodeType);
 
 /** The current session format version (Spec 2, "Versioning and migration"). */
-inline constexpr int currentFormatVersion = 6; // 2: take names, comp fades, punch markers (Spec 8)
+inline constexpr int currentFormatVersion = 7; // 2: take names, comp fades, punch markers (Spec 8)
                                                 // 3: takes hold clips (free take lanes)
                                                 // 4: clip "pitch" (inline VPitch edits, Spec 14)
                                                 // 5: clip "gainLine", "clipFx", "cutTail"; track "clipFx" ranges (Spec 17)
                                                 // 6: track "automation" lanes; song automation switches (Spec 18)
+                                                // 7: song "passes"; a take's colour comes from its pass (Spec 19)
 inline constexpr const char* formatName = "campus-song";
 
 /** Ticks per quarter note for beat-locked positions (Spec 1). */

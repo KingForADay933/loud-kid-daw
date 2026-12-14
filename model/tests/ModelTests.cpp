@@ -242,7 +242,7 @@ static void testFileFormat()
     const auto text = save (*doc);
     expect (text == save (*doc), "two saves are byte-identical");
     expect (! text.containsChar ('\r'), "Unix line endings");
-    expect (text.startsWith ("{\n  \"format\": \"campus-song\",\n  \"formatVersion\": 6,"), "header first");
+    expect (text.startsWith ("{\n  \"format\": \"campus-song\",\n  \"formatVersion\": 7,"), "header first");
     expect (text.contains ("\"pitch\": {") && text.contains ("\"targetNote\": 67") && text.contains ("\"voiceRange\": \"mid\"")
                 && text.contains ("\"split\": true") && text.indexOf ("\"fadeOut\"") < text.indexOf ("\"pitch\""),
             "format 4: a clip's pitch edits, after its fades");
@@ -310,8 +310,6 @@ static void testFileFormat()
         const auto ft = fixture3.loadFileAsString();
         auto f = SessionJson::read (ft);
         expect (f.result.wasOk() && f.fileVersion == 3, "fixture v3 loads");
-        expect (SessionJson::write (f.song, f.savedBy) == ft.replace ("\"formatVersion\": 3", "\"formatVersion\": 6"),
-                "fixture v3 re-saves byte for byte (as format 6)");
         expect (SessionJson::write (f.song, f.savedBy) == SessionJson::write (fixtureSongWithoutPitch()->getTree(), f.savedBy),
                 "fixture v3 matches today's fixture song (no pitch edits yet)");
     }
@@ -322,8 +320,6 @@ static void testFileFormat()
         const auto ft = fixture4.loadFileAsString();
         auto f = SessionJson::read (ft);
         expect (f.result.wasOk() && f.fileVersion == 4, "fixture v4 loads");
-        expect (SessionJson::write (f.song, f.savedBy) == ft.replace ("\"formatVersion\": 4", "\"formatVersion\": 6"),
-                "fixture v4 re-saves byte for byte (as format 6)");
         expect (SessionJson::write (f.song, f.savedBy) == SessionJson::write (fixtureSongWithoutClipFx()->getTree(), f.savedBy),
                 "fixture v4 matches today's fixture song (no clip gain lines or clip FX yet)");
         auto clip = trackNamed (Song (f.song), "Lead Vox").getTakes().back().getClips().front();
@@ -337,8 +333,6 @@ static void testFileFormat()
         const auto ft = fixture5.loadFileAsString();
         auto f = SessionJson::read (ft);
         expect (f.result.wasOk() && f.fileVersion == 5, "fixture v5 loads");
-        expect (SessionJson::write (f.song, f.savedBy) == ft.replace ("\"formatVersion\": 5", "\"formatVersion\": 6"),
-                "fixture v5 re-saves byte for byte (as format 6)");
         expect (SessionJson::write (f.song, f.savedBy) == SessionJson::write (fixtureSongWithoutAutomation()->getTree(), f.savedBy),
                 "fixture v5 matches today's fixture song (no automation yet)");
         auto song = Song (f.song);
@@ -361,7 +355,7 @@ static void testFileFormat()
         const auto ft = fixture6.loadFileAsString();
         auto f = SessionJson::read (ft);
         expect (f.result.wasOk() && f.fileVersion == 6, "fixture v6 loads");
-        expect (SessionJson::write (f.song, f.savedBy) == ft, "fixture v6 re-saves byte for byte");
+        expect (f.song.getChildWithName (P::passes).getNumChildren() == 2, "format 6 -> 7 gives the song a pass list");
         expect (SessionJson::write (f.song, f.savedBy) == SessionJson::write (fixtureSong()->getTree(), f.savedBy),
                 "fixture v6 matches today's fixture song");
         auto song = Song (f.song);
@@ -377,6 +371,22 @@ static void testFileFormat()
                     && clips[1].getLfo().on && clips[1].getLfo().wave == autom::Wave::triangle,
                 "insert parameter lane with linked clips and an LFO reads back");
         expect (! song.automationFollowsEdits() && ! song.isAutomationSuspended(), "song automation switches read back");
+    }
+
+    auto fixture7 = juce::File (CAMPUS_MODEL_FIXTURES).getChildFile ("format-v7").getChildFile ("Late Night.campus");
+    expect (fixture7.existsAsFile(), "format-v7 fixture is in the repo");
+    if (fixture7.existsAsFile())
+    {
+        const auto ft = fixture7.loadFileAsString();
+        auto f = SessionJson::read (ft);
+        expect (f.result.wasOk() && f.fileVersion == 7, "fixture v7 loads");
+        expect (SessionJson::write (f.song, f.savedBy) == ft, "fixture v7 re-saves byte for byte");
+        expect (SessionJson::write (f.song, f.savedBy) == SessionJson::write (fixtureSong()->getTree(), f.savedBy),
+                "fixture v7 matches today's fixture song");
+        auto takes = trackNamed (Song (f.song), "Lead Vox").getTakes();
+        expect (takes.size() == 2 && takes[0].getColour() == Colours::accents[0] && takes[1].getColour() == Colours::accents[1]
+                    && takes[0].getPass().getNumber() == 1 && takes[1].getPass().getNumber() == 2,
+                "each take reads its colour and number from its pass");
     }
 
     expect (SessionJson::formatDecimal (-0.001, 2) == "0.0", "no -0.0");
@@ -400,9 +410,9 @@ static void testUnknownAndNewer()
             "unknown keys written back on save");
     expect (SessionJson::write (SessionJson::read (resaved).song, "Campus test") == resaved, "stable after a second round trip");
 
-    auto newer = text.replaceFirstOccurrenceOf ("\"formatVersion\": 6", "\"formatVersion\": 7");
+    auto newer = text.replaceFirstOccurrenceOf ("\"formatVersion\": 7", "\"formatVersion\": 8");
     auto n = SessionJson::read (newer);
-    expect (n.result.wasOk() && n.newerThanApp && n.fileVersion == 7, "newer file opens, flagged newer");
+    expect (n.result.wasOk() && n.newerThanApp && n.fileVersion == 8, "newer file opens, flagged newer");
 
     auto broken = text.replaceFirstOccurrenceOf ("\"bpm\": 140.0", "\"bpm\": \"fast\"");
     auto b = SessionJson::read (broken);
@@ -423,9 +433,10 @@ static void testMigrations()
     expect (r.wasOk() && (int) root["b"] == 2 && (int) root["formatVersion"] == 3, "1 -> 2 -> 3 in order");
     juce::var root2 (new juce::DynamicObject());
     expect (migrate (root2, 1, 4, steps).failed(), "a missing step fails instead of guessing");
-    expect (shippedMigrations().size() == 5 && shippedMigrations()[0].fromVersion == 1 && shippedMigrations()[1].fromVersion == 2
-                && shippedMigrations()[2].fromVersion == 3 && shippedMigrations()[3].fromVersion == 4 && shippedMigrations()[4].fromVersion == 5,
-            "five steps shipped: 1 -> 2, 2 -> 3, 3 -> 4, 4 -> 5, 5 -> 6");
+    expect (shippedMigrations().size() == 6 && shippedMigrations()[0].fromVersion == 1 && shippedMigrations()[1].fromVersion == 2
+                && shippedMigrations()[2].fromVersion == 3 && shippedMigrations()[3].fromVersion == 4 && shippedMigrations()[4].fromVersion == 5
+                && shippedMigrations()[5].fromVersion == 6,
+            "six steps shipped: 1 -> 2 up to 6 -> 7");
 }
 
 static void testClipPitch()
@@ -943,6 +954,72 @@ static void testFreeTakes()
     expect (checkIntegrity (s).isEmpty(), "integrity clean: " + checkIntegrity (s).joinIntoString ("; "));
 }
 
+static void testPassColours()
+{
+    section ("Pass colours: one colour and number per pass across tracks (Spec 19)");
+    auto doc = createNewSong();
+    SongEditor ed (*doc);
+    auto s = doc->getSong();
+    const auto lead = ed.addVocalBooth ("Lead", "in1", false, false);
+    const auto dbl = ed.addVocalBooth ("Double", "in2", false, false);
+    auto record = [&] (std::initializer_list<juce::String> tracks, juce::int64 start)
+    {
+        const auto pass = ed.allocatePass();
+        ScopedCommand cmd (*doc, "Record");
+        for (auto& t : tracks)
+            ed.recordPass (t, { "Audio/x.wav", "h", 1, 96000 }, { { start, 0, 48000 } }, pass);
+        return pass;
+    };
+    const auto p1 = record ({ lead, dbl }, 0);
+    auto takeOf = [&] (const juce::String& track, int i) { return s.findTrack (track).getTakes()[(size_t) i]; };
+    expect (s.getPasses().size() == 1 && s.getPasses()[0].getNumber() == 1, "one pass entry, P1");
+    expect (takeOf (lead, 0).getColour() == Colours::accents[0] && takeOf (dbl, 0).getColour() == Colours::accents[0],
+            "lead and double of pass 1 share its colour");
+    expect (! takeOf (lead, 0).hasOwnColour() && takeOf (lead, 0).getPass().getId() == p1, "the colour lives on the pass");
+    record ({ lead }, 48000);
+    expect (takeOf (lead, 1).getColour() == Colours::accents[1] && takeOf (lead, 1).getPass().getNumber() == 2,
+            "on one track nothing changes: the next pass takes the next colour");
+    record ({ lead, dbl }, 96000);
+    expect (takeOf (dbl, 1).getColour() == Colours::accents[2] && takeOf (dbl, 1).getPass().getNumber() == 3,
+            "the double's second take is P3 (violet), matching the lead's third");
+
+    ed.setTakeColour (takeOf (dbl, 0).getId(), Colours::accents[3]);
+    expect (takeOf (lead, 0).getColour() == Colours::accents[3] && takeOf (dbl, 0).getColour() == Colours::accents[3],
+            "recolouring a lane recolours its pass on every track");
+    ed.setTakeColour (takeOf (lead, 0).getId(), Colours::accents[1], true);
+    expect (takeOf (lead, 0).getColour() == Colours::accents[1] && takeOf (dbl, 0).getColour() == Colours::accents[3],
+            "Alt: this lane only");
+    ed.setTakeColour (takeOf (dbl, 0).getId(), Colours::accents[2]);
+    expect (takeOf (lead, 0).getColour() == Colours::accents[2] && ! takeOf (lead, 0).hasOwnColour(),
+            "recolouring the pass again brings the Alt lane back in line");
+    doc->getUndoManager().undo();
+    expect (takeOf (lead, 0).getColour() == Colours::accents[1] && takeOf (dbl, 0).getColour() == Colours::accents[3], "undo");
+    const auto empty = ed.addTake (lead);
+    expect (Take (s.findById (empty)).hasOwnColour(), "a lane that was not recorded keeps its own colour");
+    expect (checkIntegrity (s).isEmpty(), "integrity clean: " + checkIntegrity (s).joinIntoString ("; "));
+
+    section ("Old songs get pass colours on opening (format 6 -> 7)");
+    auto old = SessionJson::write (doc->getTree(), "Campus test");
+    // Make it look like format 6: takes coloured per lane, no pass list.
+    auto parsed = juce::JSON::parse (old);
+    parsed.getDynamicObject()->setProperty ("formatVersion", 6);
+    parsed["song"].getDynamicObject()->removeProperty ("passes");
+    int i = 0;
+    for (auto& t : *parsed["song"]["tracks"].getArray())
+        if (auto* takes = t["takes"].getArray())
+            for (auto& tk : *takes)
+                if (tk["pass"].toString().isNotEmpty())
+                    tk.getDynamicObject()->setProperty ("color", Colours::accents[i++ % 4]);
+    auto r = SessionJson::read (juce::JSON::toString (parsed));
+    expect (r.result.wasOk() && r.fileVersion == 6, "format 6 song loads");
+    auto up = Song (r.song);
+    expect (up.getPasses().size() == 3, "three passes found");
+    auto l0 = up.findTrack (lead).getTakes()[0], d0 = up.findTrack (dbl).getTakes()[0];
+    expect (l0.getColour() == d0.getColour() && l0.getPass().getNumber() == d0.getPass().getNumber(),
+            "takes of one pass on two tracks now share a colour and number");
+    expect (Take (up.findById (empty)).hasOwnColour(), "the unrecorded lane kept its colour");
+}
+
 static void testComp()
 {
     section ("Takes and comps (Specs 1, 4, 8)");
@@ -1249,7 +1326,7 @@ static void testSongFolder()
     expect (folder.getFolder() == newFolder && loaded.doc->getSong().getName() == "Late Night v2", "document now belongs to the new folder");
 
     // A file from a newer Campus opens read-only and is never saved over.
-    auto newerText = session.loadFileAsString().replace ("\"formatVersion\": 6", "\"formatVersion\": 7");
+    auto newerText = session.loadFileAsString().replace ("\"formatVersion\": 7", "\"formatVersion\": 8");
     writeFileAtomically (session, newerText);
     auto newer = SongFolder (folderFile).load();
     expect (newer.result.wasOk() && newer.readOnly && newer.doc->isReadOnly(), "newer file opens read-only");
@@ -1362,6 +1439,7 @@ int main (int argc, char** argv)
     testAutomation();
     testPatterns();
     testPatternEditing();
+    testPassColours();
     testComp();
     testFreeTakes();
     testTimeAndClips();

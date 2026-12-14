@@ -9,7 +9,8 @@
 //                                  12 export panel, 13 Options > Plug-ins, 14 mixer with VST3 slots,
 //                                  15 Pitch tab (inline VPitch), 16 piano roll chord stamp and
 //                                  ghosts, 17 piano roll vocal ghosts folded to Used,
-//                                  18 clip gain line and clip FX marks, 19 clip FX strip
+//                                  18 clip gain line and clip FX marks, 19 clip FX strip,
+//                                  22 pass colours across two vocal tracks + Capture light
 //                                  opens the demo, saves a picture of the window, then quits
 //   Campus --no-audio              runs without the audio engine (silent; the playhead still moves)
 //   Campus --bounce out.wav [--seconds N] [--pattern] [song.campus]
@@ -481,6 +482,34 @@ private:
                 }
             main.resized();
             if (scene == 11) main.showBoothPanel();
+        }
+        else if (scene == 22)
+        {
+            // 22 (Spec 19): a double recorded in passes 1 and 3 with Hook Vox. Each pass has one
+            // colour and number ("P1", "P3") on both tracks. The Capture light is on.
+            auto& doc = s.getDocument();
+            SongEditor ed (doc);
+            auto song = doc.getSong();
+            Track hookVox;
+            for (auto& t : song.getTracks()) if (t.getName() == "Hook Vox") hookVox = t;
+            if (hookVox.isValid())
+            {
+                const auto dbl = ed.addVocalBooth ("Hook Double", "in2", false, false);
+                auto takes = hookVox.getTakes();
+                for (size_t i = 0; i < takes.size(); ++i)
+                {
+                    if (i == 1) continue;   // the punch pass was the lead only
+                    auto clip = takes[i].getClips().front();
+                    auto af = song.findAudioFile (clip.getSource());
+                    RecordedFile rf { af.getFile(), af.getHash(), af.getChannels(), af.getLength() };
+                    ed.recordPass (dbl, rf, { { clip.getStart(), clip.getOffset(), clip.getLength() } }, takes[i].getPassId());
+                }
+            }
+            for (auto& r : s.layoutRows())
+                if (r.track.getName() != "Hook Vox" && r.track.getName() != "Hook Double") s.trackHeights[r.track.getId()] = 40;
+            main.getBottomPanel().setPanelHeight (BottomPanel::minHeight);
+            s.view.showRange (bar * 3 + ticksPerQuarter * 2, bar * 9);
+            main.resized();
         }
         else if (scene == 18 || scene == 19)
         {

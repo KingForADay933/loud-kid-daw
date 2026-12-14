@@ -196,6 +196,7 @@ void Recorder::run()
     while (! threadShouldExit())
     {
         serviceWriter();
+        if (captureBuffer != nullptr) captureBuffer->service();
         wait (20);
     }
 }

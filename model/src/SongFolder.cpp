@@ -386,6 +386,18 @@ juce::File SongFolder::newTakeFile (const juce::String& trackName, int passNumbe
     return freeChild (getSubfolder ("Audio"), base, ".wav");
 }
 
+juce::File SongFolder::newCaptureFile (const juce::String& trackName) const
+{
+    // "<Track> C<n>.wav" (Spec 19), the first number not yet on disk.
+    auto audio = getSubfolder ("Audio");
+    auto f = audio.getChildFile (safeName (trackName) + " C1.wav");
+    for (int n = 2; f.exists(); ++n)
+        f = audio.getChildFile (safeName (trackName) + " C" + juce::String (n) + ".wav");
+    return f;
+}
+
+juce::String SongFolder::safeFileName (const juce::String& name) { return safeName (name); }
+
 juce::Result SongFolder::importCopy (const juce::File& source, juce::File& copyOut) const
 {
     auto audio = getSubfolder ("Audio");

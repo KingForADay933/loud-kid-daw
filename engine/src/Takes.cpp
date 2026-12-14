@@ -51,7 +51,7 @@ std::vector<TakeRange> computeTakeRanges (const PassResult& pass)
     return partial;
 }
 
-CommitResult commitPass (SongDocument& doc, const SongFolder& folder, const PassResult& pass)
+CommitResult commitPass (SongDocument& doc, const SongFolder& folder, const PassResult& pass, const juce::String& undoName)
 {
     CommitResult result;
     if (pass.deleted)
@@ -64,7 +64,7 @@ CommitResult commitPass (SongDocument& doc, const SongFolder& folder, const Pass
 
     const auto ranges = computeTakeRanges (pass);
     SongEditor editor (doc);
-    ScopedCommand cmd (doc, pass.discarded ? "Discard pass" : "Record");
+    ScopedCommand cmd (doc, undoName.isNotEmpty() ? undoName : pass.discarded ? juce::String ("Discard pass") : juce::String ("Record"));
     for (size_t i = 0; i < pass.tracks.size(); ++i)
     {
         const auto& t = pass.tracks[i];

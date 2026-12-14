@@ -15,7 +15,8 @@ namespace
 enum MenuIds
 {
     fileMenuBase = 100, editMenuBase = 200, viewMenuBase = 300, trackMenuBase = 400,
-    followPage = 900, followSmooth, addInstrument, addAudio, addVocal, addBus, addFxBus
+    followPage = 900, followSmooth, addInstrument, addAudio, addVocal, addBus, addFxBus,
+    captureLength1, captureLength5, captureLength15
 };
 
 juce::String withKey (Command c) { return bindingFor (c).keyText.upToFirstOccurrenceOf (",", false, false).upToFirstOccurrenceOf (" (", false, false); }
@@ -515,6 +516,110 @@ void MainComponent::finishMidiRecording()
     state.changed();
 }
 
+void MainComponent::updateCapture()
+{
+    // Spec 19: when play started (for MIDI capture), the keyboard history while an Instrument
+    // track is armed, and the "Capture on" light.
+    const bool playing = transport->isPlaying();
+    if (playing && ! wasPlaying) playStartMs = juce::Time::getMillisecondCounterHiRes();
+    wasPlaying = playing;
+    auto song = session.getDocument().getSong();
+    bool instrumentArmed = false;
+    for (auto& tr : song.getTracks())
+        instrumentArmed = instrumentArmed || (tr.isArmed() && tr.getType() == TrackType::instrument);
+    const bool keepMidi = instrumentArmed && transport->getCaptureEnabled();
+    if (keepMidi != midiHistoryOn)
+    {
+        midiHistoryOn = keepMidi;
+        transport->setMidiHistory (keepMidi, transport->getCaptureMinutes() * 60.0);
+    }
+    const bool on = transport->isCaptureOn() || keepMidi;
+    if (on != state.captureOn)
+    {
+        state.captureOn = on;
+        topBar.refresh();
+    }
+}
+
+void MainComponent::captureNow()
+{
+    auto& doc = session.getDocument();
+    auto song = doc.getSong();
+    auto& t = *transport;
+    auto say = [&] (const juce::String& s) { state.transientMessage = s; messageShownAt = 0; state.changed(); };
+    if (state.midiRecording || t.isPunchedIn())
+    {
+        say ("Already recording: this pass is being recorded, so there is nothing to capture.");
+        return;
+    }
+    Track instrument;
+    bool audioArmed = false;
+    for (auto& tr : song.getTracks())
+    {
+        if (! tr.isArmed()) continue;
+        if (tr.getType() == TrackType::instrument && ! instrument.isValid()) instrument = tr;
+        if (tr.getType() == TrackType::vocal || tr.getType() == TrackType::audio) audioArmed = true;
+    }
+    if (! audioArmed && ! instrument.isValid())
+    {
+        say ("Arm a track first: Capture keeps what armed tracks hear and what is played on an armed instrument.");
+        return;
+    }
+    if (! t.getCaptureEnabled())
+    {
+        say ("The capture buffer is off. Options > Keep a capture buffer while armed turns it on.");
+        return;
+    }
+
+    juce::StringArray said;
+    if (audioArmed)
+    {
+        const auto o = t.captureAudio (BrowserPanel::capturesFolder());
+        const auto secs = juce::String (o.seconds, o.seconds < 10.0 ? 1 : 0) + " s";
+        if (! o.ok) said.add (o.message);
+        else if (o.toTimeline)
+            said.add ("Captured " + secs + " since play started as " + juce::String (o.takes) + (o.takes == 1 ? " new take" : " new takes")
+                      + " where it was heard. Ctrl+Z takes it off.");
+        else
+        {
+            said.add ("Captured the last phrase (" + secs + ") to Captures in the browser: drag it onto the timeline.");
+            browser.refresh();
+        }
+    }
+    if (instrument.isValid())
+    {
+        const auto history = t.recentMidi();
+        patterns::CaptureMidiResult r;
+        const auto map = state.map();
+        if (t.isPlaying())
+        {
+            const bool patternMode = song.getPlayMode() == PlayMode::pattern;
+            juce::String patternId;
+            if (patternMode)
+            {
+                auto pattern = patternUi.patternFor (instrument);
+                if (! pattern.isValid())
+                {
+                    patternId = SongEditor (doc).addPattern (instrument.getId());
+                    patternUi.setCurrentPattern (instrument.getId(), patternId);
+                }
+                else patternId = pattern.getId();
+            }
+            r = patterns::capturePlayed (doc, instrument.getId(), patterns::playedSince (history, playStartMs), patternMode, patternId,
+                                         map.samplesToTicks (std::max<juce::int64> (0, state.playStartedAt)),
+                                         map.samplesToTicks (t.getPositionSamples()), patternUi.pianoRow);
+        }
+        else
+        {
+            r = patterns::capturePhrase (doc, instrument.getId(), patterns::lastPhrase (history), patternUi.pianoRow);
+        }
+        if (r.ok && r.patternId.isNotEmpty())
+            patternUi.setCurrentPattern (instrument.getId(), r.patternId);
+        said.add (r.message);
+    }
+    say (said.joinIntoString (" "));
+}
+
 void MainComponent::updateMidiTarget()
 {
     auto song = session.getDocument().getSong();
@@ -609,6 +714,7 @@ juce::String MainComponent::helpText() const
 void MainComponent::timerCallback()
 {
     updateMidiTarget();
+    updateCapture();
     midiTick();
     // Spec 18: writes automation passes and saves them when playback stops.
     state.getAutomation().tick();
@@ -1070,6 +1176,16 @@ void MainComponent::perform (Command c)
                     : "Automation stays put when you move, copy or delete clips.");
             break;
         }
+        case Command::capture: captureNow(); break;
+        case Command::toggleCaptureBuffer:
+        {
+            const bool on = ! transport->getCaptureEnabled();
+            transport->setCaptureSettings (on, transport->getCaptureMinutes());
+            updateCapture();
+            say (on ? "Capture buffer on: while a track is armed, Campus keeps the last " + juce::String (juce::roundToInt (transport->getCaptureMinutes())) + " minutes of it."
+                    : "Capture buffer off: nothing is kept until you press record.");
+            break;
+        }
         case Command::suspendAutomation:
         {
             const bool suspend = ! doc.getSong().isAutomationSuspended();
@@ -1343,6 +1459,17 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
             item (Command::togglePunch, true, (bool) doc.getTree().getChildWithName (NodeType::Punch)[P::enabled]);
             item (Command::discardPass, transport->isRecording());
             m.addSeparator();
+            item (Command::capture);
+            item (Command::toggleCaptureBuffer, true, transport->getCaptureEnabled());
+            {
+                juce::PopupMenu len;
+                const auto mins = transport->getCaptureMinutes();
+                len.addItem (captureLength1, "1 minute", true, juce::approximatelyEqual (mins, 1.0));
+                len.addItem (captureLength5, "5 minutes", true, juce::approximatelyEqual (mins, 5.0));
+                len.addItem (captureLength15, "15 minutes", true, juce::approximatelyEqual (mins, 15.0));
+                m.addSubMenu ("Capture buffer length", len, transport->getCaptureEnabled());
+            }
+            m.addSeparator();
             item (Command::toggleMetronome, true, transport->getMetronome());
             item (Command::suspendAutomation, true, doc.getSong().isAutomationSuspended());
             item (Command::audioSettings, onShowAudioSettings != nullptr);
@@ -1362,6 +1489,10 @@ void MainComponent::menuItemSelected (int id, int)
         case 99: juce::JUCEApplication::getInstance()->systemRequestedQuit(); break;
         case followPage: state.follow = FollowMode::page; break;
         case followSmooth: state.follow = FollowMode::smooth; break;
+        case captureLength1: case captureLength5: case captureLength15:
+            transport->setCaptureSettings (transport->getCaptureEnabled(), id == captureLength1 ? 1.0 : id == captureLength5 ? 5.0 : 15.0);
+            updateCapture();
+            break;
         case addInstrument: ed.addTrack (TrackType::instrument, "Instrument"); break;
         case addAudio: ed.addTrack (TrackType::audio, "Audio"); break;
         case addVocal: topBar.onAddVocalBooth(); break;

@@ -2,6 +2,7 @@
 #include "BrowserPanel.h"
 #include "PluginHost.h"
 #include "StarterKit.h"
+#include <SongFolder.h>
 
 namespace campus
 {
@@ -10,6 +11,11 @@ BrowserPanel::BrowserPanel (TimelineState& s) : state (s)
     getProperties().set ("help", "Sound browser: drag a starter kit sound onto a step grid row, or a pattern or audio onto the timeline. F8 folds it.");
     openGroups = { "Kicks", "Snares", "808s" };
     rebuild();
+}
+
+juce::File BrowserPanel::capturesFolder()
+{
+    return SongFolder::defaultSongsDirectory().getSiblingFile ("Captures");
 }
 
 void BrowserPanel::rebuild()
@@ -47,6 +53,20 @@ void BrowserPanel::rebuild()
         items.push_back ({ Item::audio, juce::File::createFileWithoutCheckingPath (a.getFile()).getFileNameWithoutExtension(),
                            formatTime (a.getLength(), song.getSampleRate()), a.getId(), {}, Pal::muted() });
     items.push_back ({ Item::action, "Import audio...", "", {}, {}, {} });
+
+    // Spec 19: what Capture kept while stopped, newest first (the full browser is Spec 20).
+    items.push_back ({ Item::heading, "Captures", "", {}, {}, {} });
+    auto captures = capturesFolder().findChildFiles (juce::File::findFiles, false, "*.wav");
+    std::sort (captures.begin(), captures.end(), [] (const juce::File& a, const juce::File& b)
+               { return a.getLastModificationTime() > b.getLastModificationTime(); });
+    if (captures.isEmpty())
+        items.push_back ({ Item::note, "Ctrl+Shift+C while stopped", "", {}, {}, {} });
+    for (int i = 0; i < juce::jmin (12, captures.size()); ++i)
+    {
+        const auto& f = captures.getReference (i);
+        items.push_back ({ Item::capture, f.getFileNameWithoutExtension(), f.getLastModificationTime().formatted ("%H:%M"),
+                           f.getFullPathName(), {}, Pal::pink() });
+    }
 
     items.push_back ({ Item::heading, "Plug-ins", "", {}, {}, {} });
     for (auto* name : { "VStrip", "Assembly", "Honor Roll", "Talent Show" })
@@ -96,7 +116,7 @@ void BrowserPanel::paint (juce::Graphics& g)
         else
         {
             const bool interactive = it.kind == Item::pattern || it.kind == Item::audio || it.kind == Item::action
-                                  || it.kind == Item::kitGroup || it.kind == Item::kitSound;
+                                  || it.kind == Item::kitGroup || it.kind == Item::kitSound || it.kind == Item::capture;
             bool current = false;
             for (auto& [track, src] : state.currentSource)
                 if (src == it.id && it.id.isNotEmpty()) current = true;
@@ -123,7 +143,7 @@ void BrowserPanel::paint (juce::Graphics& g)
                 g.fillEllipse (text.removeFromLeft (6).withSizeKeepingCentre (6, 6).toFloat());
                 text.removeFromLeft (6);
             }
-            if (it.kind == Item::pattern || it.kind == Item::audio)
+            if (it.kind == Item::pattern || it.kind == Item::audio || it.kind == Item::capture)
             {
                 g.setColour (it.colour);
                 g.fillRoundedRectangle (text.removeFromLeft (8).withSizeKeepingCentre (8, 8).toFloat(), 2.0f);
@@ -191,6 +211,12 @@ void BrowserPanel::mouseDown (const juce::MouseEvent& e)
         refresh();
         return;
     }
+    if (it.kind == Item::capture)
+    {
+        state.transientMessage = "Drag " + it.text + " onto the timeline: it is copied into the song like an import.";
+        state.changed();
+        return;
+    }
     if (it.kind == Item::kitSound)
     {
         state.transientMessage = "Drag " + it.id + " onto a step grid row to give that row this sound, or below the rows to add a row.";
@@ -218,7 +244,7 @@ void BrowserPanel::mouseDrag (const juce::MouseEvent& e)
     const int i = itemAt (e.getMouseDownY());
     if (i < 0) return;
     auto& it = items[(size_t) i];
-    if (it.kind != Item::pattern && it.kind != Item::audio && it.kind != Item::kitSound) return;
+    if (it.kind != Item::pattern && it.kind != Item::audio && it.kind != Item::kitSound && it.kind != Item::capture) return;
     if (auto* dnd = juce::DragAndDropContainer::findParentDragContainerFor (this))
     {
         dragStarted = true;
@@ -231,7 +257,7 @@ void BrowserPanel::mouseDrag (const juce::MouseEvent& e)
             g.setFont (lkc::Fonts::body (11.0f, true));
             g.drawText (it.text, 6, 0, 110, 22, juce::Justification::centredLeft, true);
         }
-        dnd->startDragging ((it.kind == Item::kitSound ? "kit:" : "source:") + it.id, this, juce::ScaledImage (img));
+        dnd->startDragging ((it.kind == Item::kitSound ? "kit:" : it.kind == Item::capture ? "file:" : "source:") + it.id, this, juce::ScaledImage (img));
     }
 }
 } // namespace campus

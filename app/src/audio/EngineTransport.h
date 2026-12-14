@@ -6,6 +6,7 @@
 #include "Transport.h"
 #include "DeviceHost.h"
 #include "MixerAudio.h"
+#include <deque>
 
 namespace campus
 {
@@ -54,6 +55,16 @@ public:
         engine.setAutomationOverride (laneId, active, value, glideSamples);
     }
     void releaseAutomationOverrides() override { engine.releaseAllAutomationOverrides(); }
+
+    // Capture (Spec 19)
+    CaptureOutcome captureAudio (const juce::File& capturesFolder) override;
+    bool isCaptureOn() const override { return engine.isCaptureOn(); }
+    /** Saved per user in Campus.settings, not in the song. */
+    void setCaptureSettings (bool enabled, double minutes) override;
+    bool getCaptureEnabled() const override { return engine.getCaptureEnabled(); }
+    double getCaptureMinutes() const override { return engine.getCaptureMinutes(); }
+    void setMidiHistory (bool on, double keepSeconds) override;
+    std::vector<TimedMidi> recentMidi() const override;
 
     // MIDI keyboard (Spec 16)
     void setLiveMidiTarget (const juce::String& trackId, int noteChannel) override;
@@ -107,8 +118,11 @@ private:
     // MIDI keyboard: the MIDI thread reads these.
     std::atomic<int> liveChannel { 0 };
     std::atomic<bool> capturing { false };
-    juce::CriticalSection captureLock;
+    mutable juce::CriticalSection captureLock;
     std::vector<TimedMidi> captured;
+    std::atomic<bool> keepHistory { false };
+    double historySeconds = 300.0;
+    std::deque<TimedMidi> history;     // Spec 19: the keyboard while an Instrument track is armed
     juce::String liveTrack;
     juce::uint32 midiCheckedAt = 0;
     juce::StringArray midiInputNames;

@@ -7,6 +7,7 @@
 #include "MixerPanel.h"
 #include "Keymap.h"
 #include "MidiRecord.h"
+#include "MidiCapture.h"
 #include "SongSession.h"
 #include "StubTransport.h"
 #include "TimelinePanel.h"
@@ -113,6 +114,11 @@ private:
     /** Where the keyboard plays: the armed instrument track, else the grid's track. */
     void updateMidiTarget();
     void stepCompTake (int dir);
+    // Capture (Spec 19)
+    void captureNow();
+    void updateCapture();
+    double playStartMs = 0.0;
+    bool wasPlaying = false, midiHistoryOn = false;
 
     SongSession session;
     std::unique_ptr<Transport> transport;

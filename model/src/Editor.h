@@ -300,7 +300,10 @@ public:
     /** Empty name = back to the default "T<n>". */
     void renameTake (const juce::String& takeId, const juce::String& name);
     void rateTake (const juce::String& takeId, int rating); // 0 = unrated, 1 to 5
-    void setTakeColour (const juce::String& takeId, const juce::String& colour);
+    /** Spec 19: recolours the take's pass on every track that has it (and drops any lane's own
+        colour in that pass). `thisLaneOnly` (Alt while picking) gives just this lane its own colour.
+        A lane that was not recorded has no pass, so it is always recoloured on its own. */
+    void setTakeColour (const juce::String& takeId, const juce::String& colour, bool thisLaneOnly = false);
     /** Removes the take; its comp ranges become silence. The audio file is never touched. */
     void deleteTake (const juce::String& takeId);
     /** An empty take lane on a Vocal track (newest, so it shows on top). Returns its id. */
@@ -329,6 +332,8 @@ private:
     juce::ValueTree copyPattern (const juce::ValueTree& pattern, const juce::String& newTrackId, juce::UndoManager*);
     void writeComp (juce::ValueTree track, const std::vector<CompSegment>&, juce::UndoManager*);
     juce::ValueTree newTakeLane (juce::ValueTree track, juce::UndoManager*);
+    /** The song's entry for a pass, made (next number, next colour) if it has none yet (Spec 19). */
+    juce::ValueTree ensurePass (const juce::String& passId, juce::UndoManager*);
     /** Where the comp plays this take inside [start, end), in samples. */
     std::vector<std::pair<juce::int64, juce::int64>> heardRanges (const juce::ValueTree& take, juce::int64 start, juce::int64 end) const;
     void toTimeLock (juce::ValueTree clip, juce::UndoManager*);

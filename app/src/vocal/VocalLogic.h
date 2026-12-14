@@ -21,6 +21,9 @@ RatingFilter nextFilter (RatingFilter);
 int takeNumber (const Track&, const juce::String& takeId);
 /** Its own name, or "T<number>". */
 juce::String takeName (const Track&, const Take&);
+/** "P4": the take's pass number, the same on every track it recorded on (Spec 19); empty for a lane
+    that was not recorded. */
+juce::String passLabel (const Take&);
 
 /** Take lanes top to bottom: newest first (Spec 8), filtered by rating. A take that plays in the
     comp is always shown, so the comp never points at a hidden lane. */

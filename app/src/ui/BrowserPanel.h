@@ -25,11 +25,13 @@ public:
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
 
     std::function<void()> onImportAudio;
+    /** Documents/Loud Kid Audio/Campus/Captures: what Capture keeps while stopped (Spec 19). */
+    static juce::File capturesFolder();
 
 private:
     struct Item
     {
-        enum Kind { heading, pattern, audio, plugin, note, action, kitGroup, kitSound } kind;
+        enum Kind { heading, pattern, audio, plugin, note, action, kitGroup, kitSound, capture } kind;
         juce::String text, detail, id, trackId;
         juce::Colour colour;
     };

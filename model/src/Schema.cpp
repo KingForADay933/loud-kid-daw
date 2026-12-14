@@ -34,6 +34,9 @@ std::map<juce::String, std::vector<Field>> buildTable()
         { P::patternLink, K::boolean },
         { P::playMode, K::string },
         { P::passCount, K::integer },
+        // format 7 (Spec 19): one entry per pass that made takes; a take's colour comes from here
+        // unless the take was recoloured on its own (Alt).
+        { P::passes, K::list, N::Pass },
         { P::audioPool, K::list, N::AudioFile },
         { P::patterns, K::list, N::Pattern },
         { P::tracks, K::list, N::Track },
@@ -49,6 +52,8 @@ std::map<juce::String, std::vector<Field>> buildTable()
     t[N::Loop.toString()] = { { P::enabled, K::boolean }, { P::start, K::integer }, { P::end, K::integer } };
     t[N::Punch.toString()] = t[N::Loop.toString()]; // format 2: punch markers (Spec 8), ticks
     t[N::Marker.toString()] = { { P::id, K::string }, { P::number, K::integer }, { P::name, K::string }, { P::tick, K::integer } };
+
+    t[N::Pass.toString()] = { { P::id, K::string }, { P::number, K::integer }, { P::color, K::string } };
 
     t[N::AudioFile.toString()] = {
         { P::id, K::string }, { P::file, K::string }, { P::hash, K::string },
