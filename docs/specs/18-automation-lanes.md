@@ -103,3 +103,26 @@ Numbers run on from Spec 17.
 - [ ] **38. No automation inside patterns.** Default: automation lives on tracks only in Phase 2, not per pattern.
 - [x] **Automation clips, curve dot, shapes and LFO, Keep last move.** Adopted from the behavior study (owner, 11 Dec 2026).
 - [ ] **Keep last move key.** Default: Ctrl+Alt+K. To check it is free in the owner's Pro Tools layout.
+
+## As built (PR for Spec 18, 14 Dec 2026)
+
+- **Format 6** (5 -> 6 is a no-op): each track has `automation` (lanes: `param`, `insert`, `mode`, `points`, `clips`); clips have `start`, `length`, `link`, `points`, `lfo`. The song saves `automationFollowsEdits` and `automationSuspended`.
+- **Model**: `model/src/Automation.*` (`campus::autom`) holds ranges, shapes, reading, editing, thinning and pass writing. A written pass steps in from the old line and back out to it, one tick each side. Editor commands are `addAutoLane` … `makeAutoClipUnique`. Removing an insert, an instrument or a send drops its lanes.
+- **Engine**: lanes play only in Song mode and when not suspended. Built-in inserts and fader, pan and sends update every 32 samples. Mute and bypass switch at block start. VST3 parameters and Talent Show get one value per block. Overrides glide (Touch release).
+- **App**:
+  - `automation/AutomationWriter.*` handles Read, Touch, Latch and Write, plus Keep last move.
+  - `timeline/AutomationEdits.*` makes automation follow edits.
+  - `ui/LaneCanvasAuto.cpp` draws and edits lanes.
+  - Track headers get the A button and lane headers. Bus and Master rows sit at the bottom.
+  - The mixer strip has a mode chip and lane dots, and its controls write through the writer.
+  - The top bar has an Auto (Suspend) chip.
+- **Keys**: Ctrl+Alt+A (show the last touched control's lane) and Ctrl+Alt+K (Keep last move). The Edit menu has "Automation follows edits". Options has "Suspend automation".
+- **Tests**:
+  - Model `testAutomation`.
+  - Engine `testAutomation`.
+  - `app/tests/AutomationTests.cpp` covers the writing modes, undo, Keep last move, Suspend and follows edits.
+  - Screenshot scenes 20 (lanes) and 21 (mixer).
+- **Not done**:
+  - The parameter picker is a menu with no search box.
+  - Automation is not delay-compensated.
+  - VST3 changes have no sample offsets inside a block, because JUCE's hosting gives none.

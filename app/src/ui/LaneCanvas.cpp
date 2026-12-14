@@ -124,7 +124,7 @@ LaneCanvas::Hit LaneCanvas::hitTestClip (juce::Point<float> p) const
     Hit h;
     auto rs = rows();
     const int ri = rowIndexAtY (rs, p.y);
-    if (ri < 0 || rs[(size_t) ri].isGroup) return h;
+    if (ri < 0 || rs[(size_t) ri].noClips()) return h;
     h.row = ri;
     const auto slots = slotsOf (rs);
     const int si = slotIndexAtY (slots, p.y);
@@ -271,6 +271,9 @@ void LaneCanvas::paint (juce::Graphics& g)
             drawClip (g, c, rs[(size_t) slot.row], slotRect (rs, slot, pv.start, pv.end), &pv, drag == Drag::copy,
                       slot.take ? &take : nullptr);
         }
+
+    // Automation lanes under each track, and the bus/master rows (Spec 18)
+    drawAutoLanes (g);
 
     // The Ctrl-drag range, over the clips so it reads on them
     if (! state.range.isEmpty())
@@ -586,6 +589,7 @@ void LaneCanvas::updateCursorAndHelp (juce::Point<float> p, const juce::Modifier
         newCursor = juce::MouseCursor::IBeamCursor;
         help = "Ctrl-drag: select a time range across tracks (works in every tool). Ctrl+E splits it, L loops it, Delete clears it.";
     }
+    else if (autoHover (p, mods, newCursor, help)) {}
     else if (gainHover (p, mods, newCursor, help)) {}
     else if (compHover (p, newCursor, help)) {}
     else if (hit.isValid())
@@ -716,6 +720,8 @@ void LaneCanvas::mouseDown (const juce::MouseEvent& e)
     auto& doc = state.getDocument();
 
     if (e.mods.isMiddleButtonDown()) { drag = Drag::pan; state.followPaused = true; return; }
+    if (autoMouseDown (e)) return;
+    if (state.autoSel.laneId.isNotEmpty()) { state.autoSel = {}; repaint(); }
     if (gainMouseDown (e)) return;
     if (compMouseDown (e)) return;
 
@@ -726,7 +732,7 @@ void LaneCanvas::mouseDown (const juce::MouseEvent& e)
     {
         if (e.mods.isCtrlDown()) { drag = Drag::zoomBox; dragRect = {}; return; }
         // Right-click on a Vocal track's comp lane: its menu (clip FX on a comp range, Spec 17).
-        if (! hit.isValid() && downRow >= 0 && ! rs[(size_t) downRow].isGroup
+        if (! hit.isValid() && downRow >= 0 && ! rs[(size_t) downRow].noClips()
             && rs[(size_t) downRow].track.getType() == TrackType::vocal
             && (int) e.position.y + state.verticalScroll < rs[(size_t) downRow].y + rs[(size_t) downRow].mainHeight)
         {
@@ -860,7 +866,7 @@ void LaneCanvas::mouseDown (const juce::MouseEvent& e)
     switch (action)
     {
         case ClipAction::move:
-            if (row != nullptr && ! row->isGroup)
+            if (row != nullptr && ! row->noClips())
             {
                 const auto t = e.mods.isAltDown() ? downTick : SnapSetting::floorTo (downTick, state.gridTicks());
                 const auto id = placeOnEmpty (*row, juce::jmax<juce::int64> (0, t));
@@ -878,7 +884,7 @@ void LaneCanvas::mouseDown (const juce::MouseEvent& e)
             }
             return;
         case ClipAction::paint:
-            if (row == nullptr || row->isGroup) return;
+            if (row == nullptr || row->noClips()) return;
             paintSource = state.sourceForTrack (row->track);
             if (paintSource.isEmpty() && row->track.getType() == TrackType::instrument)
                 paintSource = SongEditor (doc).addPattern (row->track.getId());
@@ -1070,6 +1076,7 @@ void LaneCanvas::mouseDrag (const juce::MouseEvent& e)
     const auto delta = e.position - lastPos;
     lastPos = e.position;
     if (e.getDistanceFromDragStart() > 2) dragMoved = true;
+    if (autoMouseDrag (e)) return;
     if (gainMouseDrag (e)) return;
     if (compMouseDrag (e)) return;
     const auto map = state.map();
@@ -1137,7 +1144,7 @@ void LaneCanvas::mouseDrag (const juce::MouseEvent& e)
             const int a = juce::jmin (downRow < 0 ? nowRow : downRow, nowRow < 0 ? downRow : nowRow);
             const int b = juce::jmax (downRow, nowRow);
             for (int i = juce::jmax (0, a); i <= b && i < (int) rs.size(); ++i)
-                if (! rs[(size_t) i].isGroup) state.range.trackIds.add (rs[(size_t) i].track.getId());
+                if (! rs[(size_t) i].noClips()) state.range.trackIds.add (rs[(size_t) i].track.getId());
             break;
         }
         case Drag::box:
@@ -1168,6 +1175,7 @@ void LaneCanvas::mouseDrag (const juce::MouseEvent& e)
 
 void LaneCanvas::mouseUp (const juce::MouseEvent& e)
 {
+    if (autoMouseUp (e)) return;
     if (gainMouseUp (e)) return;
     if (compMouseUp (e)) return;
     auto& edits = state.getEdits();
@@ -1247,12 +1255,13 @@ void LaneCanvas::mouseUp (const juce::MouseEvent& e)
 
 void LaneCanvas::mouseDoubleClick (const juce::MouseEvent& e)
 {
+    if (autoDoubleClick (e)) return;
     if (gainDoubleClick (e)) return;
     auto hit = hitTestClip (e.position);
     if (e.mods.isAltDown() && onOpenPitch)
     {
         const auto all = rows();
-        if (auto* r = state.rowAt (all, e.y + state.verticalScroll); r != nullptr && ! r->isGroup)
+        if (auto* r = state.rowAt (all, e.y + state.verticalScroll); r != nullptr && ! r->noClips())
         {
             if (r->track.getType() == TrackType::vocal)
             {
@@ -1332,7 +1341,7 @@ void LaneCanvas::itemDropped (const SourceDetails& d)
 {
     auto rs = rows();
     const auto src = d.description.toString().fromFirstOccurrenceOf ("source:", false, false);
-    if (dropRow >= 0 && dropRow < (int) rs.size() && ! rs[(size_t) dropRow].isGroup)
+    if (dropRow >= 0 && dropRow < (int) rs.size() && ! rs[(size_t) dropRow].noClips())
     {
         auto& r = rs[(size_t) dropRow];
         auto id = state.getEdits().placeClip (r.laneId, src, juce::jmax<juce::int64> (0, dropTick));
@@ -1364,7 +1373,7 @@ void LaneCanvas::filesDropped (const juce::StringArray& files, int x, int y)
     auto rs = rows();
     const int ri = rowIndexAtY (rs, (float) y);
     juce::String lane;
-    if (ri >= 0 && ! rs[(size_t) ri].isGroup && rs[(size_t) ri].track.getType() != TrackType::instrument)
+    if (ri >= 0 && ! rs[(size_t) ri].noClips() && rs[(size_t) ri].track.getType() != TrackType::instrument)
         lane = rs[(size_t) ri].laneId;
     if (onFilesDropped)
         onFilesDropped (files, lane, SnapSetting::floorTo (tickAt ((float) x), state.gridTicks()));

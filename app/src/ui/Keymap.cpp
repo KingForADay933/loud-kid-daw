@@ -78,6 +78,11 @@ std::vector<KeyBinding> makeKeymap()
         { Command::toggleGainLine,   "Clip gain line",           "Ctrl+Shift+Minus", "Pro Tools", { key ('-', ctrl | shift), key ('_', ctrl | shift) } },
         { Command::clipGainUp,       "Clip gain up 1 dB",        "Ctrl+Shift+Up",    "Pro Tools", { key (K::upKey, ctrl | shift) } },
         { Command::clipGainDown,     "Clip gain down 1 dB",      "Ctrl+Shift+Down",  "Pro Tools", { key (K::downKey, ctrl | shift) } },
+        // Spec 18
+        { Command::showAutomationLane, "Show automation of last touched control", "Ctrl+Alt+A", "Campus", { key ('A', ctrl | alt) } },
+        { Command::keepLastMove,     "Keep last move",           "Ctrl+Alt+K",       "Campus", { key ('K', ctrl | alt) } },
+        { Command::toggleAutomationFollowsEdits, "Automation follows edits", "",     "Pro Tools", {} },
+        { Command::suspendAutomation, "Suspend automation",      "",                 "Campus", {} },
     };
 }
 

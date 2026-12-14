@@ -80,6 +80,15 @@ public:
     std::function<void (const juce::String& trackId)> onInstrumentChanged;
     void showOutputMenu (const juce::String& trackId);
     void showStripMenu (const juce::String& trackId);
+    // Automation (Spec 18): right-click items on a control, and the strip's mode chip.
+    void addAutomationItems (juce::PopupMenu&, const ParamRef&);
+    bool handleAutomationItem (int choice, const ParamRef&);
+    void showAutomationMenu (const ParamRef&);
+    void showTrackModeMenu (const juce::String& trackId, juce::Rectangle<int> screenArea);
+    void releaseHeldParams();
+    std::set<juce::String> heldParams;
+    std::vector<ParamRef> heldRefs;
+    bool pluginGesture = false;
     void showSendMenu (const juce::String& trackId, const juce::String& sendId);
 
     // ---- plug-in windows (click-away, pin, keys; see PluginWindowLogic.h) -------------------

@@ -540,9 +540,18 @@ Points thin (const std::vector<std::pair<double, double>>& pass, double tol, boo
 void writePass (Points& p, double from, double to, const std::vector<std::pair<double, double>>& pass, const Range& r)
 {
     if (pass.empty() || to < from) return;
-    eraseInside (p, from, to, true);
-    for (auto& pt : thin (pass, r.tolerance(), r.isToggle()))
+    // Punch in and out of what was there (Spec 18): the old line runs up to the pass and carries
+    // on after it, with a one-tick step at each end.
+    const bool toggle = r.isToggle();
+    const bool had = ! p.empty();
+    const double before = had ? valueAt (p, from, toggle) : 0.0;
+    const double after = had ? valueAt (p, to, toggle) : 0.0;
+    const Shape edge = toggle ? Shape::hold : Shape::linear;
+    eraseInside (p, from - 1.0, to + 1.0, true);
+    if (had && from >= 1.0) put (p, from - 1.0, r.round (before), edge);
+    for (auto& pt : thin (pass, r.tolerance(), toggle))
         put (p, pt.tick, r.round (pt.value), pt.shape);
+    if (had) put (p, to + 1.0, r.round (after), edge);
 }
 
 Points extract (const Points& p, double from, double to, bool toggle)

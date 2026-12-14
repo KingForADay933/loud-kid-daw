@@ -163,6 +163,45 @@ private:
     juce::String gainRangeTrack;
     std::map<juce::String, gain::Line> rangeOriginals; // clip id -> its line when a range drag began
 
+    // Automation lanes (Spec 18): LaneCanvasAuto.cpp
+    struct AutoHit
+    {
+        int row = -1;
+        juce::String laneId;
+        ParamRef ref;
+        juce::Rectangle<float> area;      // the lane, in component coordinates
+        bool isValid() const { return laneId.isNotEmpty(); }
+    };
+    AutoHit autoHitAt (juce::Point<float>) const;
+    AutoHit autoHitForLane (const juce::String& laneId) const;
+    float autoY (const AutoHit&, double norm) const;
+    double autoNormAt (const AutoHit&, float y) const;
+    /** The points a gesture edits: the lane's, or (inside an automation clip) the clip's shape. */
+    struct AutoTarget { juce::String clipId; double offset = 0; autom::Points points; };
+    AutoTarget autoTargetAt (const AutoHit&, double tick) const;
+    void writeAutoTarget (const AutoHit&, const AutoTarget&, const juce::String& what);
+    void drawAutoLanes (juce::Graphics&);
+    void drawAutoLane (juce::Graphics&, const AutoHit&);
+    bool autoHover (juce::Point<float>, const juce::ModifierKeys&, juce::MouseCursor&, juce::String& help);
+    bool autoMouseDown (const juce::MouseEvent&);
+    bool autoMouseDrag (const juce::MouseEvent&);
+    bool autoMouseUp (const juce::MouseEvent&);
+    bool autoDoubleClick (const juce::MouseEvent&);
+    void showAutoRangeMenu (const AutoHit&);
+    void showAutoSegmentMenu (const AutoHit&, const AutoTarget&, int segment);
+    void showAutoClipMenu (const AutoHit&, const juce::String& clipId);
+    void showAutoLaneMenu (const AutoHit&);
+    enum class AutoDrag { none, point, line, curve, range, rangeMove, clipMove, clipCopy, freehand, newPoint };
+    AutoDrag autoDrag = AutoDrag::none;
+    AutoHit autoEdit;
+    AutoTarget autoAtDown;
+    int autoIndex = -1;
+    double autoNormAtDown = 0, autoCurveAtDown = 0;
+    juce::int64 autoClipStartAtDown = 0;
+    std::map<juce::int64, double> freehand;
+    juce::String autoHoverText;
+    juce::Point<float> autoHoverPos;
+
     TimelineState& state;
     WaveformCache& waveforms;
 

@@ -262,8 +262,24 @@ juce::MemoryBlock Vst3Insert::getState() const
     return mb;
 }
 
-void Vst3Insert::audioProcessorParameterChangeGestureEnd (juce::AudioProcessor*, int)
+void Vst3Insert::touched (int parameterIndex, double value, int phase)
 {
+    // Only the user's own moves (the message thread); the engine's automation sets values on the
+    // audio thread without notifying listeners.
+    if (onParamTouched == nullptr || ! juce::MessageManager::existsAndIsCurrentThread()) return;
+    const auto& params = instance->getParameters();
+    if (! juce::isPositiveAndBelow (parameterIndex, params.size())) return;
+    auto* p = params[parameterIndex];
+    if (! p->isAutomatable()) return;
+    onParamTouched (automationIdOf (p), value < 0 ? (double) p->getValue() : value, phase);
+}
+
+void Vst3Insert::audioProcessorParameterChanged (juce::AudioProcessor*, int index, float value) { touched (index, value, 1); }
+void Vst3Insert::audioProcessorParameterChangeGestureBegin (juce::AudioProcessor*, int index) { touched (index, -1.0, 0); }
+
+void Vst3Insert::audioProcessorParameterChangeGestureEnd (juce::AudioProcessor*, int index)
+{
+    touched (index, -1.0, 2);
     juce::MessageManager::callAsync ([a = alive, this] { if (a->load() && onEdited) onEdited(); });
 }
 

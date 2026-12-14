@@ -61,13 +61,18 @@ public:
     /** Message thread: the user finished a change in the plug-in's window, so its state should
         be written to the song. */
     std::function<void()> onEdited;
+    /** Message thread: the user grabbed (0), moved (1) or let go of (2) a parameter in the
+        plug-in's own window, for writing automation (Spec 18). */
+    std::function<void (const juce::String& paramId, double value, int phase)> onParamTouched;
 
     /** Every live VST3, for the slow-plug-in hint. Message thread. */
     static std::vector<std::shared_ptr<Vst3Insert>> live();
 
 private:
     juce::Optional<PositionInfo> getPosition() const override;
-    void audioProcessorParameterChanged (juce::AudioProcessor*, int, float) override {}
+    void audioProcessorParameterChanged (juce::AudioProcessor*, int, float) override;
+    void audioProcessorParameterChangeGestureBegin (juce::AudioProcessor*, int) override;
+    void touched (int parameterIndex, double value, int phase);
     void audioProcessorChanged (juce::AudioProcessor*, const ChangeDetails&) override {}
     void audioProcessorParameterChangeGestureEnd (juce::AudioProcessor*, int) override;
     bool chooseLayout();

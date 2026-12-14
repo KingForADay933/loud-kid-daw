@@ -529,6 +529,62 @@ private:
             if (scene == 19 && guitarClip.isNotEmpty())
                 shotComponent = std::make_unique<ClipFxStrip> (main.getMixer(), guitarClip);
         }
+        else if (scene == 20 || scene == 21)
+        {
+            // Spec 18. 20: automation lanes: the guitar loop's fader (a fade-in, a dip and a smooth
+            // swell, Touch), Hook Vox's pan as a linked automation clip pair repeating as a triangle LFO,
+            // and the master row's fader. 21: the mixer showing the mode chips and lane dots.
+            auto& doc = s.getDocument();
+            SongEditor ed (doc);
+            auto find = [&] (const char* name) { for (auto& t : doc.getSong().getTracks()) if (t.getName() == name) return t.getId(); return juce::String(); };
+            const auto gtr = find ("Guitar loop"), hook = find ("Hook Vox");
+            juce::String master;
+            for (auto& t : doc.getSong().getTracks()) if (t.getType() == TrackType::master) master = t.getId();
+            for (auto& r : rows)
+            {
+                s.trackHeights[r.track.getId()] = 46;
+                s.foldedTakes.insert (r.track.getId());   // room for the lanes
+            }
+            if (gtr.isNotEmpty())
+            {
+                autom::Points pts { { 0.0, -40.0 }, { (double) bar * 2, -3.0 }, { (double) bar * 5, -3.0, 0.0, autom::Shape::linear },
+                                    { (double) bar * 5 + ticksPerQuarter * 2, -14.0 }, { (double) bar * 6, -14.0, 0.55 }, { (double) bar * 8, 0.0 } };
+                const auto lane = ed.addAutoLane (gtr, autom::ParamId::fader, {}, pts);
+                ed.setAutoMode (lane, autom::Mode::touch);
+                ed.addAutoLane (gtr, autom::ParamId::mute, {}, { { 0.0, 0.0, 0.0, autom::Shape::hold }, { (double) bar * 9, 1.0, 0.0, autom::Shape::hold }, { (double) bar * 9 + ticksPerQuarter * 2, 0.0, 0.0, autom::Shape::hold } });
+                s.shownAutomation.insert (gtr);
+            }
+            if (hook.isNotEmpty())
+            {
+                const auto lane = ed.addAutoLane (hook, autom::ParamId::pan, {}, { { 0.0, 0.0 } });
+                const auto c1 = ed.addAutoClip (lane, bar * 4, bar * 2, { { 0.0, -0.5 }, { (double) bar, 0.5 }, { (double) bar * 2, -0.5 } });
+                autom::Lfo lfo;
+                lfo.on = true;
+                lfo.wave = autom::Wave::triangle;
+                lfo.rateTicks = ticksPerQuarter;
+                lfo.depth = 0.5;
+                ed.setAutoClipLfo (c1, lfo);
+                ed.duplicateAutoClip (c1, bar * 7);
+                s.shownAutomation.insert (hook);
+                s.selectedTracks = { hook };
+            }
+            if (master.isNotEmpty())
+            {
+                ed.addAutoLane (master, autom::ParamId::fader, {}, { { 0.0, 0.0 }, { (double) bar * 9, 0.0 }, { (double) bar * 10, -60.0 } });
+                s.shownAutomation.insert (master);
+            }
+            s.view.showRange (0, bar * 11);
+            s.setPlayheadTick (bar * 5 + ticksPerQuarter * 3);
+            main.getBottomPanel().setPanelHeight (BottomPanel::minHeight);
+            if (scene == 21)
+            {
+                main.getMixer().setDemoMeters (true);
+                main.setMixerOpen (true, false);
+                main.getMixer().selectStrip (gtr);
+            }
+            main.resized();
+            s.changed();
+        }
         else if (scene == 15)
         {
             // The Pitch tab (Spec 14) on Hook Vox's comp, a few notes tuned and one selected.

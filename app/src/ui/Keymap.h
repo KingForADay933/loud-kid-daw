@@ -29,6 +29,8 @@ enum class Command
     showPitch,
     // clip gain (Spec 17)
     toggleGainLine, clipGainUp, clipGainDown,
+    // automation (Spec 18)
+    showAutomationLane, keepLastMove, toggleAutomationFollowsEdits, suspendAutomation,
 };
 
 struct KeyBinding

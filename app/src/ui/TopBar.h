@@ -36,7 +36,7 @@ private:
                patternButton { "Pattern" }, songButton { "Song" }, tempoButton { "140" }, keyButton { "C major" },
                stayButton { "Stay" }, snapButton { "Snap" },
                rollButton { "Roll 2|1" }, punchButton { "Punch", lkc::T().pedal[1] }, loopRecButton { "Loop rec", lkc::T().pedal[1] },
-               clickButton { "Click" }, midiButton { "MIDI" }, mixerButton { "Mixer" }, boothButton { "Add vocal booth", lkc::T().pedal[1] };
+               clickButton { "Click" }, autoButton { "Auto" }, midiButton { "MIDI" }, mixerButton { "Mixer" }, boothButton { "Add vocal booth", lkc::T().pedal[1] };
     juce::Rectangle<int> lcdArea, statusArea;
     std::unique_ptr<juce::TextEditor> tempoEditor;
 };
