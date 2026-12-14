@@ -66,7 +66,9 @@ public:
     SongDocument& doc() { return state.getDocument(); }
     void say (const juce::String& text) { if (onMessage) onMessage (text); }
     juce::String hoveredSend;   // lights that send's cable (Spec 10)
-    void showInsertMenu (const juce::String& trackId, int slot);
+    /** The insert slot's menu. trackId may be a clip or comp FX range (clip FX, Spec 17); anchor:
+        the component the search box opens over (the mixer itself when null). */
+    void showInsertMenu (const juce::String& trackId, int slot, juce::Component* anchor = nullptr);
     /** The instrument track's instrument slot (Spec 11): Talent Show or a VST3 instrument. */
     void showInstrumentMenu (const juce::String& trackId);
     void openInstrument (const juce::String& trackId);

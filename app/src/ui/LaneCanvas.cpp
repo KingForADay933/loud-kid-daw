@@ -1,6 +1,7 @@
 // LKA Campus arrangement lanes. AGPLv3.
 #include "LaneCanvas.h"
 #include "AudioImport.h"
+#include "ClipGain.h"
 #include <cmath>
 
 namespace campus
@@ -235,7 +236,7 @@ void LaneCanvas::paint (juce::Graphics& g)
     {
         const int y = r.y - state.verticalScroll;
         if (r.isGroup || y > getHeight() || y + r.height < 0) continue;
-        if (r.track.getType() == TrackType::vocal) { drawComp (g, r.track, r); drawTakeLanes (g, r); }
+        if (r.track.getType() == TrackType::vocal) { drawComp (g, r.track, r); drawCompGainAndFx (g, r.track, r); drawTakeLanes (g, r); }
     }
     const auto slots = slotsOf (rs);
     for (auto& slot : slots)
@@ -386,6 +387,14 @@ void LaneCanvas::drawClip (juce::Graphics& g, const Clip& c, const TimelineRow& 
             g.drawLine (x, r.getBottom(), x + r.getHeight(), r.getY(), 1.0f);
     }
     if (c.getKind() == ClipKind::audio) drawFades (g, c, r, pv);
+    // Spec 17: the gain line, the overall gain readout and the clip FX badge.
+    if (c.getKind() == ClipKind::audio && pv == nullptr && ! ghost)
+    {
+        if (state.showGainLine)
+            drawGainLine (g, c, gainTargetFor (c, r.withTrimmedTop (take != nullptr ? nameBarHeight : 16.0f).withTrimmedBottom (2.0f)));
+        drawGainReadout (g, c, r, take != nullptr);
+    }
+    if (c.hasClipFx()) drawFxBadge (g, r);
 
     // Name
     juce::String name = sourceName (song, c);
@@ -476,6 +485,9 @@ void LaneCanvas::drawWaveform (juce::Graphics& g, const Clip& c, juce::Rectangle
     const auto offset = c.getOffset() + (trimmingLeft ? map.ticksToSamples (start) - map.ticksToSamples (spanStart) : 0);
     const float mid = r.getCentreY(), half = r.getHeight() * 0.48f;
     const int x0 = juce::jmax (0, (int) r.getX()), x1 = juce::jmin (getWidth(), (int) r.getRight());
+    // Spec 17: drawn with the clip's gain and gain line applied, so a levelled vocal looks level.
+    const auto line = gain::fromVar (c.getGainLine());
+    const double clipDb = c.getGainDb();
     g.setColour (colour);
     for (int x = x0; x < x1; ++x)
     {
@@ -491,6 +503,10 @@ void LaneCanvas::drawWaveform (juce::Graphics& g, const Clip& c, juce::Rectangle
             lo = juce::jmin (lo, peaks->mins[(size_t) b]);
             hi = juce::jmax (hi, peaks->maxs[(size_t) b]);
         }
+        const double db = clipDb + gain::valueAt (line, (double) (map.ticksToSamples ((juce::int64) tA) - startSamples + offset));
+        const float k = db <= gain::minDb ? 0.0f : (float) std::pow (10.0, db / 20.0);
+        lo = juce::jmax (-1.0f, lo * k);
+        hi = juce::jmin (1.0f, hi * k);
         if ((double) x >= state.view.tickToX ((double) end)) break;
         g.fillRect ((float) x, mid - hi * half, 1.0f, juce::jmax (1.0f, (hi - lo) * half));
     }
@@ -570,6 +586,7 @@ void LaneCanvas::updateCursorAndHelp (juce::Point<float> p, const juce::Modifier
         newCursor = juce::MouseCursor::IBeamCursor;
         help = "Ctrl-drag: select a time range across tracks (works in every tool). Ctrl+E splits it, L loops it, Delete clears it.";
     }
+    else if (gainHover (p, mods, newCursor, help)) {}
     else if (compHover (p, newCursor, help)) {}
     else if (hit.isValid())
     {
@@ -699,6 +716,7 @@ void LaneCanvas::mouseDown (const juce::MouseEvent& e)
     auto& doc = state.getDocument();
 
     if (e.mods.isMiddleButtonDown()) { drag = Drag::pan; state.followPaused = true; return; }
+    if (gainMouseDown (e)) return;
     if (compMouseDown (e)) return;
 
     auto hit = hitTestClip (e.position);
@@ -707,6 +725,14 @@ void LaneCanvas::mouseDown (const juce::MouseEvent& e)
     if (e.mods.isPopupMenu())
     {
         if (e.mods.isCtrlDown()) { drag = Drag::zoomBox; dragRect = {}; return; }
+        // Right-click on a Vocal track's comp lane: its menu (clip FX on a comp range, Spec 17).
+        if (! hit.isValid() && downRow >= 0 && ! rs[(size_t) downRow].isGroup
+            && rs[(size_t) downRow].track.getType() == TrackType::vocal
+            && (int) e.position.y + state.verticalScroll < rs[(size_t) downRow].y + rs[(size_t) downRow].mainHeight)
+        {
+            showCompMenu (rs[(size_t) downRow], e.position);
+            return;
+        }
         if (e.mods.isShiftDown() || ! (tool == Tool::draw || tool == Tool::paint || tool == Tool::mute))
         {
             if (hit.isValid()) showClipMenu (clipId);
@@ -1044,6 +1070,7 @@ void LaneCanvas::mouseDrag (const juce::MouseEvent& e)
     const auto delta = e.position - lastPos;
     lastPos = e.position;
     if (e.getDistanceFromDragStart() > 2) dragMoved = true;
+    if (gainMouseDrag (e)) return;
     if (compMouseDrag (e)) return;
     const auto map = state.map();
     switch (drag)
@@ -1141,6 +1168,7 @@ void LaneCanvas::mouseDrag (const juce::MouseEvent& e)
 
 void LaneCanvas::mouseUp (const juce::MouseEvent& e)
 {
+    if (gainMouseUp (e)) return;
     if (compMouseUp (e)) return;
     auto& edits = state.getEdits();
     auto& doc = state.getDocument();
@@ -1219,6 +1247,7 @@ void LaneCanvas::mouseUp (const juce::MouseEvent& e)
 
 void LaneCanvas::mouseDoubleClick (const juce::MouseEvent& e)
 {
+    if (gainDoubleClick (e)) return;
     auto hit = hitTestClip (e.position);
     if (e.mods.isAltDown() && onOpenPitch)
     {
@@ -1372,8 +1401,22 @@ void LaneCanvas::showClipMenu (const juce::String& clipId)
         m.addSubMenu ("Fade-in shape", fadesIn);
         m.addSubMenu ("Fade-out shape", fadesOut);
         m.addItem (8, "Reset fades (crossfades become automatic again)");
+        // Spec 17: clip gain and clip FX. On a Vocal track, clip FX live on the comp lane.
+        m.addSeparator();
+        auto trackNode = c.state;
+        while (trackNode.isValid() && ! trackNode.hasType (NodeType::Track)) trackNode = trackNode.getParent();
+        auto track = Track (trackNode);
+        const bool onTake = c.state.getParent().getParent().hasType (NodeType::Take);
+        if (onTake || track.getType() == TrackType::vocal)
+            m.addItem (9, "Clip FX... (vocals: right-click the comp lane)", false);
+        else
+            m.addItem (9, c.hasClipFx() ? "Clip FX..." : "Clip FX... (4 slots)");
+        m.addItem (10, state.selectedClips.size() > 1 ? "Clear clip gain on the selected clips" : "Clear clip gain",
+                   std::abs (c.getGainDb()) >= 0.05 || c.hasGainLine() || state.selectedClips.size() > 1);
+        m.addItem (11, "Show clip gain line", true, state.showGainLine);
     }
-    m.showMenuAsync (juce::PopupMenu::Options(), [this, clipId, muted = c.isMuted()] (int id)
+    const auto at = getMouseXYRelative().toFloat();
+    m.showMenuAsync (juce::PopupMenu::Options(), [this, clipId, at, muted = c.isMuted()] (int id)
     {
         auto& edits = state.getEdits();
         const double curves[] { 0.0, 0.6, -0.6 };
@@ -1387,6 +1430,16 @@ void LaneCanvas::showClipMenu (const juce::String& clipId)
             case 6: SongEditor (state.getDocument()).setClipLock (clipId, LockMode::beat); break;
             case 7: SongEditor (state.getDocument()).setClipLock (clipId, LockMode::time); break;
             case 8: edits.resetFades (clipId); break;
+            case 9: openClipFx (clipId, at); break;
+            case 10:
+            {
+                juce::StringArray ids;
+                for (auto& sid : state.selectedClips) ids.add (sid);
+                if (! ids.contains (clipId)) ids = { clipId };
+                SongEditor (state.getDocument()).clearClipGain (ids);
+                break;
+            }
+            case 11: state.showGainLine = ! state.showGainLine; break;
             case 20: case 21: case 22: edits.setFadeCurve (clipId, true, curves[id - 20]); break;
             case 30: case 31: case 32: edits.setFadeCurve (clipId, false, curves[id - 30]); break;
             default: break;

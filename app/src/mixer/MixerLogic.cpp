@@ -204,10 +204,26 @@ juce::String addPlainBus (SongDocument& doc)
 std::pair<juce::String, int> locateInsert (const Song& song, const juce::String& insertId)
 {
     auto node = song.findById (insertId);
-    if (! node.hasType (NodeType::Insert)) return { {}, -1 };
-    for (auto p = node.getParent(); p.isValid(); p = p.getParent())
-        if (p.hasType (NodeType::Track))
-            return { p[P::id].toString(), (int) node[P::slot] };
-    return { {}, -1 };
+    auto owner = ownerOfInsert (node); // a track, or a clip / comp range with clip FX (Spec 17)
+    if (! owner.isValid()) return { {}, -1 };
+    return { owner[P::id].toString(), (int) node[P::slot] };
+}
+
+juce::String insertOwnerName (const Song& song, const juce::String& ownerId)
+{
+    auto owner = song.findById (ownerId);
+    juce::ValueTree track = owner;
+    while (track.isValid() && ! track.hasType (NodeType::Track)) track = track.getParent();
+    const auto trackName = Track (track).getName();
+    if (owner.hasType (NodeType::Clip))
+    {
+        auto pool = song.findAudioFile (Clip (owner).getSource());
+        const auto clipName = Clip (owner).getName().isNotEmpty() ? Clip (owner).getName()
+                                                                  : pool.getFile().fromLastOccurrenceOf ("/", false, false).upToLastOccurrenceOf (".", false, false);
+        return trackName + " / " + clipName + " (clip FX)";
+    }
+    if (owner.hasType (NodeType::FxRange))
+        return trackName + " (comp FX)";
+    return trackName;
 }
 } // namespace campus::mixer

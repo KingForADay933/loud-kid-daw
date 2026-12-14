@@ -317,6 +317,9 @@ private:
     std::map<juce::String, std::shared_ptr<InsertSlot>> slots;
     std::map<juce::String, std::shared_ptr<std::atomic<float>>> sendLevels;
     std::map<juce::String, std::shared_ptr<TrackStream>> streams;
+    // Clip FX (Spec 17), keyed "<track id>/<clip or range id>".
+    std::map<juce::String, std::shared_ptr<TrackStream>> chainStreams;
+    std::map<juce::String, std::shared_ptr<ClipFxState>> chainStates;
     std::vector<ResolvedTrack> lastTracks;      // what the last graph played (for removals)
     std::map<juce::String, int> lastLatencies;  // insert id -> latency the last graph used
     std::map<juce::String, bool> soloFlags;     // track id -> soloed, kept current between rebuilds

@@ -1,5 +1,6 @@
 // LKA Campus session model: commands. AGPLv3.
 #include "Editor.h"
+#include "GainLine.h"
 #include "Ids.h"
 #include <algorithm>
 #include <cmath>
@@ -39,6 +40,9 @@ void remap (juce::ValueTree t, const std::map<juce::String, juce::String>& map)
             if (auto it = map.find (v.toString()); it != map.end())
                 t.setProperty (name, it->second, nullptr);
     }
+    // A copied VST3 insert saves its state to its own side file (Plugins/<new id>.vst3state).
+    if (t.hasType (NodeType::Insert) && t.hasProperty (P::stateFile))
+        t.setProperty (P::stateFile, "Plugins/" + t[P::id].toString() + ".vst3state", nullptr);
     for (auto c : t)
         remap (c, map);
 }
@@ -235,9 +239,10 @@ void SongEditor::writeComp (juce::ValueTree track, const std::vector<CompSegment
     }
 }
 
-juce::ValueTree SongEditor::findInsert (const juce::String& trackId, int slot) const
+juce::ValueTree SongEditor::findInsert (const juce::String& ownerId, int slot) const
 {
-    return song().findTrack (trackId).getStrip().getInsertInSlot (slot).state;
+    // Spec 17: a track's strip, an audio clip's clip FX or a comp FX range.
+    return insertInSlot (song().findById (ownerId), slot).state;
 }
 
 namespace
@@ -742,14 +747,29 @@ void SongEditor::removeSend (const juce::String& trackId, const juce::String& se
     sends.removeChild (send, cmd.um());
 }
 
-juce::String SongEditor::setInsert (const juce::String& trackId, int slot, const juce::String& type)
+juce::String SongEditor::setInsert (const juce::String& ownerId, int slot, const juce::String& type)
 {
-    auto strip = song().findTrack (trackId).getStrip();
-    if (! canEdit() || ! strip.isValid() || ! juce::isPositiveAndBelow (slot, insertSlotsPerStrip) || type.isEmpty())
+    auto owner = song().findById (ownerId);
+    if (! canEdit() || ! isInsertOwner (owner) || ! juce::isPositiveAndBelow (slot, insertSlotsOf (owner)) || type.isEmpty())
         return {};
-    ScopedCommand cmd (doc, "Insert");
+    juce::ValueTree holder;
+    if (owner.hasType (NodeType::Track))
+        holder = owner.getChildWithName (NodeType::Strip);
+    else if (owner.hasType (NodeType::Clip))
+    {
+        // Spec 17: clip FX on audio clips of Audio tracks only. A Vocal track's FX live on comp
+        // ranges (effects follow the timeline), and pattern clips have none in Phase 2.
+        if (Clip (owner).getKind() != ClipKind::audio || owner.getParent().getParent().hasType (NodeType::Take)
+            || Track (trackOf (owner)).getType() == TrackType::vocal)
+            return {};
+        holder = owner;
+    }
+    else
+        holder = owner;
+    if (! holder.isValid()) return {};
+    ScopedCommand cmd (doc, owner.hasType (NodeType::Track) ? "Insert" : "Clip FX");
     auto* um = cmd.um();
-    auto inserts = list (strip.state, P::inserts, um);
+    auto inserts = list (holder, owner.hasType (NodeType::Clip) ? P::clipFx : P::inserts, um);
     if (auto old = inserts.getChildWithProperty (P::slot, (juce::int64) slot); old.isValid())
         inserts.removeChild (old, um);
 
@@ -808,18 +828,25 @@ void SongEditor::setExportSettings (const juce::var& settings)
     doc.markDirty();
 }
 
-void SongEditor::removeInsert (const juce::String& trackId, int slot)
+void SongEditor::removeInsert (const juce::String& ownerId, int slot)
 {
-    auto ins = findInsert (trackId, slot);
+    auto ins = findInsert (ownerId, slot);
     if (! canEdit() || ! ins.isValid()) return;
     ScopedCommand cmd (doc, "Remove insert");
-    ins.getParent().removeChild (ins, cmd.um());
+    auto inserts = ins.getParent();
+    inserts.removeChild (ins, cmd.um());
+    // Spec 17: a clip with no FX left saves no "clipFx"; an FX range with none left goes.
+    auto owner = inserts.getParent();
+    if (inserts.getNumChildren() == 0 && owner.hasType (NodeType::Clip))
+        owner.removeChild (inserts, cmd.um());
+    else if (inserts.getNumChildren() == 0 && owner.hasType (NodeType::FxRange))
+        owner.getParent().removeChild (owner, cmd.um());
 }
 
 void SongEditor::moveInsert (const juce::String& trackId, int fromSlot, int toSlot)
 {
     auto from = findInsert (trackId, fromSlot);
-    if (! canEdit() || ! from.isValid() || fromSlot == toSlot || ! juce::isPositiveAndBelow (toSlot, insertSlotsPerStrip))
+    if (! canEdit() || ! from.isValid() || fromSlot == toSlot || ! juce::isPositiveAndBelow (toSlot, insertSlotsOf (ownerOfInsert (from))))
         return;
     ScopedCommand cmd (doc, "Move insert");
     auto* um = cmd.um();
@@ -1428,6 +1455,29 @@ juce::Result SongEditor::moveClips (const std::vector<ClipPlace>& places)
         }
         writeComp (track, comp, um);
     }
+
+    // Spec 17: comp FX ranges move with the comp when the whole vocal moves together (every clip
+    // on every take lane of the track, by the same distance, on the same track).
+    std::set<juce::String> shifted;
+    for (auto& m : moving)
+    {
+        if (! m.fromTake.isValid() || ! m.toTake.isValid() || trackOf (m.toTake) != m.fromTrack) continue;
+        auto ranges = m.fromTrack.getChildWithName (P::clipFx);
+        if (ranges.getNumChildren() == 0) continue;
+        const auto delta = m.newStart - m.oldStart;
+        bool whole = delta != 0;
+        for (auto& take : Track (m.fromTrack).getTakes())
+            for (auto& c : take.getClips())
+            {
+                bool found = false;
+                for (auto& o : moving)
+                    if (o.clip == c.state) { found = o.fromTake.isValid() && o.newStart - o.oldStart == delta && trackOf (o.toTake) == m.fromTrack; break; }
+                whole = whole && found;
+            }
+        if (! whole || ! shifted.insert (m.fromTrack[P::id].toString()).second) continue;
+        for (auto r : ranges)
+            r.setProperty (P::start, juce::jmax<juce::int64> (0, (juce::int64) r[P::start] + delta), um);
+    }
     return result;
 }
 
@@ -1501,6 +1551,107 @@ void SongEditor::setClipPitch (const juce::String& clipId, const juce::var& pitc
     ScopedCommand cmd (doc, what);
     if (empty) clip.removeProperty (P::pitch, cmd.um());
     else       clip.setProperty (P::pitch, pitch.clone(), cmd.um());
+}
+
+void SongEditor::setClipGainLine (const juce::String& clipId, const juce::var& points)
+{
+    auto clip = song().findById (clipId);
+    if (! canEdit() || ! clip.hasType (NodeType::Clip) || clipKindFrom (clip[P::kind]) != ClipKind::audio) return;
+    const auto v = gain::toVar (gain::fromVar (points));
+    if (v.isVoid() && ! clip.hasProperty (P::gainLine)) return;
+    if (! v.isVoid() && juce::JSON::toString (v, true) == juce::JSON::toString (clip[P::gainLine], true)) return;
+    ScopedCommand cmd (doc, "Clip gain");
+    if (v.isVoid()) clip.removeProperty (P::gainLine, cmd.um());
+    else            clip.setProperty (P::gainLine, v, cmd.um());
+}
+
+void SongEditor::clearClipGain (const juce::StringArray& clipIds)
+{
+    if (! canEdit()) return;
+    ScopedCommand cmd (doc, "Clear clip gain");
+    for (auto& id : clipIds)
+    {
+        auto clip = song().findById (id);
+        if (! clip.hasType (NodeType::Clip) || clipKindFrom (clip[P::kind]) != ClipKind::audio) continue;
+        clip.setProperty (P::gain, 0.0, cmd.um());
+        clip.removeProperty (P::gainLine, cmd.um());
+    }
+}
+
+void SongEditor::setCutTail (const juce::String& ownerId, bool cut)
+{
+    auto owner = song().findById (ownerId);
+    if (! canEdit() || ! (owner.hasType (NodeType::Clip) || owner.hasType (NodeType::FxRange))) return;
+    if ((bool) owner[P::cutTail] == cut && (owner.hasProperty (P::cutTail) || ! cut)) return;
+    ScopedCommand cmd (doc, cut ? "Cut tail" : "Let tail ring");
+    // Clips save the switch only when it is on; FX ranges always have it.
+    if (! cut && owner.hasType (NodeType::Clip)) owner.removeProperty (P::cutTail, cmd.um());
+    else owner.setProperty (P::cutTail, cut, cmd.um());
+}
+
+juce::String SongEditor::addFxRange (const juce::String& trackId, juce::int64 start, juce::int64 length)
+{
+    auto track = song().findTrack (trackId);
+    if (! canEdit() || track.getType() != TrackType::vocal || start < 0 || length <= 0) return {};
+    // Ranges never overlap (each stretch of the comp goes through one chain): an overlapping
+    // range is used as it is.
+    for (auto& r : track.getFxRanges())
+        if (r.getStart() < start + length && start < r.getEnd())
+            return r.getId();
+    ScopedCommand cmd (doc, "Clip FX range");
+    juce::ValueTree r (NodeType::FxRange);
+    r.setProperty (P::id, Ids::make (IdPrefix::fxRange), nullptr)
+     .setProperty (P::start, start, nullptr)
+     .setProperty (P::length, length, nullptr)
+     .setProperty (P::cutTail, false, nullptr);
+    r.appendChild (juce::ValueTree (P::inserts), nullptr);
+    auto ranges = track.state.getChildWithName (P::clipFx);
+    if (! ranges.isValid())
+    {
+        // Saved after the comp, before the strip (Schema.cpp order is only for saving, but keep
+        // the tree in the same order so it reads the same in a debugger).
+        ranges = juce::ValueTree (P::clipFx);
+        const int stripIndex = track.state.indexOf (track.state.getChildWithName (NodeType::Strip));
+        track.state.addChild (ranges, stripIndex, cmd.um());
+    }
+    int index = ranges.getNumChildren();
+    for (int i = 0; i < ranges.getNumChildren(); ++i)
+        if ((juce::int64) ranges.getChild (i)[P::start] > start) { index = i; break; }
+    ranges.addChild (r, index, cmd.um());
+    return r[P::id];
+}
+
+void SongEditor::setFxRangeBounds (const juce::String& rangeId, juce::int64 start, juce::int64 length)
+{
+    auto r = song().findById (rangeId);
+    if (! canEdit() || ! r.hasType (NodeType::FxRange) || start < 0 || length <= 0) return;
+    for (auto o : r.getParent())
+        if (o != r && (juce::int64) o[P::start] < start + length && start < (juce::int64) o[P::start] + (juce::int64) o[P::length])
+            return; // would overlap another range
+    ScopedCommand cmd (doc, "Clip FX range");
+    r.setProperty (P::start, start, cmd.um()).setProperty (P::length, length, cmd.um());
+}
+
+void SongEditor::removeFxRange (const juce::String& rangeId)
+{
+    auto r = song().findById (rangeId);
+    if (! canEdit() || ! r.hasType (NodeType::FxRange)) return;
+    ScopedCommand cmd (doc, "Remove clip FX");
+    auto ranges = r.getParent();
+    ranges.removeChild (r, cmd.um());
+    if (ranges.getNumChildren() == 0)
+        ranges.getParent().removeChild (ranges, cmd.um());
+}
+
+void SongEditor::removeClipFx (const juce::String& clipId)
+{
+    auto clip = song().findById (clipId);
+    if (! canEdit() || ! clip.hasType (NodeType::Clip)) return;
+    auto fx = clip.getChildWithName (P::clipFx);
+    if (! fx.isValid() && ! clip.hasProperty (P::cutTail)) return;
+    ScopedCommand cmd (doc, "Remove clip FX");
+    if (fx.isValid()) clip.removeChild (fx, cmd.um());
+    clip.removeProperty (P::cutTail, cmd.um());
 }
 
 void SongEditor::setClipMuted (const juce::String& clipId, bool muted)

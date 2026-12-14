@@ -20,6 +20,7 @@ namespace IdPrefix
     inline constexpr const char* insert    = "ins";
     inline constexpr const char* send      = "snd";
     inline constexpr const char* marker    = "mrk";
+    inline constexpr const char* fxRange   = "cfx";
 }
 
 namespace Ids

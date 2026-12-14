@@ -40,8 +40,11 @@ juce::int64 LaneCanvas::sampleAt (float x, bool noSnap) const
 }
 
 void LaneCanvas::drawAudioWaveform (juce::Graphics& g, const juce::String& audioId, juce::Rectangle<float> r,
-                                    juce::int64 fileStartOnTimeline, juce::Colour colour)
+                                    juce::int64 fileStartOnTimeline, juce::Colour colour, const Clip* withGain)
 {
+    // Spec 17: with the clip's gain and gain line applied when a clip is given.
+    const auto line = withGain != nullptr ? gain::fromVar (withGain->getGainLine()) : gain::Line {};
+    const double clipDb = withGain != nullptr ? withGain->getGainDb() : 0.0;
     if (! resolveAudio) return;
     auto song = state.getDocument().getSong();
     auto peaks = waveforms.getPeaks (resolveAudio (song.findAudioFile (audioId)));
@@ -60,6 +63,14 @@ void LaneCanvas::drawAudioWaveform (juce::Graphics& g, const juce::String& audio
         auto b1 = juce::jlimit (b0, (int) peaks->maxs.size() - 1, (int) (sB / WaveformCache::samplesPerBin));
         float lo = 0, hi = 0;
         for (int b = b0; b <= b1; ++b) { lo = juce::jmin (lo, peaks->mins[(size_t) b]); hi = juce::jmax (hi, peaks->maxs[(size_t) b]); }
+        if (withGain != nullptr)
+        {
+            const auto fileSample = map.ticksToSamples ((juce::int64) state.view.xToTick ((double) x)) - fileStartOnTimeline;
+            const double db = clipDb + gain::valueAt (line, (double) fileSample);
+            const float k = db <= gain::minDb ? 0.0f : (float) std::pow (10.0, db / 20.0);
+            lo = juce::jmax (-1.0f, lo * k);
+            hi = juce::jmin (1.0f, hi * k);
+        }
         g.fillRect ((float) x, mid - hi * half, 1.0f, juce::jmax (1.0f, (hi - lo) * half));
     }
 }
@@ -94,7 +105,7 @@ void LaneCanvas::drawComp (juce::Graphics& g, const Track& track, const Timeline
                 auto piece = clipRect (row, map.samplesToTicks (a), map.samplesToTicks (b)).getIntersection (r);
                 juce::Graphics::ScopedSaveState clipSave (g);
                 g.reduceClipRegion (piece.toNearestInt());
-                drawAudioWaveform (g, c.getSource(), r.withTrimmedTop (14.0f), c.getStart() - c.getOffset(), Pal::ink().withAlpha (0.55f));
+                drawAudioWaveform (g, c.getSource(), r.withTrimmedTop (14.0f), c.getStart() - c.getOffset(), Pal::ink().withAlpha (0.55f), &c);
             }
             g.setColour (Pal::ink());
             g.setFont (lkc::Fonts::body (11.0f, true));

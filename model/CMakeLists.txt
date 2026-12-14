@@ -9,6 +9,7 @@ target_sources(CampusModel INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/src/Schema.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/TempoMap.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/Comp.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/GainLine.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/Model.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/SongDocument.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/Editor.cpp

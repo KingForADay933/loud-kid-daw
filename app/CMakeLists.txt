@@ -14,6 +14,7 @@ target_sources(CampusTimeline INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/src/timeline/TimelineView.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/timeline/Tools.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/timeline/TimelineEdits.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/timeline/ClipGain.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/patterns/PatternLogic.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/patterns/ChordLogic.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/patterns/MidiRecord.cpp
@@ -111,9 +112,11 @@ if(CAMPUS_APP)
         src/ui/BrowserPanel.cpp
         src/ui/TimelinePanel.cpp
         src/ui/MixerPanel.cpp
+        src/ui/ClipFxStrip.cpp
         src/ui/PluginKeyHook.cpp
         src/ui/LaneCanvas.cpp
         src/ui/LaneCanvasComp.cpp
+        src/ui/LaneCanvasGain.cpp
         src/ui/MainComponent.cpp
         src/ui/DemoSong.cpp
         src/ui/BottomPanel.cpp

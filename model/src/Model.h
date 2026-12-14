@@ -51,6 +51,7 @@ namespace InsertType
 }
 
 inline constexpr int insertSlotsPerStrip = 8; // Spec 10
+inline constexpr int clipFxSlots = 4;          // Spec 17: per audio clip or comp FX range
 
 struct Node
 {
@@ -135,6 +136,14 @@ struct Clip : Node
         campus::pitch::PitchEdits (app/src/pitch). */
     juce::var getPitch() const { return state[P::pitch]; }
     bool hasPitch() const { return state.hasProperty (P::pitch) && ! state[P::pitch].isVoid(); }
+    /** Clip gain line (Spec 17; format 5): [file sample, dB(, curve)] points, or void. Read it
+        through campus::gain (GainLine.h). */
+    juce::var getGainLine() const { return state[P::gainLine]; }
+    bool hasGainLine() const { auto* a = state[P::gainLine].getArray(); return a != nullptr && ! a->isEmpty(); }
+    /** Clip FX (Spec 17): audio clips on Audio tracks. See insertsOf(). */
+    bool hasClipFx() const { return state.getChildWithName (P::clipFx).getNumChildren() > 0; }
+    /** "Cut tail at clip end" (Spec 17; off by default). */
+    bool cutsTail() const { return state[P::cutTail]; }
     /** Start in samples, whatever the lock mode. */
     juce::int64 getStartSamples (const TempoMap&) const;
 };
@@ -185,6 +194,29 @@ struct Insert : Node
     juce::String getVendor() const { return state[P::vendor]; }
 };
 
+/** Clip FX on a stretch of a Vocal track's comp lane (Spec 17; format 5). Effects follow the
+    timeline: whichever take the comp plays there goes through them. Samples. */
+struct FxRange : Node
+{
+    using Node::Node;
+    juce::int64 getStart() const { return state[P::start]; }
+    juce::int64 getLength() const { return state[P::length]; }
+    juce::int64 getEnd() const { return getStart() + getLength(); }
+    bool cutsTail() const { return state[P::cutTail]; }
+};
+
+/** Who holds inserts (Spec 17): a track (its strip's 8 slots), an audio clip or a comp FX range
+    (4 clip FX slots each). Insert commands in SongEditor take any of their ids. */
+bool isInsertOwner (const juce::ValueTree&);
+/** The owner's list of inserts (may be absent). */
+juce::ValueTree insertListOf (const juce::ValueTree& owner);
+/** 8 for a track, 4 for a clip or FX range, 0 for anything else. */
+int insertSlotsOf (const juce::ValueTree& owner);
+std::vector<Insert> insertsOf (const juce::ValueTree& owner);
+Insert insertInSlot (const juce::ValueTree& owner, int slot);
+/** The owner of an insert node (track, clip or FX range), or invalid. */
+juce::ValueTree ownerOfInsert (const juce::ValueTree& insert);
+
 struct Send : Node
 {
     using Node::Node;
@@ -221,6 +253,8 @@ struct Track : Node
     /** Every container of clips on the track: its lanes, then its take lanes (vocal tracks). */
     std::vector<Lane> getClipLanes() const;
     std::vector<CompSegment> getComp() const;
+    /** Vocal tracks: comp ranges with clip FX (Spec 17), sorted by start. */
+    std::vector<FxRange> getFxRanges() const;
     Strip getStrip() const { return Strip (state.getChildWithName (NodeType::Strip)); }
     bool isBus() const { auto t = getType(); return t == TrackType::bus || t == TrackType::group || t == TrackType::master; }
 };

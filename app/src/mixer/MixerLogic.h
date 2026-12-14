@@ -79,5 +79,8 @@ juce::String addFxBus (SongDocument&);
 /** "+ Bus": a plain bus, "Bus 1", "Bus 2"... */
 juce::String addPlainBus (SongDocument&);
 /** Track id and slot of an insert, found by its id (for plug-in windows). */
+/** The insert's owner (a track, or a clip / comp FX range with clip FX, Spec 17) and slot. */
 std::pair<juce::String, int> locateInsert (const Song&, const juce::String& insertId);
+/** "Vocal 1", "Guitar / Loop (clip FX)", "Vocal 1 (comp FX)": for plug-in window titles. */
+juce::String insertOwnerName (const Song&, const juce::String& ownerId);
 } // namespace campus::mixer

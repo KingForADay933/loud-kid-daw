@@ -125,6 +125,21 @@ juce::String fieldValue (const juce::ValueTree& t, const Field& f, int level)
             return (! std::isfinite (d) && d < 0) ? juce::String ("\"-inf\"") : formatDecimal (d, 2);
         }
         case FieldKind::object:  return anyVar (v, level, true);
+        case FieldKind::points:
+        {
+            // One point per line, its numbers inline: [48000, -2.5]
+            juce::StringArray items;
+            if (auto* arr = v.getArray())
+                for (auto& pt : *arr)
+                {
+                    juce::StringArray nums;
+                    if (auto* a = pt.getArray())
+                        for (auto& x : *a)
+                            nums.add (anyVar (x, 0, true));
+                    items.add ("[" + nums.joinIntoString (", ") + "]");
+                }
+            return array (items, level);
+        }
         case FieldKind::list:
         case FieldKind::child:   break;
     }
@@ -263,6 +278,20 @@ struct Reader
                     else if (v.getDynamicObject() != nullptr) out.setProperty (field->key, v.clone(), nullptr);
                     else return fail (here, "expected an object");
                     break;
+                case FieldKind::points:
+                {
+                    auto* arr = v.getArray();
+                    if (arr == nullptr) return fail (here, "expected a list of points");
+                    for (auto& pt : *arr)
+                    {
+                        auto* a = pt.getArray();
+                        if (a == nullptr || a->size() < 2) return fail (here, "expected [offset, dB] points");
+                        for (auto& x : *a)
+                            if (! isNumber (x)) return fail (here, "expected numbers in a point");
+                    }
+                    out.setProperty (field->key, v.clone(), nullptr);
+                    break;
+                }
                 case FieldKind::list:
                 {
                     auto* arr = v.getArray();

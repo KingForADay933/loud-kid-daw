@@ -71,7 +71,14 @@ std::map<juce::String, std::vector<Field>> buildTable()
         { P::lanes, K::list, N::Lane },
         { P::takes, K::list, N::Take },
         { P::comp, K::list, N::CompSegment },
+        { P::clipFx, K::list, N::FxRange }, // format 5 (Spec 17): Vocal tracks, FX on comp ranges
         { P::strip, K::child, N::Strip },
+    };
+    // A stretch of a Vocal track's comp lane with its own clip FX (Spec 17: effects follow the
+    // timeline, so swiping another take in keeps them). Samples.
+    t[N::FxRange.toString()] = {
+        { P::id, K::string }, { P::start, K::integer }, { P::length, K::integer }, { P::cutTail, K::boolean },
+        { P::inserts, K::list, N::Insert },
     };
     t[N::Row.toString()] = {
         { P::id, K::string }, { P::name, K::string }, { P::kind, K::string }, { P::target, K::string },
@@ -84,6 +91,11 @@ std::map<juce::String, std::vector<Field>> buildTable()
         { P::name, K::string }, { P::color, K::string }, { P::gain, K::level }, { P::muted, K::boolean },
         { P::fadeIn, K::child, N::FadeIn }, { P::fadeOut, K::child, N::FadeOut },
         { P::pitch, K::object }, // format 4 (Spec 14): inline tuning edits, only when the clip has some
+        // format 5 (Spec 17), each only when the clip has one: the gain line as [file sample, dB]
+        // or [file sample, dB, curve] points, and up to 4 clip FX inserts with their tail switch.
+        { P::gainLine, K::points },
+        { P::clipFx, K::list, N::Insert },
+        { P::cutTail, K::boolean },
     };
     const std::vector<Field> fade { { P::length, K::integer }, { P::curve, K::number },
                                     { P::crossover, K::number }, { P::manual, K::boolean } };

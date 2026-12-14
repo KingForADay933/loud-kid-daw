@@ -27,6 +27,8 @@ enum class Command
     insertPattern, showStepGrid, showPianoRoll, maximisePanel,
     // inline VPitch (Spec 14)
     showPitch,
+    // clip gain (Spec 17)
+    toggleGainLine, clipGainUp, clipGainDown,
 };
 
 struct KeyBinding

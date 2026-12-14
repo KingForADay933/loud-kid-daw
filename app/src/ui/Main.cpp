@@ -8,7 +8,8 @@
 //                                  6 piano roll, 7 step grid maximised, 8 mixer, 9 mixer maximised,
 //                                  12 export panel, 13 Options > Plug-ins, 14 mixer with VST3 slots,
 //                                  15 Pitch tab (inline VPitch), 16 piano roll chord stamp and
-//                                  ghosts, 17 piano roll vocal ghosts folded to Used
+//                                  ghosts, 17 piano roll vocal ghosts folded to Used,
+//                                  18 clip gain line and clip FX marks, 19 clip FX strip
 //                                  opens the demo, saves a picture of the window, then quits
 //   Campus --no-audio              runs without the audio engine (silent; the playhead still moves)
 //   Campus --bounce out.wav [--seconds N] [--pattern] [song.campus]
@@ -26,6 +27,7 @@
 #include "ExportPanel.h"
 #include "Exporter.h"
 #include "MainComponent.h"
+#include "ClipFxStrip.h"
 #include "TunedClip.h"
 #include "CrashMarker.h"
 #include "PluginHost.h"
@@ -479,6 +481,53 @@ private:
                 }
             main.resized();
             if (scene == 11) main.showBoothPanel();
+        }
+        else if (scene == 18 || scene == 19)
+        {
+            // Spec 17. 18: the clip gain line shown; Hook Vox's hook take levelled with a dip, a comp
+            // FX range (the bar over bars 6 to 7), and the guitar loop at -3 dB with clip FX.
+            // 19: that clip's clip FX strip.
+            auto& doc = s.getDocument();
+            SongEditor ed (doc);
+            auto song = doc.getSong();
+            juce::String guitarClip, hookTrack;
+            for (auto& r : rows)
+            {
+                if (r.track.getName() == "Guitar loop" && ! clipsOf ((size_t) (&r - rows.data())).empty())
+                    guitarClip = clipsOf ((size_t) (&r - rows.data())).back().getId();
+                if (r.track.getName() == "Hook Vox") hookTrack = r.track.getId();
+                if (r.track.getName() != "Hook Vox") s.trackHeights[r.track.getId()] = 52;
+            }
+            if (guitarClip.isNotEmpty())
+            {
+                ed.setClipGain (guitarClip, -3.0);
+                ed.setInsert (guitarClip, 0, InsertType::vstrip);
+                ed.setInsertPlugin (guitarClip, 1, { "5E6F7A8B", "Tape Echo", "Example Audio", "1.0" });
+            }
+            auto hook = song.findTrack (hookTrack);
+            for (auto& take : hook.getTakes())
+                for (auto& c : take.getClips())
+                {
+                    const auto o = c.getOffset(), len = c.getLength();
+                    juce::Array<juce::var> pts;
+                    auto pt = [&] (juce::int64 at, double db, double curve = 0.0)
+                    { juce::Array<juce::var> p { juce::var (o + at), juce::var (db) }; if (curve != 0.0) p.add (curve); pts.add (juce::var (p)); };
+                    pt (0, 0.0); pt (len * 3 / 10, 0.0, 0.6); pt (len * 4 / 10, -7.5); pt (len * 5 / 10, -7.5, -0.5); pt (len * 6 / 10, 2.0); pt (len - 1, 2.0);
+                    ed.setClipGainLine (c.getId(), juce::var (pts));
+                }
+            if (hookTrack.isNotEmpty())
+            {
+                const auto range = ed.addFxRange (hookTrack, map.ticksToSamples (bar * 6), map.ticksToSamples (bar * 7) - map.ticksToSamples (bar * 6));
+                ed.setInsertPlugin (range, 0, { "1A2B3C4D", "Shimmer Verb", "Example Audio", "2.1" });
+                s.selectedTracks = { hookTrack };
+            }
+            s.showGainLine = true;
+            main.getBottomPanel().setPanelHeight (BottomPanel::minHeight);
+            s.view.showRange (bar * 3, bar * 10);
+            s.setPlayheadTick (bar * 6 + ticksPerQuarter);
+            main.resized();
+            if (scene == 19 && guitarClip.isNotEmpty())
+                shotComponent = std::make_unique<ClipFxStrip> (main.getMixer(), guitarClip);
         }
         else if (scene == 15)
         {

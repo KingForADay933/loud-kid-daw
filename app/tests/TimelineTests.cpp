@@ -4,6 +4,7 @@
 #include "NewSong.h"
 #include "StubTransport.h"
 #include "TimelineEdits.h"
+#include "ClipGain.h"
 #include "Tools.h"
 #include <cstdio>
 
@@ -382,6 +383,61 @@ void testTrimSlipSplit()
     expectEq (g.tl.heal ({ t1, t2 }), 0, "two separate copies of a file don't heal");
 }
 
+void testClipGain()
+{
+    section ("Clip gain (Spec 17): level mapping, nudge keys, range gain, split, insert time");
+    expectEq (clipgain::dbToFrac (0.0), 0.75, "0 dB sits at three quarters of the clip");
+    expectEq (clipgain::dbToFrac (36.0), 1.0, "+36 dB at the top");
+    expectEq (clipgain::dbToFrac (-144.0), 0.0, "-144 dB at the bottom");
+    bool roundTrip = true;
+    for (double db : { -60.0, -12.0, -3.0, 0.0, 6.0, 24.0 })
+        roundTrip = roundTrip && std::abs (clipgain::fracToDb (clipgain::dbToFrac (db)) - db) < 1.0e-6;
+    expect (roundTrip, "levels map back from their height");
+    expect (clipgain::readout (-2.0) == "-2.0 dB" && clipgain::readout (3.5) == "+3.5 dB" && clipgain::readout (0.0) == "0.0 dB",
+            "readout text: " + clipgain::readout (-2.0) + ", " + clipgain::readout (3.5));
+
+    Fixture f;
+    auto a = f.audioClip (f.audioLane, 0, 4);
+    auto b = f.audioClip (f.audio2Lane, 0, 4);
+    f.doc->getUndoManager().clearUndoHistory();
+    expectEq (clipgain::nudgeClips (*f.doc, { a, b }, 1.0), 2, "Ctrl+Shift+Up nudges every selected clip");
+    expectEq (f.clip (a).getGainDb(), 1.0, "by 1 dB");
+    expectEq (f.countSteps(), 1, "as one undo step");
+    clipgain::nudgeClips (*f.doc, { a }, -2.0);
+    expectEq (f.clip (a).getGainDb(), -1.0, "and down");
+
+    // A range: the line moves inside it only.
+    const auto ramp = (juce::int64) 480;
+    expectEq (clipgain::nudgeRange (*f.doc, { BAR, BAR * 2, { f.audioTrack } }, -6.0, ramp), 1, "the range reaches one clip");
+    const auto line = gain::fromVar (f.clip (a).getGainLine());
+    const auto inside = f.map.ticksToSamples (BAR + BAR / 2), outside = f.map.ticksToSamples (BAR * 3);
+    expectEq (gain::valueAt (line, (double) inside), -6.0, "inside the range: -6 dB on the line");
+    expectEq (gain::valueAt (line, (double) outside), 0.0, "outside it: untouched");
+    expectEq (clipgain::totalDbAt (f.clip (a), inside), -7.0, "clip gain and line add up");
+
+    // A split keeps the line where the audio is (file samples), on both halves.
+    auto right = f.tl.splitClipsAt ({ a }, BAR + BAR / 2);
+    expect (right.size() == 1 && f.clip (right[0]).hasGainLine(), "both halves keep the line");
+    expectEq (clipgain::totalDbAt (f.clip (right[0]), inside + 100), -7.0, "the right half plays its part of the line");
+
+    // Clip FX follow a copy; comp FX ranges move with insert time.
+    SongEditor ed (*f.doc);
+    expect (ed.setInsert (b, 0, InsertType::vstrip).isNotEmpty(), "clip FX on an audio track's clip");
+    auto copies = f.tl.duplicate ({ b });
+    expect (copies.size() == 1 && f.clip (copies[0]).hasClipFx()
+                && insertsOf (f.clip (copies[0]).state).front().getId() != insertsOf (f.clip (b).state).front().getId(),
+            "a duplicate gets its own copy of the clip FX");
+
+    const auto vox = ed.addVocalBooth ("Vox", "in1", false, false);
+    const auto range = ed.addFxRange (vox, f.map.ticksToSamples (BAR * 2), f.map.ticksToSamples (BAR));
+    ed.setInsert (range, 0, InsertType::vstrip);
+    f.tl.insertTime (BAR, BAR);
+    expectEq (FxRange (f.doc->getSong().findById (range)).getStart(),
+              f.map.ticksToSamples (BAR * 2) + f.map.ticksToSamples (BAR * 2) - f.map.ticksToSamples (BAR), "insert time moves comp FX ranges after it");
+    f.tl.deleteTime (BAR * 2 + BAR / 2, BAR * 4 + BAR / 2);
+    expect (! f.doc->getSong().findById (range).isValid(), "delete time over a whole range removes it");
+}
+
 void testRangeEdits()
 {
     section ("Range edits: delete, duplicate, split, never ripple");
@@ -497,6 +553,7 @@ int main()
     testCrossfades();
     testTrimSlipSplit();
     testRangeEdits();
+    testClipGain();
     testClipboard();
     testTransport();
     runPatternTests (checks, failures);
