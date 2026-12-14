@@ -465,7 +465,10 @@ juce::Result SongEditor::deleteTrack (const juce::String& trackId)
         auto sends = t.state.getChildWithName (NodeType::Strip).getChildWithName (P::sends);
         for (int i = sends.getNumChildren(); --i >= 0;)
             if (sends.getChild (i)[P::target].toString() == trackId)
+            {
+                dropAutomation (t.state, {}, autom::ParamId::sendPrefix + sends.getChild (i)[P::id].toString(), um);
                 sends.removeChild (i, um);
+            }
         if (t.getOutput() == trackId)
             t.state.setProperty (P::output, mixId, um);
         if (t.getGroupId() == trackId)
@@ -744,6 +747,7 @@ void SongEditor::removeSend (const juce::String& trackId, const juce::String& se
     auto send = sends.getChildWithProperty (P::id, sendId);
     if (! canEdit() || ! send.isValid()) return;
     ScopedCommand cmd (doc, "Remove send");
+    dropAutomation (song().findTrack (trackId).state, {}, autom::ParamId::sendPrefix + sendId, cmd.um());
     sends.removeChild (send, cmd.um());
 }
 
@@ -771,7 +775,10 @@ juce::String SongEditor::setInsert (const juce::String& ownerId, int slot, const
     auto* um = cmd.um();
     auto inserts = list (holder, owner.hasType (NodeType::Clip) ? P::clipFx : P::inserts, um);
     if (auto old = inserts.getChildWithProperty (P::slot, (juce::int64) slot); old.isValid())
+    {
+        if (owner.hasType (NodeType::Track)) dropAutomation (owner, old[P::id].toString(), {}, um);
         inserts.removeChild (old, um);
+    }
 
     auto ins = newInsert (type, slot);
     int index = inserts.getNumChildren();
@@ -816,7 +823,10 @@ juce::String SongEditor::setInstrument (const juce::String& trackId, const Plugi
     auto old = track.state.getChildWithName (NodeType::Instrument);
     const int index = old.isValid() ? track.state.indexOf (old) : 0;
     if (old.isValid())
+    {
+        dropAutomation (track.state, old[P::id].toString(), {}, um);
         track.state.removeChild (old, um);
+    }
     track.state.addChild (inst, index, um);
     return inst[P::id];
 }
@@ -834,6 +844,8 @@ void SongEditor::removeInsert (const juce::String& ownerId, int slot)
     if (! canEdit() || ! ins.isValid()) return;
     ScopedCommand cmd (doc, "Remove insert");
     auto inserts = ins.getParent();
+    if (auto owner = inserts.getParent().getParent(); owner.hasType (NodeType::Track))
+        dropAutomation (owner, ins[P::id].toString(), {}, cmd.um());
     inserts.removeChild (ins, cmd.um());
     // Spec 17: a clip with no FX left saves no "clipFx"; an FX range with none left goes.
     auto owner = inserts.getParent();
@@ -1931,5 +1943,282 @@ void SongEditor::toTimeLock (juce::ValueTree clip, juce::UndoManager* um)
     if (c.getKind() != ClipKind::audio || c.getLock() == LockMode::time) return;
     const auto startSamples = c.getStartSamples (song().getTempoMap());
     clip.setProperty (P::lock, toString (LockMode::time), um).setProperty (P::start, startSamples, um);
+}
+} // namespace campus
+
+// ---- Automation (Spec 18) ---------------------------------------------------------------------
+
+namespace campus
+{
+namespace
+{
+/** Editor-side rounding: values are already in the parameter's units; keep 4 decimals. */
+const autom::Range& freeRange()
+{
+    static const autom::Range r = [] { autom::Range x; x.min = -1.0e12; x.max = 1.0e12; return x; }();
+    return r;
+}
+
+void writePoints (juce::ValueTree node, const autom::Points& points, juce::UndoManager* um)
+{
+    const auto v = autom::toVar (points, freeRange());
+    if (v.isVoid()) node.removeProperty (P::points, um);
+    else node.setProperty (P::points, v, um);
+}
+
+bool samePoints (const juce::ValueTree& node, const autom::Points& points)
+{
+    const auto v = autom::toVar (points, freeRange());
+    if (v.isVoid()) return ! node.hasProperty (P::points);
+    return juce::JSON::toString (v, true) == juce::JSON::toString (node[P::points], true);
+}
+
+juce::ValueTree autoLaneNode (const Song& s, const juce::String& id)
+{
+    auto n = s.findById (id);
+    return n.hasType (NodeType::AutoLane) ? n : juce::ValueTree();
+}
+} // namespace
+
+void SongEditor::dropAutomation (juce::ValueTree track, const juce::String& insertId, const juce::String& param, juce::UndoManager* um)
+{
+    auto lanes = track.getChildWithName (P::automation);
+    for (int i = lanes.getNumChildren(); --i >= 0;)
+    {
+        auto l = lanes.getChild (i);
+        const bool match = insertId.isNotEmpty() ? l[P::insert].toString() == insertId
+                                                 : (l[P::param].toString() == param && l[P::insert].toString().isEmpty());
+        if (match) lanes.removeChild (l, um);
+    }
+}
+
+juce::String SongEditor::addAutoLane (const juce::String& trackId, const juce::String& param, const juce::String& insertId,
+                                      const autom::Points& points)
+{
+    auto track = song().findTrack (trackId);
+    if (! canEdit() || ! track.isValid() || param.isEmpty()) return {};
+    if (auto existing = track.findAutoLane (param, insertId); existing.isValid()) return existing.getId();
+    if (insertId.isNotEmpty())
+    {
+        auto ins = song().findById (insertId);
+        if (! (ins.hasType (NodeType::Insert) || ins.hasType (NodeType::Instrument)) || trackOf (ins) != track.state) return {};
+    }
+    if (param.startsWith (autom::ParamId::sendPrefix)
+        && ! track.getStrip().state.getChildWithName (P::sends).getChildWithProperty (P::id, param.fromFirstOccurrenceOf (":", false, false)).isValid())
+        return {};
+    ScopedCommand cmd (doc, "Automation lane");
+    auto* um = cmd.um();
+    auto lanes = track.state.getChildWithName (P::automation);
+    if (! lanes.isValid())
+    {
+        lanes = juce::ValueTree (P::automation);
+        const int stripIndex = track.state.indexOf (track.state.getChildWithName (NodeType::Strip));
+        track.state.addChild (lanes, stripIndex, um);
+    }
+    juce::ValueTree l (NodeType::AutoLane);
+    l.setProperty (P::id, Ids::make (IdPrefix::autoLane), nullptr)
+     .setProperty (P::param, param, nullptr)
+     .setProperty (P::mode, autom::toString (autom::Mode::read), nullptr);
+    if (insertId.isNotEmpty()) l.setProperty (P::insert, insertId, nullptr);
+    writePoints (l, points, nullptr);
+    lanes.appendChild (l, um);
+    return l[P::id];
+}
+
+void SongEditor::removeAutoLane (const juce::String& laneId)
+{
+    auto l = autoLaneNode (song(), laneId);
+    if (! canEdit() || ! l.isValid()) return;
+    ScopedCommand cmd (doc, "Remove automation lane");
+    auto lanes = l.getParent();
+    lanes.removeChild (l, cmd.um());
+}
+
+void SongEditor::setAutoPoints (const juce::String& laneId, const autom::Points& points, const juce::String& what)
+{
+    auto l = autoLaneNode (song(), laneId);
+    if (! canEdit() || ! l.isValid() || samePoints (l, points)) return;
+    ScopedCommand cmd (doc, what);
+    writePoints (l, points, cmd.um());
+}
+
+void SongEditor::setAutoMode (const juce::String& laneId, autom::Mode m)
+{
+    auto l = autoLaneNode (song(), laneId);
+    if (! canEdit() || ! l.isValid() || AutoLane (l).getMode() == m) return;
+    ScopedCommand cmd (doc, "Automation mode");
+    l.setProperty (P::mode, autom::toString (m), cmd.um());
+}
+
+void SongEditor::setTrackAutoMode (const juce::String& trackId, autom::Mode m)
+{
+    auto track = song().findTrack (trackId);
+    if (! canEdit() || ! track.isValid()) return;
+    ScopedCommand cmd (doc, "Automation mode");
+    for (auto& l : track.getAutomation())
+        if (l.getMode() != m) l.state.setProperty (P::mode, autom::toString (m), cmd.um());
+}
+
+bool SongEditor::autoClipFits (const juce::ValueTree& clips, juce::int64 start, juce::int64 length, const juce::ValueTree& except) const
+{
+    if (start < 0 || length <= 0) return false;
+    for (auto c : clips)
+        if (c != except && (juce::int64) c[P::start] < start + length && start < (juce::int64) c[P::start] + (juce::int64) c[P::length])
+            return false;
+    return true;
+}
+
+juce::ValueTree SongEditor::autoClipsAround (const juce::String& clipId, juce::ValueTree& clip) const
+{
+    clip = song().findById (clipId);
+    if (! clip.hasType (NodeType::AutoClip)) { clip = {}; return {}; }
+    return clip.getParent();
+}
+
+juce::String SongEditor::addAutoClip (const juce::String& laneId, juce::int64 start, juce::int64 length,
+                                      const autom::Points& shape, const juce::String& link)
+{
+    auto l = autoLaneNode (song(), laneId);
+    if (! canEdit() || ! l.isValid()) return {};
+    if (! autoClipFits (l.getChildWithName (P::clips), start, length, {})) return {};
+    ScopedCommand cmd (doc, "Automation clip");
+    auto clips = list (l, P::clips, cmd.um());
+    juce::ValueTree c (NodeType::AutoClip);
+    c.setProperty (P::id, Ids::make (IdPrefix::autoClip), nullptr)
+     .setProperty (P::start, start, nullptr)
+     .setProperty (P::length, length, nullptr);
+    if (link.isNotEmpty()) c.setProperty (P::link, link, nullptr);
+    writePoints (c, shape, nullptr);
+    int index = clips.getNumChildren();
+    for (int i = 0; i < clips.getNumChildren(); ++i)
+        if ((juce::int64) clips.getChild (i)[P::start] > start) { index = i; break; }
+    clips.addChild (c, index, cmd.um());
+    return c[P::id];
+}
+
+juce::String SongEditor::makeAutoClip (const juce::String& laneId, juce::int64 start, juce::int64 end)
+{
+    auto l = autoLaneNode (song(), laneId);
+    if (! canEdit() || ! l.isValid() || end <= start) return {};
+    if (! autoClipFits (l.getChildWithName (P::clips), start, end - start, {})) return {};
+    // The clip's range is played by the clip from now on; the lane's own points there are moved
+    // into it (the lane keeps its values at the edges).
+    auto points = AutoLane (l).getPoints();
+    const auto param = l[P::param].toString();
+    const bool toggle = param == autom::ParamId::mute || param == autom::ParamId::bypass;
+    auto shape = autom::extract (points, (double) start, (double) end, toggle);
+    ScopedCommand cmd (doc, "Make automation clip");
+    autom::clearRange (points, (double) start, (double) end, toggle);
+    writePoints (l, points, cmd.um());
+    return addAutoClip (laneId, start, end - start, shape);
+}
+
+void SongEditor::setAutoClipBounds (const juce::String& clipId, juce::int64 start, juce::int64 length)
+{
+    juce::ValueTree c;
+    auto clips = autoClipsAround (clipId, c);
+    if (! canEdit() || ! c.isValid() || ! autoClipFits (clips, start, length, c)) return;
+    if ((juce::int64) c[P::start] == start && (juce::int64) c[P::length] == length) return;
+    ScopedCommand cmd (doc, "Move automation clip");
+    c.setProperty (P::start, start, cmd.um());
+    c.setProperty (P::length, length, cmd.um());
+    // Keep the list sorted by start.
+    struct ByStart
+    {
+        static int compareElements (const juce::ValueTree& a, const juce::ValueTree& b)
+        {
+            const juce::int64 x = a[P::start], y = b[P::start];
+            return x < y ? -1 : (x > y ? 1 : 0);
+        }
+    } byStart;
+    clips.sort (byStart, cmd.um(), true);
+}
+
+juce::String SongEditor::duplicateAutoClip (const juce::String& clipId, juce::int64 newStart)
+{
+    juce::ValueTree c;
+    auto clips = autoClipsAround (clipId, c);
+    if (! canEdit() || ! c.isValid()) return {};
+    const juce::int64 length = c[P::length];
+    if (! autoClipFits (clips, newStart, length, {})) return {};
+    ScopedCommand cmd (doc, "Copy automation clip");
+    juce::String link;
+    if (song().isPatternLinkOn())
+    {
+        link = c[P::link].toString();
+        if (link.isEmpty())
+        {
+            link = Ids::make (IdPrefix::autoLink);
+            c.setProperty (P::link, link, cmd.um());
+        }
+    }
+    const auto id = addAutoClip (clips.getParent()[P::id].toString(), newStart, length, AutoClip (c).getPoints(), link);
+    if (id.isNotEmpty())
+        if (auto lfo = c[P::lfo]; ! lfo.isVoid())
+            song().findById (id).setProperty (P::lfo, lfo.clone(), cmd.um());
+    return id;
+}
+
+void SongEditor::setAutoClipShape (const juce::String& clipId, const autom::Points& shape)
+{
+    juce::ValueTree c;
+    auto clips = autoClipsAround (clipId, c);
+    if (! canEdit() || ! c.isValid() || samePoints (c, shape)) return;
+    ScopedCommand cmd (doc, "Automation clip shape");
+    const auto link = c[P::link].toString();
+    for (auto other : clips)
+        if (other == c || (link.isNotEmpty() && other[P::link].toString() == link))
+            writePoints (other, shape, cmd.um());
+}
+
+void SongEditor::setAutoClipLfo (const juce::String& clipId, const autom::Lfo& lfo)
+{
+    juce::ValueTree c;
+    auto clips = autoClipsAround (clipId, c);
+    if (! canEdit() || ! c.isValid() || AutoClip (c).getLfo() == lfo) return;
+    ScopedCommand cmd (doc, lfo.on ? "Repeat as LFO" : "LFO off");
+    const auto link = c[P::link].toString();
+    const auto v = autom::toVar (lfo);
+    for (auto other : clips)
+        if (other == c || (link.isNotEmpty() && other[P::link].toString() == link))
+        {
+            if (v.isVoid()) other.removeProperty (P::lfo, cmd.um());
+            else other.setProperty (P::lfo, v.clone(), cmd.um());
+        }
+}
+
+void SongEditor::makeAutoClipUnique (const juce::String& clipId)
+{
+    juce::ValueTree c;
+    autoClipsAround (clipId, c);
+    if (! canEdit() || ! c.isValid() || ! c.hasProperty (P::link)) return;
+    ScopedCommand cmd (doc, "Make unique");
+    c.removeProperty (P::link, cmd.um());
+}
+
+void SongEditor::removeAutoClip (const juce::String& clipId)
+{
+    juce::ValueTree c;
+    auto clips = autoClipsAround (clipId, c);
+    if (! canEdit() || ! c.isValid()) return;
+    ScopedCommand cmd (doc, "Delete automation clip");
+    clips.removeChild (c, cmd.um());
+    if (clips.getNumChildren() == 0) clips.getParent().removeChild (clips, cmd.um());
+}
+
+void SongEditor::setAutomationFollowsEdits (bool on)
+{
+    if (! canEdit() || song().automationFollowsEdits() == on) return;
+    if (on) song().state.removeProperty (P::automationFollowsEdits, nullptr);
+    else song().state.setProperty (P::automationFollowsEdits, false, nullptr);
+    doc.markDirty();
+}
+
+void SongEditor::setAutomationSuspended (bool suspended)
+{
+    if (! canEdit() || song().isAutomationSuspended() == suspended) return;
+    if (! suspended) song().state.removeProperty (P::automationSuspended, nullptr);
+    else song().state.setProperty (P::automationSuspended, true, nullptr);
+    doc.markDirty();
 }
 } // namespace campus

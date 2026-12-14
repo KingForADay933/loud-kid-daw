@@ -136,11 +136,35 @@ std::unique_ptr<SongDocument> fixtureSong()
     const auto range = ed.addFxRange (vox, 960000, 96000);
     ed.setInsert (range, 0, InsertType::vst3);
     ed.setInsertParam (clip, 0, "deess_amount", 0.5);
+
+    // Format 6 (Spec 18): a fader ride in Latch, a de-esser lane with two linked clips (one an
+    // LFO), a mute lane on the kit, and "Automation follows edits" off.
+    const auto faderLane = ed.addAutoLane (vox, autom::ParamId::fader, {},
+                                           { { 0, -3.0 }, { 7680, -6.5, 0.0, autom::Shape::smooth }, { 15360, autom::silenceDb } });
+    ed.setAutoMode (faderLane, autom::Mode::latch);
+    const auto vstrip = s.findTrack (vox).getStrip().getInsertInSlot (0).getId();
+    const auto deessLane = ed.addAutoLane (vox, "deess_amount", vstrip);
+    ed.setPatternLink (true);
+    const auto c1 = ed.addAutoClip (deessLane, 3840, 1920, { { 0, 0.2 }, { 1920, 0.8, -0.5 } });
+    const auto c2 = ed.duplicateAutoClip (c1, 7680);
+    ed.setAutoClipLfo (c2, { true, 480, autom::Wave::triangle, 0.5, 0.25 });
+    ed.setPatternLink (false);
+    ed.addAutoLane (kit.getId(), autom::ParamId::mute, {}, { { 0, 0.0, 0.0, autom::Shape::hold }, { 3840, 1.0, 0.0, autom::Shape::hold } });
+    ed.setAutomationFollowsEdits (false);
+    return doc;
+}
+std::unique_ptr<SongDocument> fixtureSongWithoutAutomation()
+{
+    auto doc = fixtureSong();
+    auto s = doc->getSong();
+    for (auto& t : s.getTracks())
+        t.state.removeChild (t.state.getChildWithName (P::automation), nullptr);
+    s.state.removeProperty (P::automationFollowsEdits, nullptr);
     return doc;
 }
 std::unique_ptr<SongDocument> fixtureSongWithoutClipFx()
 {
-    auto doc = fixtureSong();
+    auto doc = fixtureSongWithoutAutomation();
     auto s = doc->getSong();
     for (auto& t : trackNamed (s, "Lead Vox").getTakes())
         for (auto& c : t.getClips())
@@ -218,7 +242,7 @@ static void testFileFormat()
     const auto text = save (*doc);
     expect (text == save (*doc), "two saves are byte-identical");
     expect (! text.containsChar ('\r'), "Unix line endings");
-    expect (text.startsWith ("{\n  \"format\": \"campus-song\",\n  \"formatVersion\": 5,"), "header first");
+    expect (text.startsWith ("{\n  \"format\": \"campus-song\",\n  \"formatVersion\": 6,"), "header first");
     expect (text.contains ("\"pitch\": {") && text.contains ("\"targetNote\": 67") && text.contains ("\"voiceRange\": \"mid\"")
                 && text.contains ("\"split\": true") && text.indexOf ("\"fadeOut\"") < text.indexOf ("\"pitch\""),
             "format 4: a clip's pitch edits, after its fades");
@@ -286,8 +310,8 @@ static void testFileFormat()
         const auto ft = fixture3.loadFileAsString();
         auto f = SessionJson::read (ft);
         expect (f.result.wasOk() && f.fileVersion == 3, "fixture v3 loads");
-        expect (SessionJson::write (f.song, f.savedBy) == ft.replace ("\"formatVersion\": 3", "\"formatVersion\": 5"),
-                "fixture v3 re-saves byte for byte (as format 5)");
+        expect (SessionJson::write (f.song, f.savedBy) == ft.replace ("\"formatVersion\": 3", "\"formatVersion\": 6"),
+                "fixture v3 re-saves byte for byte (as format 6)");
         expect (SessionJson::write (f.song, f.savedBy) == SessionJson::write (fixtureSongWithoutPitch()->getTree(), f.savedBy),
                 "fixture v3 matches today's fixture song (no pitch edits yet)");
     }
@@ -298,8 +322,8 @@ static void testFileFormat()
         const auto ft = fixture4.loadFileAsString();
         auto f = SessionJson::read (ft);
         expect (f.result.wasOk() && f.fileVersion == 4, "fixture v4 loads");
-        expect (SessionJson::write (f.song, f.savedBy) == ft.replace ("\"formatVersion\": 4", "\"formatVersion\": 5"),
-                "fixture v4 re-saves byte for byte (as format 5)");
+        expect (SessionJson::write (f.song, f.savedBy) == ft.replace ("\"formatVersion\": 4", "\"formatVersion\": 6"),
+                "fixture v4 re-saves byte for byte (as format 6)");
         expect (SessionJson::write (f.song, f.savedBy) == SessionJson::write (fixtureSongWithoutClipFx()->getTree(), f.savedBy),
                 "fixture v4 matches today's fixture song (no clip gain lines or clip FX yet)");
         auto clip = trackNamed (Song (f.song), "Lead Vox").getTakes().back().getClips().front();
@@ -313,9 +337,10 @@ static void testFileFormat()
         const auto ft = fixture5.loadFileAsString();
         auto f = SessionJson::read (ft);
         expect (f.result.wasOk() && f.fileVersion == 5, "fixture v5 loads");
-        expect (SessionJson::write (f.song, f.savedBy) == ft, "fixture v5 re-saves byte for byte");
-        expect (SessionJson::write (f.song, f.savedBy) == SessionJson::write (fixtureSong()->getTree(), f.savedBy),
-                "fixture v5 matches today's fixture song");
+        expect (SessionJson::write (f.song, f.savedBy) == ft.replace ("\"formatVersion\": 5", "\"formatVersion\": 6"),
+                "fixture v5 re-saves byte for byte (as format 6)");
+        expect (SessionJson::write (f.song, f.savedBy) == SessionJson::write (fixtureSongWithoutAutomation()->getTree(), f.savedBy),
+                "fixture v5 matches today's fixture song (no automation yet)");
         auto song = Song (f.song);
         auto clip = trackNamed (song, "Lead Vox").getTakes().back().getClips().front();
         const auto line = gain::fromVar (clip.getGainLine());
@@ -327,6 +352,31 @@ static void testFileFormat()
         auto ranges = trackNamed (song, "Lead Vox").getFxRanges();
         expect (ranges.size() == 1 && ranges[0].getStart() == 960000 && ranges[0].getLength() == 96000
                     && insertsOf (ranges[0].state).front().getType() == InsertType::vst3, "comp FX range reads back");
+    }
+
+    auto fixture6 = juce::File (CAMPUS_MODEL_FIXTURES).getChildFile ("format-v6").getChildFile ("Late Night.campus");
+    expect (fixture6.existsAsFile(), "format-v6 fixture is in the repo");
+    if (fixture6.existsAsFile())
+    {
+        const auto ft = fixture6.loadFileAsString();
+        auto f = SessionJson::read (ft);
+        expect (f.result.wasOk() && f.fileVersion == 6, "fixture v6 loads");
+        expect (SessionJson::write (f.song, f.savedBy) == ft, "fixture v6 re-saves byte for byte");
+        expect (SessionJson::write (f.song, f.savedBy) == SessionJson::write (fixtureSong()->getTree(), f.savedBy),
+                "fixture v6 matches today's fixture song");
+        auto song = Song (f.song);
+        auto vox = trackNamed (song, "Lead Vox");
+        auto fader = vox.findAutoLane (autom::ParamId::fader);
+        const auto pts = fader.getPoints();
+        expect (fader.isValid() && fader.getMode() == autom::Mode::latch && pts.size() == 3 && juce::approximatelyEqual (pts[1].value, -6.5)
+                    && pts[1].shape == autom::Shape::smooth && juce::approximatelyEqual (pts[2].value, autom::silenceDb),
+                "fader lane, its mode and shaped points read back");
+        auto deess = vox.findAutoLane ("deess_amount", vox.getStrip().getInsertInSlot (0).getId());
+        const auto clips = deess.getClips();
+        expect (deess.isValid() && clips.size() == 2 && clips[0].getLink().isNotEmpty() && clips[0].getLink() == clips[1].getLink()
+                    && clips[1].getLfo().on && clips[1].getLfo().wave == autom::Wave::triangle,
+                "insert parameter lane with linked clips and an LFO reads back");
+        expect (! song.automationFollowsEdits() && ! song.isAutomationSuspended(), "song automation switches read back");
     }
 
     expect (SessionJson::formatDecimal (-0.001, 2) == "0.0", "no -0.0");
@@ -350,7 +400,7 @@ static void testUnknownAndNewer()
             "unknown keys written back on save");
     expect (SessionJson::write (SessionJson::read (resaved).song, "Campus test") == resaved, "stable after a second round trip");
 
-    auto newer = text.replaceFirstOccurrenceOf ("\"formatVersion\": 5", "\"formatVersion\": 7");
+    auto newer = text.replaceFirstOccurrenceOf ("\"formatVersion\": 6", "\"formatVersion\": 7");
     auto n = SessionJson::read (newer);
     expect (n.result.wasOk() && n.newerThanApp && n.fileVersion == 7, "newer file opens, flagged newer");
 
@@ -373,9 +423,9 @@ static void testMigrations()
     expect (r.wasOk() && (int) root["b"] == 2 && (int) root["formatVersion"] == 3, "1 -> 2 -> 3 in order");
     juce::var root2 (new juce::DynamicObject());
     expect (migrate (root2, 1, 4, steps).failed(), "a missing step fails instead of guessing");
-    expect (shippedMigrations().size() == 4 && shippedMigrations()[0].fromVersion == 1 && shippedMigrations()[1].fromVersion == 2
-                && shippedMigrations()[2].fromVersion == 3 && shippedMigrations()[3].fromVersion == 4,
-            "four steps shipped: 1 -> 2, 2 -> 3, 3 -> 4, 4 -> 5");
+    expect (shippedMigrations().size() == 5 && shippedMigrations()[0].fromVersion == 1 && shippedMigrations()[1].fromVersion == 2
+                && shippedMigrations()[2].fromVersion == 3 && shippedMigrations()[3].fromVersion == 4 && shippedMigrations()[4].fromVersion == 5,
+            "five steps shipped: 1 -> 2, 2 -> 3, 3 -> 4, 4 -> 5, 5 -> 6");
 }
 
 static void testClipPitch()
@@ -527,6 +577,145 @@ static void testClipGainAndFx()
     expect (FxRange (s.findById (range)).getStart() == 960000, "moving one clip leaves the ranges where they are");
 
     expect (checkIntegrity (s).isEmpty(), "integrity clean: " + checkIntegrity (s).joinIntoString ("; "));
+}
+
+static void testAutomation()
+{
+    section ("Automation lanes (Spec 18)");
+    using namespace autom;
+    const auto faderR = stripRange (ParamId::fader);
+    const auto panR = stripRange (ParamId::pan);
+    const auto muteR = stripRange (ParamId::mute);
+
+    // Maths: values, shapes, toggles.
+    Points p { { 0, 0.0 }, { 960, -12.0 } };
+    expect (std::isnan (valueAt (Points {}, 100)), "no points: no value (the control's own plays)");
+    expect (juce::approximatelyEqual (valueAt (p, -10), 0.0) && juce::approximatelyEqual (valueAt (p, 5000), -12.0), "flat outside the points");
+    expect (juce::approximatelyEqual (valueAt (p, 480), -6.0), "straight line between points");
+    p[0].curve = 1.0;
+    expect (valueAt (p, 480) < -6.0, "the curve dot bends the segment (fast start)");
+    p[0].curve = 0; p[0].shape = Shape::hold;
+    expect (juce::approximatelyEqual (valueAt (p, 959), 0.0), "Hold keeps the first value");
+    p[0].shape = Shape::stairs;
+    expect (juce::approximatelyEqual (valueAt (p, 100), 0.0) && juce::approximatelyEqual (valueAt (p, 900), -12.0)
+                && juce::approximatelyEqual (valueAt (p, 300), -4.0), "Stairs: four steps");
+    Points m { { 0, 0.0 }, { 960, 1.0 } };
+    expect (juce::approximatelyEqual (valueAt (m, 900, true), 0.0), "on/off parameters step, never slope");
+    expect (juce::approximatelyEqual (faderR.fromNorm (faderR.toNorm (-6.0)), -6.0) && juce::approximatelyEqual (faderR.toNorm (0.0), 0.8),
+            "fader lane uses the mixer's fader scale");
+    expect (juce::approximatelyEqual (faderR.fromNorm (0.0), silenceDb) && faderR.format (silenceDb) == "-inf dB", "bottom is -inf");
+    expect (panR.format (-0.36) == "L18" && panR.format (0.0) == "C", "pan text");
+    expect (faderR.round (-3.14159) == -3.14 && panR.round (0.123456) == 0.1235, "values rounded like saved levels");
+    expect (juce::approximatelyEqual (faderR.tolerance(), 0.5) && juce::approximatelyEqual (panR.tolerance(), 0.02), "thinning: 0.5 dB or 1 % of range");
+
+    // Thinning a written pass (Spec 18 Q37).
+    std::vector<std::pair<double, double>> pass;
+    for (int i = 0; i <= 100; ++i) pass.push_back ({ i * 10.0, i < 50 ? -10.0 + i * 0.2 : 0.0 });
+    auto thinned = thin (pass, 0.5, false);
+    expect (thinned.size() <= 5 && thinned.size() >= 3, "a ramp then a hold thins to a few points (" + juce::String ((int) thinned.size()) + ")");
+    bool within = true;
+    for (auto& [t, v] : pass) within = within && std::abs (valueAt (thinned, t) - v) <= 0.5 + 1.0e-9;
+    expect (within, "every played value within 0.5 dB of the thinned line");
+    auto toggles = thin ({ { 0, 0 }, { 10, 0 }, { 20, 1 }, { 30, 1 }, { 40, 0 } }, 0.5, true);
+    expect (toggles.size() == 3 && toggles[1].tick == 20 && toggles[2].tick == 40, "toggle passes keep only the changes");
+
+    // Range moves keep the outside (Spec 18: "adding points at the edges").
+    Points flat { { 0, -6.0 }, { 9600, -6.0 } };
+    raiseRange (flat, 1920, 3840, faderR.toNorm (0.0) - faderR.toNorm (-6.0), faderR, 10);
+    expect (juce::approximatelyEqual (valueAt (flat, 2880), 0.0) && juce::approximatelyEqual (valueAt (flat, 1000), -6.0)
+                && juce::approximatelyEqual (valueAt (flat, 5000), -6.0), "range raised; outside unchanged");
+    auto shaped = Points { { 0, 0.0 }, { 9600, 0.0 } };
+    drawRangeShape (shaped, 960, 2880, RangeShape::square, 480, 0.0, 1.0, panR);
+    expect (juce::approximatelyEqual (valueAt (shaped, 1000), 1.0) && juce::approximatelyEqual (valueAt (shaped, 1300), -1.0)
+                && juce::approximatelyEqual (valueAt (shaped, 500), 0.0) && juce::approximatelyEqual (valueAt (shaped, 4000), 0.0),
+            "square at the snap value inside the range only");
+    auto cleared = shaped;
+    clearRange (cleared, 960, 2880, false);
+    expect (std::none_of (cleared.begin(), cleared.end(), [] (const Point& q) { return q.tick > 960 && q.tick < 2880; }), "Clear empties the range");
+
+    // Writing a pass keeps the line outside it.
+    Points written { { 0, 0.0 }, { 9600, 0.0 } };
+    writePass (written, 1000, 2000, { { 1000, 0.0 }, { 1500, -10.0 }, { 2000, 0.0 } }, faderR);
+    expect (juce::approximatelyEqual (valueAt (written, 1500), -10.0) && juce::approximatelyEqual (valueAt (written, 500), 0.0)
+                && juce::approximatelyEqual (valueAt (written, 5000), 0.0), "write pass replaces only its range");
+
+    // Following edits.
+    Points edit { { 0, 0.0 }, { 960, -12.0 }, { 1920, 0.0 } };
+    moveRange (edit, 0, 1920, 3840, false);
+    expect (juce::approximatelyEqual (valueAt (edit, 3840 + 960), -12.0), "moved with the clip");
+    Points ins { { 0, 0.0 }, { 960, -12.0 } };
+    insertTime (ins, 480, 960);
+    expect (juce::approximatelyEqual (valueAt (ins, 1920), -12.0) && juce::approximatelyEqual (valueAt (ins, 480), valueAt (ins, 1440)),
+            "insert time holds the value over the gap");
+    deleteTime (ins, 480, 1440, false);
+    expect (juce::approximatelyEqual (valueAt (ins, 960), -12.0), "delete time pulls later points back");
+
+    // LFO.
+    Lfo lfo { true, 960, Wave::square, 1.0, 0.0 };
+    expect (juce::approximatelyEqual (lfoNorm (lfo, 100, 0.5), 1.0) && juce::approximatelyEqual (lfoNorm (lfo, 600, 0.5), 0.0), "square LFO swings the full range");
+    lfo.wave = Wave::random;
+    expect (juce::approximatelyEqual (lfoNorm (lfo, 10, 0.5), lfoNorm (lfo, 900, 0.5)), "random steps hold for a cycle");
+    expect (lfoFrom (toVar (Lfo { true, 320, Wave::saw, 0.5, 0.25 })) == Lfo { true, 320, Wave::saw, 0.5, 0.25 }, "LFO settings round-trip");
+
+    // Commands.
+    Ids::seedForTests (77);
+    auto doc = createNewSong ({ "Auto", 48000 });
+    SongEditor ed (*doc);
+    auto s = doc->getSong();
+    const auto vox = ed.addVocalBooth ("Vox", "in1", false, false);
+    const auto lane = ed.addAutoLane (vox, ParamId::fader, {}, { { 0, -3.0 } });
+    expect (lane.startsWith ("aut_") && ed.addAutoLane (vox, ParamId::fader) == lane, "one lane per parameter");
+    expect (AutoLane (s.findById (lane)).getMode() == Mode::read, "new lanes are in Read");
+    expect (ed.addAutoLane (vox, "deess_amount", "ins_0000000000000000").isEmpty(), "refused: an insert that is not on the track");
+    const auto vstrip = s.findTrack (vox).getStrip().getInsertInSlot (0).getId();
+    const auto paramLane = ed.addAutoLane (vox, "deess_amount", vstrip);
+    expect (paramLane.isNotEmpty(), "a lane for an insert's parameter");
+    doc->beginGesture ("Draw");
+    ed.setAutoPoints (lane, { { 0, -3.0 }, { 960, -6.0 } });
+    ed.setAutoPoints (lane, { { 0, -3.0 }, { 960, -9.0 } });
+    doc->endGesture();
+    expect (AutoLane (s.findById (lane)).getPoints().size() == 2, "points saved");
+    doc->getUndoManager().undo();
+    expect (AutoLane (s.findById (lane)).getPoints().size() == 1, "a drag is one undo step");
+    doc->getUndoManager().redo();
+
+    ed.setAutoPoints (paramLane, { { 0, 0.1 }, { 3840, 0.9 } });
+    const auto clip = ed.makeAutoClip (paramLane, 960, 2880);
+    auto pl = AutoLane (s.findById (paramLane));
+    expect (clip.startsWith ("acl_") && pl.getClips().size() == 1 && pl.getClips()[0].getLength() == 1920, "Make clip from a range");
+    expect (juce::approximatelyEqual (valueAt (pl.read ({}), 1920), valueAt (Points { { 0, 0.1 }, { 3840, 0.9 } }, 1920)),
+            "the clip plays what the lane played");
+    expect (ed.duplicateAutoClip (clip, 1920).isEmpty(), "copies never overlap");
+    const auto copy = ed.duplicateAutoClip (clip, 3840);
+    expect (copy.isNotEmpty() && AutoClip (s.findById (copy)).getLink().isEmpty(), "link toggle off: an independent copy");
+    ed.setPatternLink (true);
+    const auto linked = ed.duplicateAutoClip (clip, 5760);
+    ed.setAutoClipShape (linked, { { 0, 0.5 } });
+    expect (AutoClip (s.findById (clip)).getPoints().size() == 1 && AutoClip (s.findById (copy)).getPoints().size() == 2,
+            "linked copies share one shape; the unlinked copy keeps its own");
+    ed.makeAutoClipUnique (linked);
+    ed.setAutoClipShape (linked, { { 0, 0.7 } });
+    expect (juce::approximatelyEqual (AutoClip (s.findById (clip)).getPoints()[0].value, 0.5), "Make unique splits it off");
+    ed.setAutoClipBounds (copy, 960, 1920);
+    expect (AutoClip (s.findById (copy)).getStart() == 3840, "a clip cannot be moved over another");
+
+    // Lanes go with what they automate.
+    const auto sendBus = ed.addTrack (TrackType::bus, "Verb", BusKind::fx);
+    const auto send = s.findTrack (vox).getStrip().getSends().back().getId();
+    const auto sendLane = ed.addAutoLane (vox, ParamId::sendPrefix + send);
+    expect (sendLane.isNotEmpty(), "a send lane");
+    ed.deleteTrack (sendBus);
+    expect (! s.findById (sendLane).isValid(), "deleting the bus removes the send's lane");
+    ed.removeInsert (vox, 0);
+    expect (! s.findById (paramLane).isValid(), "removing an insert removes its lanes");
+    expect (s.findById (lane).isValid(), "strip lanes stay");
+
+    ed.setTrackAutoMode (vox, Mode::touch);
+    expect (AutoLane (s.findById (lane)).getMode() == Mode::touch, "mode for every lane of a track");
+    ed.setAutomationSuspended (true);
+    expect (s.isAutomationSuspended() && s.automationFollowsEdits(), "Suspend saved; follows edits on by default");
+    ed.removeAutoLane (lane);
+    expect (! s.findById (lane).isValid(), "lane removed");
 }
 
 static void testUndo()
@@ -1060,7 +1249,7 @@ static void testSongFolder()
     expect (folder.getFolder() == newFolder && loaded.doc->getSong().getName() == "Late Night v2", "document now belongs to the new folder");
 
     // A file from a newer Campus opens read-only and is never saved over.
-    auto newerText = session.loadFileAsString().replace ("\"formatVersion\": 5", "\"formatVersion\": 6");
+    auto newerText = session.loadFileAsString().replace ("\"formatVersion\": 6", "\"formatVersion\": 7");
     writeFileAtomically (session, newerText);
     auto newer = SongFolder (folderFile).load();
     expect (newer.result.wasOk() && newer.readOnly && newer.doc->isReadOnly(), "newer file opens read-only");
@@ -1170,6 +1359,7 @@ int main (int argc, char** argv)
     testUndo();
     testClipPitch();
     testClipGainAndFx();
+    testAutomation();
     testPatterns();
     testPatternEditing();
     testComp();

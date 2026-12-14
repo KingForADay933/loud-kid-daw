@@ -1,0 +1,656 @@
+{
+  "format": "campus-song",
+  "formatVersion": 6,
+  "savedBy": "Campus 0.0.1",
+  "song": {
+    "id": "sng_e3900d0764ae0a81",
+    "name": "Late Night",
+    "sampleRate": 48000,
+    "tempo": [
+      {
+        "bar": 1,
+        "bpm": 140.0
+      }
+    ],
+    "timeSignature": [
+      {
+        "bar": 1,
+        "numerator": 4,
+        "denominator": 4
+      }
+    ],
+    "key": {
+      "root": "F#",
+      "scale": "minor"
+    },
+    "loop": {
+      "enabled": true,
+      "start": 0,
+      "end": 15360
+    },
+    "punch": {
+      "enabled": true,
+      "start": 7680,
+      "end": 11520
+    },
+    "markers": [
+      {
+        "id": "mrk_b40189364fd5658f",
+        "number": 1,
+        "name": "Verse",
+        "tick": 3840
+      }
+    ],
+    "patternLink": false,
+    "playMode": "pattern",
+    "passCount": 2,
+    "audioPool": [
+      {
+        "id": "aud_a4f7dd8bcde5d322",
+        "file": "Audio/Lead Vox P001 T1.wav",
+        "hash": "abc123",
+        "sampleRate": 48000,
+        "channels": 1,
+        "length": 1843200
+      },
+      {
+        "id": "aud_1d7b2789463bda09",
+        "file": "Audio/Loop.wav",
+        "hash": "def456",
+        "sampleRate": 48000,
+        "channels": 2,
+        "length": 96000
+      },
+      {
+        "id": "aud_34fdbb69eba7a351",
+        "file": "Audio/Lead Vox P002 T1.wav",
+        "hash": "abc124",
+        "sampleRate": 48000,
+        "channels": 1,
+        "length": 960000
+      }
+    ],
+    "patterns": [
+      {
+        "id": "pat_1bdac5b0c85ab582",
+        "name": "Beat 1",
+        "track": "trk_7db867b6434cd32c",
+        "color": "#FFD23F",
+        "lengthTicks": 3840,
+        "stepTicks": 240,
+        "swing": 0.0,
+        "notes": [
+          {
+            "row": "row_3a818e6836957f63",
+            "tick": 0,
+            "lengthTicks": 240,
+            "velocity": 100
+          },
+          {
+            "row": "row_b7b028b25696a6bf",
+            "tick": 0,
+            "lengthTicks": 720,
+            "velocity": 110,
+            "note": 36,
+            "slide": true
+          },
+          {
+            "row": "row_8d4030ec3833cca0",
+            "tick": 960,
+            "lengthTicks": 240,
+            "velocity": 110
+          },
+          {
+            "row": "row_3a818e6836957f63",
+            "tick": 1920,
+            "lengthTicks": 240,
+            "velocity": 100
+          }
+        ]
+      }
+    ],
+    "tracks": [
+      {
+        "id": "trk_7db867b6434cd32c",
+        "type": "instrument",
+        "name": "Kit",
+        "color": "#9B6BFF",
+        "group": null,
+        "input": "",
+        "output": "trk_fbc2f7a68cecf125",
+        "armed": false,
+        "monitor": "auto",
+        "mute": false,
+        "solo": false,
+        "instrument": {
+          "id": "ins_e22a3f0e894ebb4c",
+          "type": "lka.talentshow",
+          "bypass": false,
+          "enabled": true,
+          "stateVersion": 0,
+          "params": {},
+          "extra": {}
+        },
+        "rows": [
+          {
+            "id": "row_3a818e6836957f63",
+            "name": "Kick",
+            "kind": "hit",
+            "target": "A1",
+            "root": 60,
+            "color": null,
+            "mute": false,
+            "solo": false
+          },
+          {
+            "id": "row_8d4030ec3833cca0",
+            "name": "Snare",
+            "kind": "hit",
+            "target": "A2",
+            "root": 60,
+            "color": null,
+            "mute": false,
+            "solo": false
+          },
+          {
+            "id": "row_838f76fcdb0d7591",
+            "name": "Clap",
+            "kind": "hit",
+            "target": "A3",
+            "root": 60,
+            "color": null,
+            "mute": false,
+            "solo": false
+          },
+          {
+            "id": "row_d1c28bf3b5a8a111",
+            "name": "Closed hat",
+            "kind": "hit",
+            "target": "A4",
+            "root": 60,
+            "color": null,
+            "mute": false,
+            "solo": false
+          },
+          {
+            "id": "row_b4ed2ed530fa8348",
+            "name": "Open hat",
+            "kind": "hit",
+            "target": "A5",
+            "root": 60,
+            "color": null,
+            "mute": false,
+            "solo": false
+          },
+          {
+            "id": "row_2f3dd845380fa4cf",
+            "name": "Perc",
+            "kind": "hit",
+            "target": "A6",
+            "root": 60,
+            "color": null,
+            "mute": false,
+            "solo": false
+          },
+          {
+            "id": "row_b7b028b25696a6bf",
+            "name": "808",
+            "kind": "note",
+            "target": "A7",
+            "root": 36,
+            "color": null,
+            "mute": false,
+            "solo": false
+          },
+          {
+            "id": "row_28ab76269b7983d0",
+            "name": "Keys",
+            "kind": "note",
+            "target": "A8",
+            "root": 60,
+            "color": null,
+            "mute": false,
+            "solo": false
+          }
+        ],
+        "lanes": [
+          {
+            "id": "lan_6331c617a49dc123",
+            "clips": [
+              {
+                "id": "clp_52b19e7a4f0bae5f",
+                "kind": "pattern",
+                "lock": "beat",
+                "start": 0,
+                "length": 3840,
+                "source": "pat_1bdac5b0c85ab582",
+                "offset": 0,
+                "gain": 0.0,
+                "muted": false
+              }
+            ]
+          }
+        ],
+        "automation": [
+          {
+            "id": "aut_086c048baf3902e4",
+            "param": "mute",
+            "mode": "read",
+            "points": [
+              [0, 0.0, 0.0, 2],
+              [3840, 1.0, 0.0, 2]
+            ]
+          }
+        ],
+        "strip": {
+          "fader": 0.0,
+          "pan": 0.0,
+          "inserts": [],
+          "sends": [
+            {
+              "id": "snd_88de63c5302a2049",
+              "target": "trk_ca3467334056213e",
+              "level": "-inf",
+              "preFader": false,
+              "sidechainOnly": false
+            }
+          ]
+        }
+      },
+      {
+        "id": "trk_ca3467334056213e",
+        "type": "bus",
+        "name": "Reverb",
+        "color": "#FF8A3D",
+        "group": null,
+        "busKind": "fx",
+        "sendsPreFader": false,
+        "input": "",
+        "output": "trk_fbc2f7a68cecf125",
+        "armed": false,
+        "monitor": "auto",
+        "mute": false,
+        "solo": false,
+        "strip": {
+          "fader": 0.0,
+          "pan": 0.0,
+          "inserts": [
+            {
+              "id": "ins_ca1cba7da9c92b8d",
+              "slot": 0,
+              "type": "vst3",
+              "bypass": false,
+              "enabled": true,
+              "stateFile": "Plugins/ins_ca1cba7da9c92b8d.vst3state"
+            }
+          ],
+          "sends": []
+        }
+      },
+      {
+        "id": "trk_e2171564349ce4f2",
+        "type": "vocal",
+        "name": "Lead Vox",
+        "color": "#FFD23F",
+        "group": null,
+        "input": "in1",
+        "output": "trk_fbc2f7a68cecf125",
+        "armed": true,
+        "monitor": "off",
+        "mute": false,
+        "solo": false,
+        "lanes": [
+          {
+            "id": "lan_042c90276ff6f9a5",
+            "clips": []
+          }
+        ],
+        "takes": [
+          {
+            "id": "tak_da5d3a69b2931805",
+            "pass": "pas_d3db0397881cd037",
+            "rating": 4,
+            "color": "#FFD23F",
+            "created": "2026-12-11T20:00:00.000Z",
+            "clips": [
+              {
+                "id": "clp_da5d3a69b2931805",
+                "kind": "audio",
+                "lock": "time",
+                "start": 384000,
+                "length": 1459200,
+                "source": "aud_a4f7dd8bcde5d322",
+                "offset": 0,
+                "gain": 0.0,
+                "muted": false,
+                "fadeIn": {
+                  "length": 0,
+                  "curve": 0.0,
+                  "crossover": 0.0,
+                  "manual": false
+                },
+                "fadeOut": {
+                  "length": 0,
+                  "curve": 0.0,
+                  "crossover": 0.0,
+                  "manual": false
+                }
+              }
+            ]
+          },
+          {
+            "id": "tak_32b05d488bc50ddb",
+            "name": "Hook fix",
+            "pass": "pas_6a15769bfbb8cd3b",
+            "rating": 0,
+            "color": "#FF4F9A",
+            "created": "2026-12-11T20:00:00.000Z",
+            "clips": [
+              {
+                "id": "clp_32b05d488bc50ddb",
+                "kind": "audio",
+                "lock": "time",
+                "start": 576000,
+                "length": 192000,
+                "source": "aud_34fdbb69eba7a351",
+                "offset": 96000,
+                "gain": 0.0,
+                "muted": false,
+                "fadeIn": {
+                  "length": 0,
+                  "curve": 0.0,
+                  "crossover": 0.0,
+                  "manual": false
+                },
+                "fadeOut": {
+                  "length": 0,
+                  "curve": 0.0,
+                  "crossover": 0.0,
+                  "manual": false
+                },
+                "pitch": {
+                  "notes": [
+                    {
+                      "correct": 0.8,
+                      "drift": 0.0,
+                      "formant": 0.0,
+                      "length": 21600,
+                      "start": 192000,
+                      "targetNote": 67.0
+                    },
+                    {
+                      "correct": 1.0,
+                      "drift": 0.3,
+                      "formant": -1.5,
+                      "length": 9600,
+                      "split": true,
+                      "start": 213600,
+                      "targetNote": 65.0
+                    }
+                  ],
+                  "voiceRange": "mid"
+                },
+                "gainLine": [
+                  [96000, 0.0],
+                  [144000, -6.5, 0.5],
+                  [192000, -2.0]
+                ]
+              }
+            ]
+          }
+        ],
+        "comp": [
+          {
+            "start": 384000,
+            "length": 192000,
+            "take": "tak_da5d3a69b2931805"
+          },
+          {
+            "start": 576000,
+            "length": 192000,
+            "take": "tak_32b05d488bc50ddb",
+            "fade": 4800
+          },
+          {
+            "start": 768000,
+            "length": 1075200,
+            "take": "tak_da5d3a69b2931805"
+          }
+        ],
+        "clipFx": [
+          {
+            "id": "cfx_8598edf3ea3eb262",
+            "start": 960000,
+            "length": 96000,
+            "cutTail": false,
+            "inserts": [
+              {
+                "id": "ins_6af965515415eee5",
+                "slot": 0,
+                "type": "vst3",
+                "bypass": false,
+                "enabled": true,
+                "stateFile": "Plugins/ins_6af965515415eee5.vst3state"
+              }
+            ]
+          }
+        ],
+        "automation": [
+          {
+            "id": "aut_dceeebf287ffb945",
+            "param": "fader",
+            "mode": "latch",
+            "points": [
+              [0, -3.0],
+              [7680, -6.5, 0.0, 1],
+              [15360, -144.0]
+            ]
+          },
+          {
+            "id": "aut_5cb099b8270634c0",
+            "param": "deess_amount",
+            "insert": "ins_45b59624d61ce585",
+            "mode": "read",
+            "clips": [
+              {
+                "id": "acl_1a164c97ece58c65",
+                "start": 3840,
+                "length": 1920,
+                "link": "lnk_1e12379be2dc2be7",
+                "points": [
+                  [0, 0.2],
+                  [1920, 0.8, -0.5]
+                ],
+                "lfo": {
+                  "depth": 0.5,
+                  "on": true,
+                  "phase": 0.25,
+                  "rate": 480.0,
+                  "wave": "triangle"
+                }
+              },
+              {
+                "id": "acl_618df3012c0aaf72",
+                "start": 7680,
+                "length": 1920,
+                "link": "lnk_1e12379be2dc2be7",
+                "points": [
+                  [0, 0.2],
+                  [1920, 0.8, -0.5]
+                ],
+                "lfo": {
+                  "depth": 0.5,
+                  "on": true,
+                  "phase": 0.25,
+                  "rate": 480.0,
+                  "wave": "triangle"
+                }
+              }
+            ]
+          }
+        ],
+        "strip": {
+          "fader": -3.0,
+          "pan": -0.33,
+          "inserts": [
+            {
+              "id": "ins_45b59624d61ce585",
+              "slot": 0,
+              "type": "lka.vstrip",
+              "bypass": false,
+              "enabled": true,
+              "stateVersion": 0,
+              "params": {
+                "deess_amount": 0.35
+              },
+              "extra": {}
+            }
+          ],
+          "sends": [
+            {
+              "id": "snd_28937b92c40f13d3",
+              "target": "trk_ca3467334056213e",
+              "level": -12.5,
+              "preFader": false,
+              "sidechainOnly": false
+            }
+          ]
+        }
+      },
+      {
+        "id": "trk_ac54b02504013f78",
+        "type": "audio",
+        "name": "Guitar",
+        "color": "#FF4F9A",
+        "group": null,
+        "input": "",
+        "output": "trk_fbc2f7a68cecf125",
+        "armed": false,
+        "monitor": "auto",
+        "mute": false,
+        "solo": false,
+        "lanes": [
+          {
+            "id": "lan_85a26cb0b308ed63",
+            "clips": [
+              {
+                "id": "clp_b9f9e78497b3e825",
+                "kind": "audio",
+                "lock": "beat",
+                "start": 7680,
+                "length": 96000,
+                "source": "aud_1d7b2789463bda09",
+                "offset": 0,
+                "gain": 0.0,
+                "muted": false,
+                "fadeIn": {
+                  "length": 480,
+                  "curve": 0.25,
+                  "crossover": 0.0,
+                  "manual": true
+                },
+                "fadeOut": {
+                  "length": 0,
+                  "curve": 0.0,
+                  "crossover": 0.0,
+                  "manual": false
+                },
+                "clipFx": [
+                  {
+                    "id": "ins_0a09ee5ded726c35",
+                    "slot": 0,
+                    "type": "lka.vstrip",
+                    "bypass": false,
+                    "enabled": true,
+                    "stateVersion": 0,
+                    "params": {
+                      "deess_amount": 0.5
+                    },
+                    "extra": {}
+                  }
+                ],
+                "cutTail": true
+              }
+            ]
+          }
+        ],
+        "strip": {
+          "fader": 0.0,
+          "pan": 0.0,
+          "inserts": [],
+          "sends": [
+            {
+              "id": "snd_7c0b3335047f7da2",
+              "target": "trk_ca3467334056213e",
+              "level": "-inf",
+              "preFader": false,
+              "sidechainOnly": false
+            }
+          ]
+        }
+      },
+      {
+        "id": "trk_fbc2f7a68cecf125",
+        "type": "bus",
+        "name": "Mix bus",
+        "color": "#FFFAF0",
+        "group": null,
+        "busKind": "mix",
+        "input": "",
+        "output": "trk_d70ac13c6bdc84d2",
+        "armed": false,
+        "monitor": "auto",
+        "mute": false,
+        "solo": false,
+        "strip": {
+          "fader": 0.0,
+          "pan": 0.0,
+          "inserts": [
+            {
+              "id": "ins_cf0274f56298b347",
+              "slot": 0,
+              "type": "lka.assembly",
+              "bypass": false,
+              "enabled": true,
+              "stateVersion": 0,
+              "params": {},
+              "extra": {}
+            }
+          ],
+          "sends": []
+        }
+      },
+      {
+        "id": "trk_d70ac13c6bdc84d2",
+        "type": "master",
+        "name": "Master",
+        "color": "#FFFAF0",
+        "group": null,
+        "input": "",
+        "output": "out1+2",
+        "armed": false,
+        "monitor": "auto",
+        "mute": false,
+        "solo": false,
+        "strip": {
+          "fader": 0.0,
+          "pan": 0.0,
+          "inserts": [
+            {
+              "id": "ins_25a93810e317bf10",
+              "slot": 0,
+              "type": "lka.honorroll",
+              "bypass": false,
+              "enabled": true,
+              "stateVersion": 0,
+              "params": {},
+              "extra": {}
+            }
+          ],
+          "sends": []
+        }
+      }
+    ],
+    "automationFollowsEdits": false
+  }
+}

@@ -37,6 +37,10 @@ std::map<juce::String, std::vector<Field>> buildTable()
         { P::audioPool, K::list, N::AudioFile },
         { P::patterns, K::list, N::Pattern },
         { P::tracks, K::list, N::Track },
+        // format 6 (Spec 18), each only when not the default: "Automation follows edits" off,
+        // and the transport bar's Automation switch off (suspended).
+        { P::automationFollowsEdits, K::boolean },
+        { P::automationSuspended, K::boolean },
         { P::exportSettings, K::object },
     };
     t[N::TempoPoint.toString()] = { { P::bar, K::integer }, { P::bpm, K::number } };
@@ -72,7 +76,20 @@ std::map<juce::String, std::vector<Field>> buildTable()
         { P::takes, K::list, N::Take },
         { P::comp, K::list, N::CompSegment },
         { P::clipFx, K::list, N::FxRange }, // format 5 (Spec 17): Vocal tracks, FX on comp ranges
+        { P::automation, K::list, N::AutoLane }, // format 6 (Spec 18)
         { P::strip, K::child, N::Strip },
+    };
+    // An automation lane (Spec 18): which parameter (a strip control, or an insert's parameter
+    // with the insert's id), its write mode, its points [tick, value(, curve(, shape))] and its
+    // automation clips.
+    t[N::AutoLane.toString()] = {
+        { P::id, K::string }, { P::param, K::string }, { P::insert, K::string }, { P::mode, K::string },
+        { P::points, K::points }, { P::clips, K::list, N::AutoClip },
+    };
+    // An automation clip: ticks; its shape's points start at 0. Linked copies share `link`.
+    t[N::AutoClip.toString()] = {
+        { P::id, K::string }, { P::start, K::integer }, { P::length, K::integer }, { P::link, K::string },
+        { P::points, K::points }, { P::lfo, K::object },
     };
     // A stretch of a Vocal track's comp lane with its own clip FX (Spec 17: effects follow the
     // timeline, so swiping another take in keeps them). Samples.

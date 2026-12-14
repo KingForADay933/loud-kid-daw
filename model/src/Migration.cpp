@@ -73,6 +73,9 @@ const std::vector<MigrationStep>& shippedMigrations()
         // 4 -> 5 (Spec 17): adds optional keys only (clip "gainLine", "clipFx", "cutTail"; track
         // "clipFx" ranges). A format 4 song has none, so nothing to change.
         { 4, [] (juce::var&) { return juce::Result::ok(); } },
+        // 5 -> 6 (Spec 18): adds optional keys only (track "automation"; song
+        // "automationFollowsEdits", "automationSuspended"). Nothing to change.
+        { 5, [] (juce::var&) { return juce::Result::ok(); } },
     };
     return steps;
 }

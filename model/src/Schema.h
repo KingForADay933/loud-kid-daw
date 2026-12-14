@@ -38,6 +38,8 @@ namespace NodeType
     CAMPUS_ID (Insert)
     CAMPUS_ID (Send)
     CAMPUS_ID (FxRange)  // format 5 (Spec 17): clip FX on a stretch of a Vocal track's comp
+    CAMPUS_ID (AutoLane) // format 6 (Spec 18): one automation lane of a track
+    CAMPUS_ID (AutoClip) // format 6 (Spec 18): an automation clip on a lane
 #undef CAMPUS_ID
 }
 
@@ -72,6 +74,9 @@ namespace P
     CAMPUS_P (pitch)
     // clip gain line and clip FX (Spec 17; format 5)
     CAMPUS_P (gainLine) CAMPUS_P (clipFx) CAMPUS_P (cutTail)
+    // automation (Spec 18; format 6)
+    CAMPUS_P (automation) CAMPUS_P (param) CAMPUS_P (insert) CAMPUS_P (mode) CAMPUS_P (points)
+    CAMPUS_P (link) CAMPUS_P (lfo) CAMPUS_P (automationFollowsEdits) CAMPUS_P (automationSuspended)
     // take, comp
     CAMPUS_P (audio) CAMPUS_P (pass) CAMPUS_P (rating) CAMPUS_P (created) CAMPUS_P (take) CAMPUS_P (fade)
     // strip, insert, send
@@ -108,7 +113,7 @@ enum class FieldKind
     pan,        // -1 to 1, 2 decimals
     object,     // free JSON object (params, extra), keys written in sorted order
     list,       // array of child nodes; the container node's type is the key
-    points,     // array of short number arrays, one per line (a clip's gain line: [offset, dB(, curve)])
+    points,     // array of short number arrays, one per line (gain line [offset, dB(, curve)]; automation [tick, value(, curve(, shape))])
     child       // one child node of the given type
 };
 
@@ -124,10 +129,11 @@ struct Field
 const std::vector<Field>* fieldsFor (const juce::Identifier& nodeType);
 
 /** The current session format version (Spec 2, "Versioning and migration"). */
-inline constexpr int currentFormatVersion = 5; // 2: take names, comp fades, punch markers (Spec 8)
+inline constexpr int currentFormatVersion = 6; // 2: take names, comp fades, punch markers (Spec 8)
                                                 // 3: takes hold clips (free take lanes)
                                                 // 4: clip "pitch" (inline VPitch edits, Spec 14)
                                                 // 5: clip "gainLine", "clipFx", "cutTail"; track "clipFx" ranges (Spec 17)
+                                                // 6: track "automation" lanes; song automation switches (Spec 18)
 inline constexpr const char* formatName = "campus-song";
 
 /** Ticks per quarter note for beat-locked positions (Spec 1). */
