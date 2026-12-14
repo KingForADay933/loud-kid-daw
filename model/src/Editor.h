@@ -140,6 +140,46 @@ public:
     /** Export panel settings, saved with the song (Spec 12). Not an undo step. */
     void setExportSettings (const juce::var& settings);
 
+    // ---- Automation (Spec 18) -------------------------------------------------------------
+    //
+    // Lanes belong to tracks (not patterns, Spec 18 Q38). Points are ticks; values are in the
+    // parameter's own units, rounded by the caller (it knows the parameter's range).
+
+    /** A lane for a parameter: "fader", "pan", "mute", "send:<id>", "bypass" + insert id, or an
+        insert's parameter + its id. If the track already has that lane, returns its id. New lanes
+        are in Read (Spec 18 Q32); `points` may hold the starting value (flat line). */
+    juce::String addAutoLane (const juce::String& trackId, const juce::String& param, const juce::String& insertId = {},
+                              const autom::Points& points = {});
+    void removeAutoLane (const juce::String& laneId);
+    /** Replaces a lane's points. Merges inside a gesture (a drag, a write pass). */
+    void setAutoPoints (const juce::String& laneId, const autom::Points&, const juce::String& what = "Automation");
+    void setAutoMode (const juce::String& laneId, autom::Mode);
+    /** Every lane of a track (the mode chip on its mixer strip). */
+    void setTrackAutoMode (const juce::String& trackId, autom::Mode);
+    /** An automation clip on a lane (ticks, shape points from 0). Refused (empty id) where it would
+        overlap another clip. */
+    juce::String addAutoClip (const juce::String& laneId, juce::int64 start, juce::int64 length,
+                              const autom::Points& shape, const juce::String& link = {});
+    /** Make clip (Spec 18): the lane's points in [start, end) become a clip; the lane keeps its
+        values at the edges. One undo step. Returns the clip id. */
+    juce::String makeAutoClip (const juce::String& laneId, juce::int64 start, juce::int64 end);
+    /** Moves or trims a clip; refused where it would overlap another. */
+    void setAutoClipBounds (const juce::String& clipId, juce::int64 start, juce::int64 length);
+    /** Copy (Ctrl+D, Shift-drag): linked when the pattern link toggle is on (Spec 1), else its
+        own shape. Refused where it would overlap. */
+    juce::String duplicateAutoClip (const juce::String& clipId, juce::int64 newStart);
+    /** A clip's shape, and every clip linked to it. Merges inside a gesture. */
+    void setAutoClipShape (const juce::String& clipId, const autom::Points&);
+    /** Repeat as LFO on a clip and its linked copies. */
+    void setAutoClipLfo (const juce::String& clipId, const autom::Lfo&);
+    /** "Make unique": the clip leaves its link. */
+    void makeAutoClipUnique (const juce::String& clipId);
+    void removeAutoClip (const juce::String& clipId);
+    /** Edit menu (Spec 18 Q35). Saved with the song; not an undo step. */
+    void setAutomationFollowsEdits (bool);
+    /** The transport bar's Automation switch (Suspend). Saved with the song; not an undo step. */
+    void setAutomationSuspended (bool);
+
     // ---- Patterns and rows --------------------------------------------------------------
     juce::String addPattern (const juce::String& trackId, const juce::String& name = {});
     /** New / Clone: a copy with a new id and the next numbered name. */
@@ -293,6 +333,10 @@ private:
     std::vector<std::pair<juce::int64, juce::int64>> heardRanges (const juce::ValueTree& take, juce::int64 start, juce::int64 end) const;
     void toTimeLock (juce::ValueTree clip, juce::UndoManager*);
     juce::ValueTree findInsert (const juce::String& trackId, int slot) const;
+    /** Removes the lanes that automate an insert (or, with a param, that one strip control). */
+    void dropAutomation (juce::ValueTree track, const juce::String& insertId, const juce::String& param, juce::UndoManager*);
+    juce::ValueTree autoClipsAround (const juce::String& clipId, juce::ValueTree& clip) const;
+    bool autoClipFits (const juce::ValueTree& clips, juce::int64 start, juce::int64 length, const juce::ValueTree& except) const;
     juce::ValueTree findRow (const juce::String& trackId, const juce::String& rowId) const;
     void writeNote (juce::ValueTree note, const NoteData&, const Pattern&, juce::UndoManager*);
     std::vector<int> sortNotes (juce::ValueTree notes, const std::vector<juce::ValueTree>& follow, juce::UndoManager*);

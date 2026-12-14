@@ -1,5 +1,7 @@
 // LKA Campus timeline panel. AGPLv3.
 #include "TimelinePanel.h"
+#include "MixerLogic.h"
+#include "Processor.h"
 
 namespace campus
 {
@@ -265,7 +267,7 @@ void Ruler::mouseDown (const juce::MouseEvent& e)
                                                                   : state.getEdits().songEndTick();
                 state.range = { t, end, {} };
                 for (auto& r : state.layoutRows())
-                    if (! r.isGroup) state.range.trackIds.add (r.track.getId());
+                    if (! r.noClips()) state.range.trackIds.add (r.track.getId());
                 state.selectedClips.clear();
                 state.changed();
                 return;
@@ -316,13 +318,28 @@ TrackHeaders::Buttons TrackHeaders::buttonsFor (const TimelineRow& r, int y) con
 {
     Buttons b;
     const int bx = 12 + r.depth * 12, by = y + r.mainHeight - 26;
+    if (r.isBusRow)
+    {
+        // Spec 18: a bus or the master at the bottom, only for its automation.
+        const int ty = y + (r.mainHeight - 20) / 2;
+        b.automation = { getWidth() - 30, ty, 22, 20 };
+        if (r.track.getType() != TrackType::master)
+        {
+            b.mute = { getWidth() - 82, ty, 22, 20 };
+            b.solo = { getWidth() - 56, ty, 22, 20 };
+        }
+        return b;
+    }
     if (r.isGroup)
     {
         b.fold = { 8 + r.depth * 12, y + 7, 16, 16 };
-        b.mute = { getWidth() - 56, y + 5, 22, 20 };
-        b.solo = { getWidth() - 30, y + 5, 22, 20 };
+        b.mute = { getWidth() - 82, y + 5, 22, 20 };
+        b.solo = { getWidth() - 56, y + 5, 22, 20 };
+        b.automation = { getWidth() - 30, y + 5, 22, 20 };
         return b;
     }
+    // Spec 18: the A button shows the track's automation lanes.
+    b.automation = { getWidth() - (r.hasTakes ? 92 : 30), y + 6, 22, 18 };
     int x = bx;
     // Instrument tracks arm too (Spec 16): the MIDI keyboard plays and records into them.
     if (r.track.getType() == TrackType::audio || r.track.getType() == TrackType::vocal || r.track.getType() == TrackType::instrument)
@@ -521,15 +538,20 @@ void TrackHeaders::paint (juce::Graphics& g)
         g.setColour (colour);
         g.fillRect (0, y, 3, r.height - 1);
         for (auto& lane : r.takeLanes) paintTakeLane (g, r, lane);
+        for (auto& lane : r.autoLanes) paintAutoLane (g, r, lane);
 
         const int x = 12 + r.depth * 12 + (r.isGroup ? 18 : 0);
         g.setColour (colour);
         g.fillRoundedRectangle ((float) x, (float) y + 10.0f, 10.0f, 10.0f, 3.0f);
         g.setColour (Pal::text());
         g.setFont (lkc::Fonts::body (13.0f, true));
-        g.drawText (r.track.getName(), x + 16, y + 5, getWidth() - x - 24, 20, juce::Justification::centredLeft, true);
         auto b = buttonsFor (r, y);
-        if (! r.isGroup && r.mainHeight >= 50)
+        if (r.isBusRow)
+            g.drawText (r.track.getName(), x + 16, y, getWidth() - x - 100, r.mainHeight, juce::Justification::centredLeft, true);
+        else
+            g.drawText (r.track.getName(), x + 16, y + 5, (b.automation.isEmpty() ? getWidth() - 8 : b.automation.getX() - 4) - x - 16, 20,
+                        juce::Justification::centredLeft, true);
+        if (! r.noClips() && r.mainHeight >= 50)
         {
             g.setColour (Pal::muted());
             g.setFont (lkc::Fonts::body (11.0f));
@@ -539,7 +561,7 @@ void TrackHeaders::paint (juce::Graphics& g)
 
         auto drawButton = [&] (juce::Rectangle<int> area, const char* text, bool on, juce::Colour onColour)
         {
-            if (area.isEmpty() || (! r.isGroup && r.mainHeight < 46)) return;
+            if (area.isEmpty() || (! r.noClips() && r.mainHeight < 46)) return;
             g.setColour (on ? onColour : Pal::raised());
             g.fillRoundedRectangle (area.toFloat(), 4.0f);
             g.setColour (on ? onColour : Pal::outline());
@@ -575,6 +597,18 @@ void TrackHeaders::paint (juce::Graphics& g)
         }
         if (! b.tune.isEmpty())
             drawButton (b.tune, "Tune", false, Pal::violet());
+        if (! b.automation.isEmpty())
+        {
+            const bool shown = state.shownAutomation.count (r.track.getId()) > 0;
+            bool hasData = false;
+            for (auto& l : r.track.getAutomation()) hasData = hasData || l.hasData();
+            drawButton (b.automation, "A", shown, Pal::yellow());
+            if (hasData && ! shown)
+            {
+                g.setColour (Pal::yellow());
+                g.fillEllipse ((float) b.automation.getRight() - 6.0f, (float) b.automation.getY() + 2.0f, 4.0f, 4.0f);
+            }
+        }
         if (r.isGroup)
         {
             juce::Path arrow;
@@ -635,8 +669,20 @@ void TrackHeaders::mouseDown (const juce::MouseEvent& e)
         if (e.y < y || e.y >= y + r.height) continue;
         if (auto* lane = r.takeLaneAt (e.y + state.verticalScroll))
             if (takeLaneMouseDown (e, r, *lane)) return;
+        if (auto* lane = r.autoLaneAt (e.y + state.verticalScroll))
+        {
+            autoLaneMouseDown (e, r, *lane);
+            return;
+        }
         auto b = buttonsFor (r, y);
         const auto id = r.track.getId();
+        if (b.automation.contains (e.getPosition())) { toggleAutomation (r); return; }
+        if (r.isBusRow)
+        {
+            if (b.mute.contains (e.getPosition())) editor.setMute (id, ! r.track.isMuted());
+            else if (b.solo.contains (e.getPosition())) editor.setSolo (id, ! r.track.isSoloed());
+            return;
+        }
         if (b.takesFold.contains (e.getPosition()))
         {
             if (state.foldedTakes.count (id)) state.foldedTakes.erase (id); else state.foldedTakes.insert (id);
@@ -791,6 +837,176 @@ void TrackHeaders::mouseWheelMove (const juce::MouseEvent&, const juce::MouseWhe
 {
     state.verticalScroll = juce::jlimit (0, juce::jmax (0, state.contentHeight() - getHeight() + 40),
                                          state.verticalScroll - (int) (w.deltaY * 300.0f));
+    state.changed();
+}
+
+// ---- Automation lane headers (Spec 18) -----------------------------------------------------------
+
+TrackHeaders::AutoParts TrackHeaders::autoPartsFor (int y) const
+{
+    AutoParts p;
+    p.name = { 14, y + 4, getWidth() - 44, 18 };
+    p.remove = { getWidth() - 26, y + 4, 18, 18 };
+    p.mode = { 14, y + 25, 56, 17 };
+    p.value = { 76, y + 25, getWidth() - 84, 17 };
+    return p;
+}
+
+void TrackHeaders::paintAutoLane (juce::Graphics& g, const TimelineRow& r, const AutoLaneRow& l)
+{
+    const int y = l.y - state.verticalScroll;
+    if (y > getHeight() || y + l.height < 0) return;
+    auto lane = AutoLane (state.getDocument().getSong().findById (l.laneId));
+    if (! lane.isValid()) return;
+    g.setColour (Pal::bg().withAlpha (0.55f));
+    g.fillRect (3, y, getWidth() - 3, l.height);
+    g.setColour (Pal::outline());
+    g.fillRect (3, y + l.height - 1, getWidth() - 3, 1);
+    const ParamRef ref { r.track.getId(), lane.getParam(), lane.getInsertId() };
+    auto p = autoPartsFor (y);
+    // Name, with a small arrow: click to pick another parameter.
+    g.setColour (Pal::text());
+    g.setFont (lkc::Fonts::body (11.0f, true));
+    g.drawText (state.paramName (ref) + juce::String (juce::CharPointer_UTF8 (" \xe2\x96\xbe")), p.name, juce::Justification::centredLeft, true);
+    g.setColour (Pal::muted());
+    g.setFont (lkc::Fonts::body (13.0f, true));
+    g.drawText (juce::String (juce::CharPointer_UTF8 ("\xc3\x97")), p.remove, juce::Justification::centred);
+    // Mode chip: Read is quiet, writing modes are lit.
+    const auto mode = lane.getMode();
+    const bool writing = mode == autom::Mode::touch || mode == autom::Mode::latch || mode == autom::Mode::write;
+    const auto chip = mode == autom::Mode::off ? Pal::raised() : writing ? Pal::pink() : Pal::yellow().withAlpha (0.8f);
+    g.setColour (chip);
+    g.fillRoundedRectangle (p.mode.toFloat(), 4.0f);
+    g.setColour (mode == autom::Mode::off ? Pal::muted() : Pal::ink());
+    g.setFont (lkc::Fonts::body (10.0f, true));
+    g.drawText (autom::modeName (mode) + juce::String (juce::CharPointer_UTF8 (" \xe2\x96\xbe")), p.mode, juce::Justification::centred);
+    // The value at the playhead.
+    const double v = state.getAutomation().displayValue (ref, state.getAutomation().ownValue (ref));
+    g.setColour (Pal::muted());
+    g.setFont (lkc::Fonts::body (10.0f));
+    g.drawText (state.valueText (ref, v), p.value, juce::Justification::centredLeft, true);
+}
+
+bool TrackHeaders::autoLaneMouseDown (const juce::MouseEvent& e, const TimelineRow& r, const AutoLaneRow& l)
+{
+    const int y = l.y - state.verticalScroll;
+    auto p = autoPartsFor (y);
+    auto lane = AutoLane (state.getDocument().getSong().findById (l.laneId));
+    if (! lane.isValid()) return false;
+    const auto laneId = l.laneId;
+    if (p.remove.contains (e.getPosition()))
+    {
+        SongEditor (state.getDocument()).removeAutoLane (laneId);
+        state.changed();
+        return true;
+    }
+    if (p.mode.contains (e.getPosition()))
+    {
+        juce::PopupMenu m;
+        const auto mode = lane.getMode();
+        const char* tips[] = { "Off: the lane is ignored", "Read: plays the lane", "Touch: writes while you hold a control",
+                               "Latch: writes from your first touch until stop", "Write: writes the whole pass" };
+        for (int i = 0; i < 5; ++i) m.addItem (1 + i, tips[i], true, (int) mode == i);
+        m.addSeparator();
+        m.addItem (10, "Set every lane on this track");
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea (localAreaToGlobal (p.mode)),
+                         [this, laneId, trackId = r.track.getId(), mode] (int c)
+        {
+            SongEditor ed (state.getDocument());
+            if (c >= 1 && c <= 5) ed.setAutoMode (laneId, (autom::Mode) (c - 1));
+            if (c == 10) ed.setTrackAutoMode (trackId, mode);
+            state.changed();
+        });
+        return true;
+    }
+    if (p.name.contains (e.getPosition()) || e.mods.isPopupMenu())
+    {
+        showParamPicker (r.track.getId(), laneId, p.name);
+        return true;
+    }
+    return true;
+}
+
+void TrackHeaders::showParamPicker (const juce::String& trackId, const juce::String& laneId, juce::Rectangle<int> area)
+{
+    auto song = state.getDocument().getSong();
+    auto track = song.findTrack (trackId);
+    if (! track.isValid()) return;
+    std::vector<ParamRef> refs;
+    juce::PopupMenu m;
+    auto add = [&] (juce::PopupMenu& menu, const ParamRef& ref, const juce::String& label)
+    {
+        refs.push_back (ref);
+        const bool has = track.findAutoLane (ref.param, ref.insertId).isValid();
+        menu.addItem ((int) refs.size(), label, true, has);
+    };
+    add (m, { trackId, autom::ParamId::fader, {} }, "Fader");
+    if (track.getType() != TrackType::master)
+    {
+        add (m, { trackId, autom::ParamId::pan, {} }, "Pan");
+        add (m, { trackId, autom::ParamId::mute, {} }, "Mute");
+    }
+    const auto sends = track.getStrip().getSends();
+    if (! sends.empty())
+    {
+        juce::PopupMenu sm;
+        for (auto& s : sends) add (sm, { trackId, autom::ParamId::sendPrefix + s.getId(), {} }, mixer::sendLabel (song, s));
+        m.addSubMenu ("Sends", sm);
+    }
+    auto insertMenu = [&] (const Insert& ins, bool canBypass)
+    {
+        if (! ins.isValid() || ins.getType() == InsertType::duck) return;   // Duck is keyed, not automated
+        juce::PopupMenu im;
+        if (canBypass) add (im, { trackId, autom::ParamId::bypass, ins.getId() }, "Bypass");
+        bool any = false;
+        if (auto* a = state.mixerAudio())
+            if (auto proc = a->findProcessor (ins.getId()))
+                for (auto& ap : proc->automatableParameters())
+                {
+                    add (im, { trackId, ap.id, ins.getId() }, ap.name);
+                    any = true;
+                }
+        if (! any && ins.isBuiltIn())   // no engine yet: the saved parameters
+            if (auto* obj = ins.getParams().getDynamicObject())
+                for (auto& prop : obj->getProperties())
+                    add (im, { trackId, prop.name.toString(), ins.getId() }, prop.name.toString());
+        const auto name = state.paramName ({ trackId, autom::ParamId::bypass, ins.getId() }).upToLastOccurrenceOf (":", false, false);
+        m.addSubMenu (name, im);
+    };
+    if (track.getType() == TrackType::instrument || track.getInstrument().isValid())
+    {
+        m.addSeparator();
+        insertMenu (track.getInstrument(), false);
+    }
+    const auto inserts = track.getStrip().getInserts();
+    if (! inserts.empty()) m.addSeparator();
+    for (auto& ins : inserts) insertMenu (ins, true);
+
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea (localAreaToGlobal (area)), [this, refs, laneId, trackId] (int c)
+    {
+        if (c <= 0 || c > (int) refs.size()) return;
+        const auto& ref = refs[(size_t) c - 1];
+        auto track = state.getDocument().getSong().findTrack (trackId);
+        // An untouched lane (one flat point, no clips) becomes the new parameter; otherwise both stay.
+        auto old = AutoLane (state.getDocument().getSong().findById (laneId));
+        const bool replace = old.isValid() && ! track.findAutoLane (ref.param, ref.insertId).isValid()
+                          && old.getPoints().size() <= 1 && old.getClips().empty();
+        state.getDocument().beginGesture ("Pick automation parameter");
+        if (replace) SongEditor (state.getDocument()).removeAutoLane (laneId);
+        state.showAutomationFor (ref);
+        state.getDocument().endGesture();
+        state.changed();
+    });
+}
+
+void TrackHeaders::toggleAutomation (const TimelineRow& r)
+{
+    const auto id = r.track.getId();
+    if (state.shownAutomation.count (id) > 0) { state.shownAutomation.erase (id); state.changed(); return; }
+    if (r.track.getAutomation().empty())
+        state.showAutomationFor ({ id, autom::ParamId::fader, {} });   // a first lane: the fader
+    else
+        state.shownAutomation.insert (id);
     state.changed();
 }
 

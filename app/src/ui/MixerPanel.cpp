@@ -260,6 +260,23 @@ public:
     Track track() const { return panel.doc().getSong().findTrack (trackId); }
     bool isMaster() const { return track().getType() == TrackType::master; }
 
+    // Automation (Spec 18): every control goes through the writer, and shows what plays.
+    AutomationWriter& aw() const { return panel.state.getAutomation(); }
+    ParamRef ref (const juce::String& param, const juce::String& insertId = {}) const { return { trackId, param, insertId }; }
+    static juce::String sendParam (const juce::String& sendId) { return autom::ParamId::sendPrefix + sendId; }
+    double shownFader (const campus::Strip& s) const { return aw().displayValue (ref (autom::ParamId::fader), s.getFaderDb()); }
+    double shownPan (const campus::Strip& s) const { return aw().displayValue (ref (autom::ParamId::pan), s.getPan()); }
+    double shownSend (const Send& s) const { return aw().displayValue (ref (sendParam (s.getId())), s.getLevelDb()); }
+    bool shownMute (const Track& t) const { return aw().displayValue (ref (autom::ParamId::mute), t.isMuted() ? 1.0 : 0.0) > 0.5; }
+    bool shownBypass (const Insert& ins) const { return aw().displayValue (ref (autom::ParamId::bypass, ins.getId()), ins.isBypassed() ? 1.0 : 0.0) > 0.5; }
+    /** The small dot on a control whose lane has something on it. */
+    void laneDot (juce::Graphics& g, const ParamRef& r, juce::Point<float> at) const
+    {
+        if (! aw().hasLaneData (r)) return;
+        g.setColour (Pal::yellow());
+        g.fillEllipse (at.x - 2.5f, at.y - 2.5f, 5.0f, 5.0f);
+    }
+
     struct Layout
     {
         juce::Rectangle<int> title, insertsLabel, sendsLabel, sendsArea, pan, fader, meter, db, buttons, output;
@@ -291,6 +308,21 @@ public:
         row.removeFromLeft (gap);
         l.meter = row;
         return l;
+    }
+
+    /** The strip's automation chip: the track's lanes' mode, when it has lanes. */
+    juce::Rectangle<int> modeChip (const Layout& l) const
+    {
+        if (track().getAutomation().empty()) return {};
+        return l.db.withSizeKeepingCentre (l.db.getWidth(), l.db.getHeight()).removeFromRight (34);
+    }
+    juce::String modeChipText() const
+    {
+        auto lanes = track().getAutomation();
+        if (lanes.empty()) return {};
+        const auto m = lanes.front().getMode();
+        for (auto& lane : lanes) if (lane.getMode() != m) return "Mix";
+        return autom::modeName (m);
     }
 
     void paint (juce::Graphics& g) override
@@ -368,7 +400,7 @@ public:
                 }
                 continue;
             }
-            const bool byp = ins.isBypassed();
+            const bool byp = shownBypass (ins);
             const bool builtin = ins.isBuiltIn();
             g.setColour ((builtin ? colour : Pal::outline()).withMultipliedAlpha (byp ? 0.45f : 1.0f));
             g.drawRoundedRectangle (r.reduced (0.5f), 4.0f, 1.0f);
@@ -376,6 +408,13 @@ public:
             auto dot = rr.removeFromLeft (8).withSizeKeepingCentre (6, 6).toFloat();
             g.setColour (byp ? juce::Colour (0xff666666) : juce::Colour (0xff7ce38b));
             g.fillEllipse (dot);
+            bool insertAutomated = false;
+            for (auto& lane : t.getAutomation()) insertAutomated = insertAutomated || (lane.getInsertId() == ins.getId() && lane.hasData());
+            if (insertAutomated)
+            {
+                g.setColour (Pal::yellow());
+                g.fillEllipse (r.getRight() - 7.0f, r.getY() + 2.0f, 4.0f, 4.0f);
+            }
             rr.removeFromLeft (4);
             juce::String status;
             const auto name = panel.insertLabel (ins, &status);
@@ -439,7 +478,8 @@ public:
                 const bool hot = panel.hoveredSend == s.getId();
                 g.setColour (juce::Colours::black);
                 g.fillRoundedRectangle (r, 4.0f);
-                const double pos = dbToFaderPos (s.getLevelDb()) / 1.0;
+                const double shownDb = shownSend (s);
+                const double pos = dbToFaderPos (shownDb) / 1.0;
                 auto target = song.findTrack (s.getTarget());
                 const auto tc = target.isValid() ? colourFromHex (target.getColour()) : Pal::muted();
                 g.setColour (tc.withAlpha (s.isSidechainOnly() ? 0.25f : 0.35f));
@@ -449,7 +489,8 @@ public:
                 auto rr = r.toNearestInt().reduced (6, 0);
                 g.setColour (Pal::text());
                 g.setFont (font (11.0f));
-                const auto value = formatDb (s.getLevelDb()) + (s.isPreFader() ? " pre" : "");
+                const auto value = formatDb (shownDb) + (s.isPreFader() ? " pre" : "");
+                laneDot (g, ref (sendParam (s.getId())), { r.getX() + 3.5f, r.getCentreY() });
                 g.drawText (value, rr, juce::Justification::centredRight);
                 rr.removeFromRight (juce::GlyphArrangement::getStringWidthInt (g.getCurrentFont(), value) + 4);
                 g.setColour (s.isSidechainOnly() ? Pal::tangerine() : Pal::text());
@@ -463,13 +504,14 @@ public:
             g.setColour (Pal::muted());
             g.setFont (font (11.0f));
             g.drawText ("Pan", r.removeFromLeft (30), juce::Justification::centredLeft);
-            g.drawText (panText (strip.getPan()), r.removeFromRight (30), juce::Justification::centredRight);
+            g.drawText (panText (shownPan (strip)), r.removeFromRight (30), juce::Justification::centredRight);
             auto k = r.withSizeKeepingCentre (24, 24).toFloat();
             g.setColour (Pal::raised());
             g.fillEllipse (k);
             g.setColour (Pal::outline());
             g.drawEllipse (k.reduced (0.5f), 1.0f);
-            const float a = (float) strip.getPan() * juce::MathConstants<float>::pi * 0.75f;
+            laneDot (g, ref (autom::ParamId::pan), k.getTopRight().translated (1.0f, 1.0f));
+            const float a = (float) shownPan (strip) * juce::MathConstants<float>::pi * 0.75f;
             const auto c = k.getCentre();
             g.setColour (Pal::text());
             g.drawLine (c.x + std::sin (a) * 4.0f, c.y - std::cos (a) * 4.0f, c.x + std::sin (a) * 10.0f, c.y - std::cos (a) * 10.0f, 2.0f);
@@ -487,7 +529,8 @@ public:
             g.setColour (Pal::muted().withAlpha (0.6f));
             g.drawHorizontalLine ((int) y0, f.getX(), f.getX() + 6.0f);
             g.drawHorizontalLine ((int) y0, f.getRight() - 6.0f, f.getRight());
-            const float y = posToY (l, dbToFaderPos (strip.getFaderDb()));
+            const float y = posToY (l, dbToFaderPos (shownFader (strip)));
+            laneDot (g, ref (autom::ParamId::fader), { f.getRight() + 1.0f, f.getY() + 3.0f });
             auto cap = juce::Rectangle<float> (f.getX() + 1.0f, y - 8.0f, f.getWidth() - 2.0f, 16.0f);
             g.setColour (juce::Colours::black.withAlpha (0.5f));
             g.fillRoundedRectangle (cap.translated (0, 2), 4.0f);
@@ -531,7 +574,17 @@ public:
 
         g.setColour (Pal::muted());
         g.setFont (font (11.0f));
-        g.drawText (formatDb (strip.getFaderDb()) + " dB", l.db, juce::Justification::centred);
+        g.drawText (formatDb (shownFader (strip)) + " dB", l.db, juce::Justification::centred);
+        if (auto chip = modeChip (l); ! chip.isEmpty())
+        {
+            const auto text = modeChipText();
+            const bool writing = text == "Touch" || text == "Latch" || text == "Write";
+            g.setColour (writing ? Pal::pink() : text == "Off" ? Pal::raised() : Pal::yellow().withAlpha (0.8f));
+            g.fillRoundedRectangle (chip.toFloat(), 3.0f);
+            g.setColour (text == "Off" ? Pal::muted() : Pal::ink());
+            g.setFont (font (9.0f, true));
+            g.drawText (text, chip, juce::Justification::centred);
+        }
 
         // Mute, solo (none on the solo-safe mix bus, master and cue bus).
         if (! isSoloSafe (t))
@@ -547,7 +600,8 @@ public:
                 g.setFont (font (11.0f, true));
                 g.drawText (text, r, juce::Justification::centred);
             };
-            button (mr, "M", t.isMuted(), Pal::pink());
+            button (mr, "M", shownMute (t), Pal::pink());
+            laneDot (g, ref (autom::ParamId::mute), mr.toFloat().getTopRight().translated (-3.0f, 3.0f));
             button (sr, "S", t.isSoloed(), Pal::yellow());
         }
 
@@ -595,7 +649,8 @@ public:
             if (e.mods.isPopupMenu() || ! ins.isValid()) { panel.showInsertMenu (trackId, i); return; }
             if (p.x < l.slots[(size_t) i].getX() + 16)   // the dot: bypass
             {
-                ed.setInsertBypass (trackId, i, ! ins.isBypassed());
+                const bool byp = shownBypass (ins);
+                if (! aw().set (ref (autom::ParamId::bypass, ins.getId()), byp ? 0.0 : 1.0)) ed.setInsertBypass (trackId, i, ! byp);
                 return;
             }
             drag = Drag::insert;
@@ -612,29 +667,32 @@ public:
                 if (e.mods.isPopupMenu()) { panel.showSendMenu (trackId, s.getId()); return; }
                 drag = Drag::send;
                 dragSendId = s.getId();
-                startPos = dbToFaderPos (s.getLevelDb());
-                gesture.begin (panel.doc(), "Send level");
+                startPos = dbToFaderPos (shownSend (s));
+                hold (ref (sendParam (s.getId())), shownSend (s), "Send level");
                 return;
             }
         }
+        if (auto chip = modeChip (l); chip.contains (p)) { panel.showTrackModeMenu (trackId, localAreaToGlobal (chip)); return; }
         if (l.pan.contains (p))
         {
+            if (e.mods.isPopupMenu()) { panel.showAutomationMenu (ref (autom::ParamId::pan)); return; }
             drag = Drag::pan;
-            startPos = t.getStrip().getPan();
-            gesture.begin (panel.doc(), "Pan");
+            startPos = shownPan (t.getStrip());
+            hold (ref (autom::ParamId::pan), startPos, "Pan");
             return;
         }
         if (l.fader.expanded (6, 0).contains (p))
         {
+            if (e.mods.isPopupMenu()) { panel.showAutomationMenu (ref (autom::ParamId::fader)); return; }
             drag = Drag::fader;
-            startPos = dbToFaderPos (t.getStrip().getFaderDb());
-            gesture.begin (panel.doc(), "Fader");
+            startPos = dbToFaderPos (shownFader (t.getStrip()));
+            hold (ref (autom::ParamId::fader), shownFader (t.getStrip()), "Fader");
             // Click off the cap jumps there (FL and Ableton do this too).
             const double clicked = yToPos (l, (float) p.y);
             if (std::abs (posToY (l, startPos) - (float) p.y) > 9.0f)
             {
                 startPos = clicked;
-                ed.setFader (trackId, faderPosToDb (clicked));
+                if (! aw().move (held, faderPosToDb (clicked))) ed.setFader (trackId, faderPosToDb (clicked));
             }
             return;
         }
@@ -642,7 +700,13 @@ public:
         if (! isSoloSafe (t))
         {
             auto [mr, sr] = muteSoloRects (l);
-            if (mr.contains (p)) { ed.setMute (trackId, ! t.isMuted()); return; }
+            if (mr.contains (p))
+            {
+                if (e.mods.isPopupMenu()) { panel.showAutomationMenu (ref (autom::ParamId::mute)); return; }
+                const bool muted = shownMute (t);
+                if (! aw().set (ref (autom::ParamId::mute), muted ? 0.0 : 1.0)) ed.setMute (trackId, ! muted);
+                return;
+            }
             if (sr.contains (p)) { ed.setSolo (trackId, ! t.isSoloed()); return; }
         }
         if (l.output.contains (p) && ! isMaster()) { panel.showOutputMenu (trackId); return; }
@@ -659,16 +723,19 @@ public:
             {
                 const double travel = juce::jmax (40.0f, (float) l.fader.getHeight() - 12.0f);
                 const double pos = juce::jlimit (0.0, 1.0, startPos - e.getDistanceFromDragStartY() * fine / travel);
-                ed.setFader (trackId, faderPosToDb (pos));
+                if (! aw().move (held, faderPosToDb (pos))) ed.setFader (trackId, faderPosToDb (pos));
                 break;
             }
             case Drag::pan:
-                ed.setPan (trackId, juce::jlimit (-1.0, 1.0, startPos + (e.getDistanceFromDragStartX() - e.getDistanceFromDragStartY()) * fine / 100.0));
+            {
+                const double v = juce::jlimit (-1.0, 1.0, startPos + (e.getDistanceFromDragStartX() - e.getDistanceFromDragStartY()) * fine / 100.0);
+                if (! aw().move (held, v)) ed.setPan (trackId, v);
                 break;
+            }
             case Drag::send:
             {
                 const double pos = juce::jlimit (0.0, 1.0, startPos + (e.getDistanceFromDragStartX() - e.getDistanceFromDragStartY()) * fine / 150.0);
-                ed.setSendLevel (trackId, dragSendId, faderPosToDb (pos));
+                if (! aw().move (held, faderPosToDb (pos))) ed.setSendLevel (trackId, dragSendId, faderPosToDb (pos));
                 break;
             }
             case Drag::insert:
@@ -680,6 +747,7 @@ public:
 
     void mouseUp (const juce::MouseEvent& e) override
     {
+        if (held.isValid()) { aw().release (held); held = {}; }
         gesture.end();
         setMouseCursor (juce::MouseCursor::NormalCursor);
         if (drag == Drag::insert)
@@ -699,15 +767,24 @@ public:
     {
         const auto l = layout();
         SongEditor ed (panel.doc());
-        if (l.fader.expanded (6, 0).contains (e.getPosition())) ed.setFader (trackId, 0.0);   // Spec 10: 0 dB
-        else if (l.pan.contains (e.getPosition())) ed.setPan (trackId, 0.0);
+        if (l.fader.expanded (6, 0).contains (e.getPosition()))   // Spec 10: 0 dB
+        {
+            if (! aw().set (ref (autom::ParamId::fader), 0.0)) ed.setFader (trackId, 0.0);
+        }
+        else if (l.pan.contains (e.getPosition()))
+        {
+            if (! aw().set (ref (autom::ParamId::pan), 0.0)) ed.setPan (trackId, 0.0);
+        }
         else
         {
             auto t = track();
             const auto sends = t.getStrip().getSends();
             for (int i = 0; i < 4 && sendScroll + i < (int) sends.size(); ++i)
                 if (sendRow (l, i).contains (e.getPosition()))
-                    ed.setSendLevel (trackId, sends[(size_t) (sendScroll + i)].getId(), 0.0);
+                {
+                    const auto id = sends[(size_t) (sendScroll + i)].getId();
+                    if (! aw().set (ref (sendParam (id)), 0.0)) ed.setSendLevel (trackId, id, 0.0);
+                }
         }
     }
 
@@ -752,7 +829,9 @@ public:
             if (l.title.contains (e.getPosition())) tip = t.getName() + ": click to show its routing";
             if (l.insertsLabel.contains (e.getPosition()) && t.getType() == TrackType::instrument)
                 tip = "Instrument: click to open, right-click to change (Talent Show or a VST3 instrument)";
-            if (l.fader.expanded (6, 0).contains (e.getPosition())) tip = "Fader: double-click for 0 dB, Ctrl-drag for fine moves";
+            if (l.fader.expanded (6, 0).contains (e.getPosition())) tip = "Fader: double-click for 0 dB, Ctrl-drag for fine moves, right-click for automation";
+            if (l.pan.contains (e.getPosition())) tip = "Pan: drag, double-click to centre, right-click for automation";
+            if (modeChip (l).contains (e.getPosition())) tip = "Automation mode for this track's lanes: Read plays them; Touch, Latch and Write record your moves";
         }
         setTooltip (tip);
         if (hot != panel.hoveredSend)
@@ -789,7 +868,15 @@ private:
         return juce::jlimit (0.0, 1.0, (double) ((f.getBottom() - y) / f.getHeight()));
     }
 
+    /** Grab a control: automation takes it (no song change), or the song's own undo step begins. */
+    void hold (const ParamRef& r, double value, const juce::String& undoName)
+    {
+        held = r;
+        if (! aw().grab (r, value)) gesture.begin (panel.doc(), undoName);
+    }
+
     MixerPanel& panel;
+    ParamRef held;
     Drag drag = Drag::none;
     int dragSlot = -1, sendScroll = 0;
     juce::String dragSendId;
@@ -1301,13 +1388,73 @@ void MixerPanel::showSendMenu (const juce::String& trackId, const juce::String& 
     m.addItem (3, "Set to -inf");
     m.addSeparator();
     m.addItem (4, fx ? "Remove (FX bus sends come back on new tracks)" : "Remove", ! fx);
-    m.showMenuAsync (juce::PopupMenu::Options(), [this, trackId, sendId, pre = send.isPreFader()] (int r)
+    const ParamRef aref { trackId, autom::ParamId::sendPrefix + sendId, {} };
+    m.addSeparator();
+    addAutomationItems (m, aref);
+    m.showMenuAsync (juce::PopupMenu::Options(), [this, trackId, sendId, pre = send.isPreFader(), aref] (int r)
     {
+        if (handleAutomationItem (r, aref)) return;
         SongEditor ed (doc());
         if (r == 1) ed.setSendPreFader (trackId, sendId, ! pre);
         if (r == 2) ed.setSendLevel (trackId, sendId, 0.0);
         if (r == 3) ed.setSendLevel (trackId, sendId, -std::numeric_limits<double>::infinity());
         if (r == 4) ed.removeSend (trackId, sendId);
+    });
+}
+
+// ---- automation (Spec 18) -----------------------------------------------------------------------
+
+void MixerPanel::addAutomationItems (juce::PopupMenu& m, const ParamRef& r)
+{
+    auto& aw = state.getAutomation();
+    m.addItem (9001, "Show automation");
+    m.addItem (9002, "Keep last move", aw.hasLastMove (r));
+    auto lane = aw.laneFor (r);
+    if (lane.isValid())
+    {
+        juce::PopupMenu modes;
+        for (int i = 0; i < 5; ++i) modes.addItem (9010 + i, autom::modeName ((autom::Mode) i), true, (int) lane.getMode() == i);
+        m.addSubMenu ("Automation mode", modes);
+    }
+}
+
+bool MixerPanel::handleAutomationItem (int choice, const ParamRef& r)
+{
+    auto& aw = state.getAutomation();
+    if (choice == 9001) { state.showAutomationFor (r); return true; }
+    if (choice == 9002)
+    {
+        say (aw.keepLastMove (r) ? "Kept your last move as automation." : "No move to keep: move the control while the song plays first.");
+        return true;
+    }
+    if (choice >= 9010 && choice < 9015)
+    {
+        if (auto lane = aw.laneFor (r); lane.isValid()) SongEditor (doc()).setAutoMode (lane.getId(), (autom::Mode) (choice - 9010));
+        return true;
+    }
+    return false;
+}
+
+void MixerPanel::showAutomationMenu (const ParamRef& r)
+{
+    juce::PopupMenu m;
+    m.addSectionHeader (state.paramName (r));
+    addAutomationItems (m, r);
+    m.showMenuAsync (juce::PopupMenu::Options(), [this, r] (int c) { handleAutomationItem (c, r); });
+}
+
+void MixerPanel::showTrackModeMenu (const juce::String& trackId, juce::Rectangle<int> screenArea)
+{
+    juce::PopupMenu m;
+    const char* tips[] = { "Off: lanes are ignored", "Read: lanes play", "Touch: write while you hold a control",
+                           "Latch: write from your first touch until stop", "Write: write the whole pass" };
+    for (int i = 0; i < 5; ++i) m.addItem (1 + i, tips[i]);
+    m.addSeparator();
+    m.addItem (10, "Show automation lanes");
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea (screenArea), [this, trackId] (int c)
+    {
+        if (c >= 1 && c <= 5) SongEditor (doc()).setTrackAutoMode (trackId, (autom::Mode) (c - 1));
+        if (c == 10) state.showAutomationFor ({ trackId, autom::ParamId::fader, {} });
     });
 }
 
@@ -1319,8 +1466,15 @@ void MixerPanel::showStripMenu (const juce::String& trackId)
     m.addItem (1, "Show routing", true, selected == trackId);
     m.addItem (2, "Reset fader to 0 dB");
     m.addItem (3, "Delete " + juce::String (t.getType() == TrackType::group ? "group" : "bus"), isDeletable (t) && t.isBus());
+    m.addSeparator();
+    juce::PopupMenu modes;
+    for (int i = 0; i < 5; ++i) modes.addItem (40 + i, autom::modeName ((autom::Mode) i));
+    m.addSubMenu ("Automation mode", modes, ! t.getAutomation().empty());
+    m.addItem (5, "Show automation lanes");
     m.showMenuAsync (juce::PopupMenu::Options(), [this, trackId] (int r)
     {
+        if (r >= 40 && r < 45) SongEditor (doc()).setTrackAutoMode (trackId, (autom::Mode) (r - 40));
+        if (r == 5) state.showAutomationFor ({ trackId, autom::ParamId::fader, {} });
         if (r == 1) selectStrip (selected == trackId ? juce::String() : trackId);
         if (r == 2) SongEditor (doc()).setFader (trackId, 0.0);
         if (r == 3) SongEditor (doc()).deleteTrack (trackId);
@@ -1368,10 +1522,18 @@ void MixerPanel::openInsert (const juce::String& trackId, int slot)
         pi->onUserChange = [this, insertId] (const juce::String& paramId, double v)
         {
             auto [tid, s] = locateInsert (doc().getSong(), insertId);
-            if (tid.isNotEmpty()) SongEditor (doc()).setInsertParam (tid, s, paramId, v);
+            if (tid.isEmpty()) return;
+            // Spec 18: an automated parameter goes to its lane (only track inserts have lanes).
+            const ParamRef r { tid, paramId, insertId };
+            auto& aw = state.getAutomation();
+            if (pluginGesture && heldParams.insert (r.key()).second) { heldRefs.push_back (r); aw.grab (r, v); }
+            const bool taken = pluginGesture ? aw.move (r, v) : aw.set (r, v);
+            if (! taken) SongEditor (doc()).setInsertParam (tid, s, paramId, v);
         };
         pi->onUserGesture = [this] (bool starting)
         {
+            pluginGesture = starting;
+            if (! starting) releaseHeldParams();
             if (starting && ! doc().isInGesture()) doc().beginGesture ("Plug-in");
             else if (! starting && doc().isInGesture()) doc().endGesture();
         };
@@ -1381,6 +1543,13 @@ void MixerPanel::openInsert (const juce::String& trackId, int slot)
     if (editor == nullptr) return;
 
     openWindow (insertId, ownerName + ": " + builtinName (ins.getType()), proc, editor, resizable);
+}
+
+void MixerPanel::releaseHeldParams()
+{
+    for (auto& r : heldRefs) state.getAutomation().release (r);
+    heldRefs.clear();
+    heldParams.clear();
 }
 
 void MixerPanel::openWindow (const juce::String& insertId, const juce::String& title, std::shared_ptr<engine::Processor> proc,
@@ -1493,6 +1662,18 @@ bool MixerPanel::openVst3Window (const juce::String& insertId, const juce::Strin
     proc->onEdited = [this, insertId, w = std::weak_ptr<plugins::Vst3Insert> (proc)]
     {
         if (auto p = w.lock()) SongEditor (doc()).setVst3State (insertId, p->getState());
+    };
+    // Spec 18: the plug-in's own knobs write automation when their lane is writing.
+    proc->onParamTouched = [this, insertId] (const juce::String& paramId, double v, int phase)
+    {
+        auto [tid, s] = locateInsert (doc().getSong(), insertId);
+        juce::ignoreUnused (s);
+        if (tid.isEmpty()) return;
+        const ParamRef r { tid, paramId, insertId };
+        auto& aw = state.getAutomation();
+        if (phase == 0) { if (heldParams.insert (r.key()).second) heldRefs.push_back (r); aw.grab (r, v); }
+        else if (phase == 1) aw.move (r, v);
+        else releaseHeldParams();
     };
     openWindow (insertId, title, proc, ed, ed->isResizable());   // Spec 11: never resize what cannot be resized
     return true;

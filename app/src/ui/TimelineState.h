@@ -3,6 +3,8 @@
 // None of this is saved in the song: zoom, selection, tool, track heights and folding are
 // per window. Edits to the song go through TimelineEditor.
 #pragma once
+#include "AutomationWriter.h"
+#include "MixerAudio.h"
 #include "TimelineEdits.h"
 #include "Tools.h"
 #include "Transport.h"
@@ -21,6 +23,13 @@ struct TakeLaneRow
     int y = 0, height = 0; // content coordinates
 };
 
+/** An automation lane under a track (Spec 18). */
+struct AutoLaneRow
+{
+    juce::String laneId;
+    int y = 0, height = 0; // content coordinates
+};
+
 /** One row of the timeline: a track with lanes, or a group header. A vocal track's row also
     holds its take lanes under the main (comp) lane: `height` covers them all, `mainHeight` is
     the clip and comp lane alone. */
@@ -34,6 +43,18 @@ struct TimelineRow
     bool isGroup = false;
     std::vector<TakeLaneRow> takeLanes;
     bool hasTakes = false; // has takes, whether or not the lanes are folded or filtered
+    /** Automation lanes (Spec 18), under the take lanes, when the track's "A" is on. */
+    std::vector<AutoLaneRow> autoLanes;
+    /** A bus or the master (Spec 18: a row at the bottom, for automation; no clips). */
+    bool isBusRow = false;
+    /** Group headers and bus/master rows hold no clips. */
+    bool noClips() const { return isGroup || isBusRow; }
+    const AutoLaneRow* autoLaneAt (int contentY) const
+    {
+        for (auto& l : autoLanes)
+            if (contentY >= l.y && contentY < l.y + l.height) return &l;
+        return nullptr;
+    }
     const TakeLaneRow* takeLaneAt (int contentY) const
     {
         for (auto& l : takeLanes)
@@ -45,7 +66,7 @@ struct TimelineRow
 class TimelineState
 {
 public:
-    TimelineState (SongDocument& d, Transport& t) : doc (&d), transport (t), edits (std::make_unique<TimelineEditor> (d)) {}
+    TimelineState (SongDocument& d, Transport& t);
 
     void setDocument (SongDocument&);
     SongDocument& getDocument() { return *doc; }
@@ -69,6 +90,9 @@ public:
     // ---- Rows ---------------------------------------------------------------------------
     static constexpr int defaultTrackHeight = 70, minTrackHeight = 34, maxTrackHeight = 300, groupHeight = 30;
     static constexpr int takeLaneHeight = 38;
+    static constexpr int autoLaneHeight = 48, busRowHeight = 30;   // Spec 18
+    /** Tracks whose automation lanes show (the header's "A"; folded by default). */
+    std::set<juce::String> shownAutomation;
     std::map<juce::String, int> trackHeights;
     std::set<juce::String> foldedGroups;
     std::vector<TimelineRow> layoutRows() const;
@@ -133,6 +157,23 @@ public:
     void togglePlay();
     void setPlayheadTick (juce::int64 tick);
 
+    // ---- Automation (Spec 18) ---------------------------------------------------------------
+    AutomationWriter& getAutomation() { return *automation; }
+    /** The engine's side, for plug-in parameter names and ranges (null without an engine). */
+    MixerAudio* mixerAudio() const { return dynamic_cast<MixerAudio*> (&transport); }
+    /** A parameter's range: strip controls are known; plug-ins are asked. */
+    autom::Range rangeOf (const ParamRef&) const;
+    /** "Fader", "Send A Reverb", "VStrip: De-ess" ... */
+    juce::String paramName (const ParamRef&) const;
+    /** A value as the parameter shows it. */
+    juce::String valueText (const ParamRef&, double value) const;
+    /** The selected range on one automation lane (upper-half drag) and the selected clip. */
+    struct AutoSelection { juce::String laneId; juce::int64 start = 0, end = 0; juce::String clipId; bool hasRange() const { return laneId.isNotEmpty() && end > start; } };
+    AutoSelection autoSel;
+    /** Shows a control's lane (making it if needed) and scrolls to it (Ctrl+Alt+A, "Show automation"). */
+    juce::String showAutomationFor (const ParamRef&);
+    std::function<void (const juce::String& laneId)> onRevealLane;
+
     // ---- Help strip ---------------------------------------------------------------------
     bool helpStripOn = true;
     /** View > Clip gain line (Ctrl+Shift+Minus, Spec 17): the line shows on audio clips, and their
@@ -146,5 +187,6 @@ private:
     SongDocument* doc;
     Transport& transport;
     std::unique_ptr<TimelineEditor> edits;
+    std::unique_ptr<AutomationWriter> automation;
 };
 } // namespace campus

@@ -53,7 +53,7 @@ public:
     static constexpr int addRowHeight = 36;
 
 private:
-    struct Buttons { juce::Rectangle<int> arm, mute, solo, fold, monitor, input, takesFold, filter, tune; };
+    struct Buttons { juce::Rectangle<int> arm, mute, solo, fold, monitor, input, takesFold, filter, tune, automation; };
     Buttons buttonsFor (const TimelineRow&, int y) const;
     /** A take lane's header (Spec 8): colour swatch, name, 1-5 stars, Listen. */
     struct TakeParts { juce::Rectangle<int> swatch, name, listen; std::array<juce::Rectangle<int>, 5> stars; };
@@ -64,6 +64,13 @@ private:
     void showTakeMenu (const juce::String& trackId, const juce::String& takeId, int y);
     juce::Rectangle<int> addButtonArea() const;
     void renameTrack (const TimelineRow&, int y);
+    /** An automation lane's header (Spec 18): parameter picker, mode chip, value, remove. */
+    struct AutoParts { juce::Rectangle<int> name, mode, value, remove; };
+    AutoParts autoPartsFor (int y) const;
+    void paintAutoLane (juce::Graphics&, const TimelineRow&, const AutoLaneRow&);
+    bool autoLaneMouseDown (const juce::MouseEvent&, const TimelineRow&, const AutoLaneRow&);
+    void showParamPicker (const juce::String& trackId, const juce::String& laneId, juce::Rectangle<int> area);
+    void toggleAutomation (const TimelineRow&);
 public:
     /** Asks the window to reveal a take's file (Explorer). */
     std::function<void (const juce::String& audioId)> onRevealAudio;

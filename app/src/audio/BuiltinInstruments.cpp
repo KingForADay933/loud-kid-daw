@@ -26,6 +26,9 @@ class TalentShowInsert final : public engine::Processor
 public:
     explicit TalentShowInsert (const engine::InsertInfo& info)
     {
+        if (auto* params = info.params.getDynamicObject())
+            for (auto& prop : params->getProperties())
+                setParameter (prop.name.toString(), (double) prop.value);
         const auto pads = info.extra.getProperty ("pads", {});
         auto* obj = pads.getDynamicObject();
         if (obj == nullptr) return;
@@ -87,9 +90,22 @@ public:
     }
 
     void allNotesOff() noexcept override { silenceNext = true; }
+    void setParameter (const juce::String& id, double value) override
+    {
+        if (auto* p = ts.getValueTreeState().getParameter (id))
+            p->setValueNotifyingHost (p->convertTo0to1 ((float) value));
+    }
+
+    // Automation (Spec 18): Talent Show's two (master gain, velocity), once per block.
+    std::vector<AutoParam> automatableParameters() const override { return automation.params(); }
+    int automationIndex (const juce::String& id) const override { return automation.index (id); }
+    autom::Range automationRange (int i) const override { return automation.range (i); }
+    void setAutomatedValue (int i, double v) noexcept override { automation.set (i, v); }
+    juce::String automationText (int i, double v) const override { return automation.text (i, v); }
 
 private:
     TalentShowProcessor ts;
+    ApvtsAutomation automation { ts };
     juce::AudioBuffer<float> buffer;
     juce::MidiBuffer midi;
     int preparedBlock = 0;

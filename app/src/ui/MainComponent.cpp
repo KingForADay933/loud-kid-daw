@@ -129,6 +129,20 @@ MainComponent::MainComponent (std::unique_ptr<Transport> t)
     canvas.onOpenPitch = [this] (const juce::String& track, const juce::String& take, const juce::String& clip) { openPitch (track, take, clip); };
     canvas.onOpenClipFx = [this] (const juce::String& ownerId, juce::Rectangle<int> area) { ClipFxStrip::show (mixer, ownerId, area); };
     timeline.getHeaders().onTune = [this] (const juce::String& track) { openPitch (track, {}, {}); };
+    // Spec 18: showing a lane scrolls the timeline to it.
+    state.onRevealLane = [this] (const juce::String& laneId)
+    {
+        for (auto& r : state.layoutRows())
+            for (auto& l : r.autoLanes)
+                if (l.laneId == laneId)
+                {
+                    const int viewH = juce::jmax (100, timeline.getCanvas().getHeight());
+                    if (l.y < state.verticalScroll || l.y + l.height > state.verticalScroll + viewH)
+                        state.verticalScroll = juce::jmax (0, l.y + l.height - viewH + 20);
+                    state.changed();
+                    return;
+                }
+    };
     browser.onImportAudio = [this] { importWithChooser(); };
     topBar.onAddVocalBooth = [this] { showBoothPanel(); };
     topBar.onCommand = [this] (Command c) { perform (c); };
@@ -596,6 +610,14 @@ void MainComponent::timerCallback()
 {
     updateMidiTarget();
     midiTick();
+    // Spec 18: writes automation passes and saves them when playback stops.
+    state.getAutomation().tick();
+    if (auto m = state.getAutomation().takeMessage(); m.isNotEmpty())
+    {
+        state.transientMessage = m;
+        messageShownAt = 0;
+        repaint (0, getHeight() - helpHeight, getWidth(), helpHeight);
+    }
     if (transport->isPlaying())
     {
         followPlayhead();
@@ -752,7 +774,7 @@ void MainComponent::perform (Command c)
     auto allTracks = [&]
     {
         juce::StringArray ids;
-        for (auto& r : state.layoutRows()) if (! r.isGroup) ids.add (r.track.getId());
+        for (auto& r : state.layoutRows()) if (! r.noClips()) ids.add (r.track.getId());
         return ids;
     };
     auto say = [&] (const juce::String& s) { state.transientMessage = s; messageShownAt = 0; };
@@ -876,11 +898,38 @@ void MainComponent::perform (Command c)
             break;
         }
         case Command::deleteSelection:
-            if (! state.range.isEmpty()) edits.deleteRange (state.range);
+            if (state.autoSel.clipId.isNotEmpty() && sel.isEmpty() && state.range.isEmpty())
+            {
+                SongEditor (doc).removeAutoClip (state.autoSel.clipId);
+                state.autoSel = {};
+            }
+            else if (state.autoSel.hasRange() && sel.isEmpty() && state.range.isEmpty())
+            {
+                // Spec 18: Delete clears the selected stretch of a lane (it holds the value across).
+                for (auto& t : doc.getSong().getTracks())
+                    for (auto& lane : t.getAutomation())
+                        if (lane.getId() == state.autoSel.laneId)
+                        {
+                            const auto range = state.rangeOf ({ t.getId(), lane.getParam(), lane.getInsertId() });
+                            auto pts = lane.getPoints();
+                            autom::clearRange (pts, (double) state.autoSel.start, (double) state.autoSel.end, range.isToggle());
+                            SongEditor (doc).setAutoPoints (lane.getId(), pts, "Clear automation");
+                        }
+            }
+            else if (! state.range.isEmpty()) edits.deleteRange (state.range);
             else if (! sel.isEmpty()) { edits.deleteClips (sel); state.selectedClips.clear(); }
             break;
         case Command::duplicate:
-            if (! state.range.isEmpty())
+            if (state.autoSel.clipId.isNotEmpty() && sel.isEmpty() && state.range.isEmpty())
+            {
+                auto c = AutoClip (doc.getSong().findById (state.autoSel.clipId));
+                if (c.isValid())
+                {
+                    const auto id = SongEditor (doc).duplicateAutoClip (c.getId(), c.getEnd());
+                    if (id.isNotEmpty()) state.autoSel.clipId = id;
+                }
+            }
+            else if (! state.range.isEmpty())
             {
                 edits.duplicateRange (state.range);
                 const auto len = state.range.length();
@@ -999,6 +1048,36 @@ void MainComponent::perform (Command c)
         case Command::showStepGrid: bottom.showTab (0); grid.grabKeyboardFocus(); break;
         case Command::showPianoRoll: bottom.showTab (1); piano.frameNotes(); piano.grabKeyboardFocus(); break;
         case Command::maximisePanel: bottom.setMaximised (! bottom.isMaximised()); break;
+        case Command::showAutomationLane:
+        {
+            const auto r = state.getAutomation().getLastTouched();
+            if (! r.isValid()) say ("Move a mixer control or a plug-in knob first; Ctrl+Alt+A then shows its automation lane.");
+            else state.showAutomationFor (r);
+            break;
+        }
+        case Command::keepLastMove:
+        {
+            const auto r = state.getAutomation().getLastTouched();
+            if (r.isValid() && state.getAutomation().keepLastMove (r)) say ("Kept your last move on " + state.paramName (r) + " as automation.");
+            else say ("Nothing to keep: move a control while the song plays, then press Ctrl+Alt+K.");
+            break;
+        }
+        case Command::toggleAutomationFollowsEdits:
+        {
+            const bool on = ! doc.getSong().automationFollowsEdits();
+            SongEditor (doc).setAutomationFollowsEdits (on);
+            say (on ? "Automation follows edits: moving, copying or deleting clips takes their automation along."
+                    : "Automation stays put when you move, copy or delete clips.");
+            break;
+        }
+        case Command::suspendAutomation:
+        {
+            const bool suspend = ! doc.getSong().isAutomationSuspended();
+            SongEditor (doc).setAutomationSuspended (suspend);
+            say (suspend ? "Automation suspended: the song plays at its mixer settings. Click Auto to turn it back on."
+                         : "Automation on.");
+            break;
+        }
         case Command::toggleGainLine:
             state.showGainLine = ! state.showGainLine;
             say (state.showGainLine ? "Clip gain line on: the upper half of an audio clip edits it (Draw and Smart tools)."
@@ -1226,7 +1305,9 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
             item (Command::muteClips, hasClips); item (Command::nudgeLeft, hasClips); item (Command::nudgeRight, hasClips);
             item (Command::clipGainUp, hasClips || hasRange); item (Command::clipGainDown, hasClips || hasRange); m.addSeparator();
             item (Command::insertTime); item (Command::deleteTime, hasRange); m.addSeparator();
-            item (Command::addMarker); item (Command::loopSelection, hasClips || hasRange); item (Command::selectAll);
+            item (Command::addMarker); item (Command::loopSelection, hasClips || hasRange); item (Command::selectAll); m.addSeparator();
+            item (Command::toggleAutomationFollowsEdits, true, doc.getSong().automationFollowsEdits());
+            item (Command::keepLastMove); item (Command::showAutomationLane);
             break;
         case 2:
             item (Command::zoomIn); item (Command::zoomOut); item (Command::zoom1); item (Command::zoom2); item (Command::zoom3);
@@ -1263,6 +1344,7 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
             item (Command::discardPass, transport->isRecording());
             m.addSeparator();
             item (Command::toggleMetronome, true, transport->getMetronome());
+            item (Command::suspendAutomation, true, doc.getSong().isAutomationSuspended());
             item (Command::audioSettings, onShowAudioSettings != nullptr);
             item (Command::pluginSettings);
             break;

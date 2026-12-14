@@ -12,6 +12,24 @@
 
 namespace campus
 {
+/** Automation (Spec 18) for a processor built on juce parameters: every automatable parameter
+    by its id, in real values (dB, ms), set from the audio thread without locks. */
+class ApvtsAutomation
+{
+public:
+    explicit ApvtsAutomation (juce::AudioProcessor&);
+    std::vector<engine::Processor::AutoParam> params() const;
+    int index (const juce::String& paramId) const;
+    autom::Range range (int index) const;
+    void set (int index, double value) noexcept;
+    juce::String text (int index, double value) const;
+    /** The parameter's default, as a real value. */
+    double defaultValue (const juce::String& paramId) const;
+
+private:
+    std::vector<juce::RangedAudioParameter*> list;
+};
+
 class PluginInsert final : public engine::Processor,
                            private juce::AudioProcessorParameter::Listener
 {
@@ -25,6 +43,14 @@ public:
     int latencySamples() const noexcept override { return processor->getLatencySamples(); }
     void setParameter (const juce::String& paramId, double value) override;
     void setLiveMonitoring (bool live) override { if (setLive) setLive (live); }
+
+    // Automation (Spec 18): every 32 samples (the engine processes in pieces while automated).
+    std::vector<AutoParam> automatableParameters() const override { return automation.params(); }
+    int automationIndex (const juce::String& id) const override { return automation.index (id); }
+    autom::Range automationRange (int i) const override { return automation.range (i); }
+    void setAutomatedValue (int i, double v) noexcept override { automation.set (i, v); }
+    bool automatesInSubBlocks() const noexcept override { return true; }
+    juce::String automationText (int i, double v) const override { return automation.text (i, v); }
 
     juce::AudioProcessor& getAudioProcessor() noexcept { return *processor; }
     /** Every parameter that differs from its default, as real values (what the song saves). */
@@ -45,6 +71,7 @@ private:
     juce::MidiBuffer midi;
     int preparedBlock = 0;
     bool applying = false;   // a change from the song, not the user
+    ApvtsAutomation automation { *processor };
 };
 
 /** VStrip, Assembly, Honor Roll or Duck for this insert, or nullptr for another type. */

@@ -280,6 +280,12 @@ public:
     /** The processor playing an insert or instrument, for its editor window (nullptr when the
         insert is not in the current graph or has no processor). Message thread. */
     std::shared_ptr<Processor> findProcessor (const juce::String& insertId) const;
+
+    /** Automation (Spec 18), message thread: while `active`, the lane plays `value` (a held or
+        latched control) instead of its points; on release it glides back over glideSamples. */
+    void setAutomationOverride (const juce::String& laneId, bool active, float value, int glideSamples = 0);
+    /** Stop: every held lane goes back to its points at once. */
+    void releaseAllAutomationOverrides();
     float readMasterPeak() { return engineCore.stats.masterPeak.exchange (0.0f); }
     int getMixLatency() const noexcept { return engineCore.stats.mixLatency.load(); }
     /** The song and device rates differ: clips would play at the wrong speed (resampling is later). */
@@ -320,6 +326,8 @@ private:
     // Clip FX (Spec 17), keyed "<track id>/<clip or range id>".
     std::map<juce::String, std::shared_ptr<TrackStream>> chainStreams;
     std::map<juce::String, std::shared_ptr<ClipFxState>> chainStates;
+    std::map<juce::String, std::shared_ptr<AutoOverride>> autoOverrides; // lane id (Spec 18)
+    std::set<juce::String> lastAutomated;   // "<insert id>\n<param id>" the last graph automated
     std::vector<ResolvedTrack> lastTracks;      // what the last graph played (for removals)
     std::map<juce::String, int> lastLatencies;  // insert id -> latency the last graph used
     std::map<juce::String, bool> soloFlags;     // track id -> soloed, kept current between rebuilds

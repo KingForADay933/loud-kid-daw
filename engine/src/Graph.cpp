@@ -152,6 +152,21 @@ CompiledGraph::CompiledGraph (GraphInput in, int maxBlock, int numOutputs, uint3
         if (rt.info.busKind == BusKind::cue)
             cuePhysFirst = finalPhys (i).first;
 
+        // Automation lanes (Spec 18)
+        for (size_t a = 0; a < rt.info.automation.size() && a < rt.autoOverrides.size(); ++a)
+        {
+            const auto& ai = rt.info.automation[a];
+            if (ai.lane == nullptr || rt.autoOverrides[a] == nullptr) continue;
+            const int idx = (int) n.autos.size();
+            n.autos.push_back ({ &ai, rt.autoOverrides[a].get() });
+            using T = AutoLaneInfo::Target;
+            if (ai.target == T::fader) n.faderAuto = idx;
+            if (ai.target == T::pan) n.panAuto = idx;
+            if (ai.target == T::mute) n.muteAuto = idx;
+            if (ai.target == T::param && rt.info.instrument && ai.insertId == rt.info.instrument->id && ai.paramIndex >= 0)
+                n.instrumentAutos.push_back (idx);
+        }
+
         for (size_t s = 0; s < rt.inserts.size(); ++s)
         {
             auto& slot = rt.inserts[s];
@@ -162,7 +177,15 @@ CompiledGraph::CompiledGraph (GraphInput in, int maxBlock, int numOutputs, uint3
             ins.latency = ins.processor != nullptr ? juce::jmax (0, ins.processor->latencySamples()) : 0;
             if (ins.latency > 0)
                 ins.bypassDelay = delayFor (*rt.state, "byp:" + rt.info.inserts[s].id, ins.latency).get();
-            n.inserts.push_back (ins);
+            for (int a = 0; a < (int) n.autos.size(); ++a)
+            {
+                const auto& ai = *n.autos[(size_t) a].info;
+                if (ai.insertId != rt.info.inserts[s].id) continue;
+                if (ai.target == AutoLaneInfo::Target::bypass) ins.bypassAuto = a;
+                else if (ai.paramIndex >= 0 && ins.processor != nullptr) ins.paramAutos.push_back (a);
+            }
+            ins.subBlocks = ! ins.paramAutos.empty() && ins.processor->automatesInSubBlocks();
+            n.inserts.push_back (std::move (ins));
         }
 
         // Clip FX chains (Spec 17): no delay compensation; each stream reads ahead instead.
@@ -218,6 +241,9 @@ CompiledGraph::CompiledGraph (GraphInput in, int maxBlock, int numOutputs, uint3
             e.preFader = snd.preFader;
             e.sidechain = snd.sidechainOnly;
             e.toCue = input.tracks[(size_t) snd.target].info.busKind == BusKind::cue;
+            for (int a = 0; a < (int) n.autos.size(); ++a)
+                if (n.autos[(size_t) a].info->target == AutoLaneInfo::Target::send && n.autos[(size_t) a].info->send == (int) si)
+                    e.levelAuto = a;
             e.delaySamples = inLat[(size_t) snd.target] - outLat[(size_t) i];
             e.delay = delayFor (*rt.state, "send:" + snd.id, e.delaySamples).get();
             n.edges.push_back (e);
@@ -257,28 +283,128 @@ juce::int64 CompiledGraph::chainReadPos (const Chain& c, juce::int64 pos) const 
     return read;
 }
 
-void CompiledGraph::runInserts (std::vector<Ins>& inserts, float* const* work, int n, const ProcessContext& ctx, bool liveIn) noexcept
+void CompiledGraph::runInsert (Ins& ins, float* const* work, int n, const ProcessContext& ctx, bool liveIn) noexcept
+{
+    if (ins.bypass->load (std::memory_order_relaxed))
+    {
+        if (! liveIn && ins.bypassDelay != nullptr)
+            ins.bypassDelay->process (work, 2, n, ins.latency); // bypass keeps latency (Spec 10)
+        return;
+    }
+    if (ins.bypassDelay != nullptr && ! liveIn)
+    {
+        // Keep the bypass line fed with the dry signal, so bypassing later is seamless.
+        float* dry[2] { temp2.getWritePointer (0), temp2.getWritePointer (1) };
+        juce::FloatVectorOperations::copy (dry[0], work[0], n);
+        juce::FloatVectorOperations::copy (dry[1], work[1], n);
+        ins.bypassDelay->process (dry, 2, n, ins.latency);
+    }
+    if (ins.processor != nullptr)
+        ins.processor->process (work, 2, n, ctx);
+}
+
+void CompiledGraph::runInserts (std::vector<Ins>& inserts, float* const* work, int n, const ProcessContext& ctx, bool liveIn, Node* node) noexcept
 {
     for (auto& ins : inserts)
     {
         if (liveIn && ins.latency > monitorLatencyLimit)
             continue; // the low-latency monitor path skips slow inserts (Spec 3)
-        if (ins.bypass->load (std::memory_order_relaxed))
+        if (node == nullptr || (ins.bypassAuto < 0 && ins.paramAutos.empty()))
         {
-            if (! liveIn && ins.bypassDelay != nullptr)
-                ins.bypassDelay->process (work, 2, n, ins.latency); // bypass keeps latency (Spec 10)
+            runInsert (ins, work, n, ctx, liveIn);
             continue;
         }
-        if (ins.bypassDelay != nullptr && ! liveIn)
+        // Spec 18: a bypass lane decides at the block start; parameter lanes every 32 samples for
+        // built-ins (each piece processed with its values), once per block for VST3.
+        bool bypassed = ins.bypass->load (std::memory_order_relaxed);
+        if (ins.bypassAuto >= 0)
         {
-            // Keep the bypass line fed with the dry signal, so bypassing later is seamless.
-            float* dry[2] { temp2.getWritePointer (0), temp2.getWritePointer (1) };
-            juce::FloatVectorOperations::copy (dry[0], work[0], n);
-            juce::FloatVectorOperations::copy (dry[1], work[1], n);
-            ins.bypassDelay->process (dry, 2, n, ins.latency);
+            const double v = autoValue (node->autos[(size_t) ins.bypassAuto], ctx.position);
+            if (! std::isnan (v)) bypassed = v >= 0.5;
         }
-        if (ins.processor != nullptr)
-            ins.processor->process (work, 2, n, ctx);
+        if (bypassed)
+        {
+            if (! liveIn && ins.bypassDelay != nullptr)
+                ins.bypassDelay->process (work, 2, n, ins.latency);
+            continue;
+        }
+        const int step = ins.subBlocks ? 32 : n;
+        for (int o = 0; o < n; o += step)
+        {
+            const int len = juce::jmin (step, n - o);
+            for (int a : ins.paramAutos)
+            {
+                auto& au = node->autos[(size_t) a];
+                const double v = autoValue (au, ctx.position + o);
+                if (! std::isnan (v)) ins.processor->setAutomatedValue (au.info->paramIndex, v);
+            }
+            float* piece[2] { work[0] + o, work[1] + o };
+            auto c = ctx;
+            c.position = ctx.position + o;
+            // runInsert checks the slot's own bypass; the lane already decided, so skip that.
+            if (ins.bypassDelay != nullptr && ! liveIn)
+            {
+                float* dry[2] { temp2.getWritePointer (0), temp2.getWritePointer (1) };
+                juce::FloatVectorOperations::copy (dry[0], piece[0], len);
+                juce::FloatVectorOperations::copy (dry[1], piece[1], len);
+                ins.bypassDelay->process (dry, 2, len, ins.latency);
+            }
+            ins.processor->process (piece, 2, len, c);
+        }
+    }
+}
+
+double CompiledGraph::autoValue (Auto& a, juce::int64 pos) noexcept
+{
+    double v = autom::valueAt (*a.info->lane, (double) pos * input.snapshot->ticksPerSample);
+    auto& o = *a.live;
+    if (o.active.load (std::memory_order_relaxed))
+    {
+        o.wasActive = true;
+        o.last = o.value.load (std::memory_order_relaxed);
+        return o.last;
+    }
+    if (o.wasActive)
+    {
+        o.wasActive = false;
+        o.releasedAt = pos;
+        o.glideFrom = o.last;
+        o.glideLength = o.glideSamples.load (std::memory_order_relaxed);
+    }
+    if (o.glideLength > 0 && pos >= o.releasedAt && pos < o.releasedAt + o.glideLength && ! std::isnan (v))
+    {
+        const double x = (double) (pos - o.releasedAt) / (double) o.glideLength;
+        v = o.glideFrom + (v - o.glideFrom) * x;
+    }
+    return v;
+}
+
+void CompiledGraph::gainsAt (Node& node, juce::int64 pos, float& tl, float& tr, bool& muted) noexcept
+{
+    auto& st = *node.state;
+    bool m = st.mute.load (std::memory_order_relaxed);
+    float g = st.fader.load (std::memory_order_relaxed);
+    float pan = st.pan.load (std::memory_order_relaxed);
+    if (node.muteAuto >= 0)
+        if (const double v = autoValue (node.autos[(size_t) node.muteAuto], pos); ! std::isnan (v)) m = v >= 0.5;
+    if (node.faderAuto >= 0)
+        if (const double v = autoValue (node.autos[(size_t) node.faderAuto], pos); ! std::isnan (v))
+            g = v <= autom::silenceDb + 0.01 ? 0.0f : juce::Decibels::decibelsToGain ((float) v, -200.0f);
+    if (node.panAuto >= 0)
+        if (const double v = autoValue (node.autos[(size_t) node.panAuto], pos); ! std::isnan (v))
+            pan = (float) juce::jlimit (-1.0, 1.0, v);
+    muted = m || st.soloMuted.load (std::memory_order_relaxed);
+    if (muted) g = 0.0f;
+    if (node.info->monoPanLaw)
+    {
+        const float theta = (pan + 1.0f) * juce::MathConstants<float>::pi * 0.25f; // -3 dB at centre
+        tl = g * std::cos (theta);
+        tr = g * std::sin (theta);
+    }
+    else
+    {
+        tl = g * juce::jmin (1.0f, 1.0f - pan);
+        tr = g * juce::jmin (1.0f, 1.0f + pan);
     }
 }
 
@@ -479,6 +605,12 @@ void CompiledGraph::renderSource (Node& node, const BlockInfo& b, EngineStats& s
             ctx.bpm = snapshot().bpm;
             ctx.beatsPerBar = snapshot().beatsPerBar;
             ctx.sampleRate = snapshot().sampleRate;
+            for (int a : node.instrumentAutos) // Spec 18: Talent Show's two, once per block
+            {
+                auto& au = node.autos[(size_t) a];
+                if (const double v = autoValue (au, b.pos); ! std::isnan (v))
+                    node.instrument->setAutomatedValue (au.info->paramIndex, v);
+            }
             node.instrument->process (work, 2, n, ctx);
         }
     }
@@ -606,7 +738,7 @@ void CompiledGraph::process (const BlockInfo& b, float* const* outputs, int numO
         ctx.beatsPerBar = snapshot().beatsPerBar;
         ctx.sampleRate = snapshot().sampleRate;
         ctx.sidechain = node.side[0] != nullptr ? node.side : nullptr;
-        runInserts (node.inserts, work, n, ctx, liveIn);
+        runInserts (node.inserts, work, n, ctx, liveIn, node.autos.empty() ? nullptr : &node);
 
         // Appear / disappear fade (Spec 3: 5 ms), applied to everything the track sends on.
         const float fadeTarget = node.removing ? 0.0f : 1.0f;
@@ -622,14 +754,32 @@ void CompiledGraph::process (const BlockInfo& b, float* const* outputs, int numO
             st.fade = f;
         }
 
-        const bool muted = st.mute.load (std::memory_order_relaxed) || st.soloMuted.load (std::memory_order_relaxed);
+        float blockL = 0, blockR = 0;
+        bool muted = false;
+        gainsAt (node, b.pos, blockL, blockR, muted);
+        const bool autoGains = node.faderAuto >= 0 || node.panAuto >= 0 || node.muteAuto >= 0;
 
-        auto sendEdge = [&] (const Edge& e, const float* const* src, float level, bool addToTarget)
+        // A send's level: its lane (Spec 18) or its knob, as a start and end for the block.
+        auto sendLevel = [&] (const Edge& e, juce::int64 at) -> float
+        {
+            if (e.levelAuto >= 0)
+                if (const double v = autoValue (node.autos[(size_t) e.levelAuto], at); ! std::isnan (v))
+                    return v <= autom::silenceDb + 0.01 ? 0.0f : juce::Decibels::decibelsToGain ((float) v, -200.0f);
+            return e.level != nullptr ? e.level->load (std::memory_order_relaxed) : e.fixedLevel;
+        };
+
+        auto sendEdge = [&] (const Edge& e, const float* const* src, float level, bool addToTarget, float levelEnd = -1.0f)
         {
             float* t[2] { temp.getWritePointer (0), temp.getWritePointer (1) };
+            const bool ramp = levelEnd >= 0.0f && ! juce::exactlyEqual (level, levelEnd);
             for (int c = 0; c < 2; ++c)
             {
-                if (addToTarget && ! juce::exactlyEqual (level, 0.0f))
+                if (addToTarget && ramp)
+                {
+                    const float d = (levelEnd - level) / (float) juce::jmax (1, n);
+                    for (int i = 0; i < n; ++i) t[c][i] = src[c][i] * (level + d * (float) (i + 1));
+                }
+                else if (addToTarget && ! juce::exactlyEqual (level, 0.0f))
                     juce::FloatVectorOperations::copyWithMultiply (t[c], src[c], level, n);
                 else
                     juce::FloatVectorOperations::clear (t[c], n);
@@ -664,7 +814,8 @@ void CompiledGraph::process (const BlockInfo& b, float* const* outputs, int numO
         for (auto& e : node.edges)
         {
             if (&e == &node.edges.front() || ! e.preFader) continue;
-            const float level = muted ? 0.0f : (e.level != nullptr ? e.level->load (std::memory_order_relaxed) : e.fixedLevel);
+            const float level = muted ? 0.0f : sendLevel (e, b.pos);
+            const float levelEnd = muted ? 0.0f : (e.levelAuto >= 0 ? sendLevel (e, b.pos + n) : level);
             if (liveIn && e.toCue && node.cueFinalPhysFirst >= 0)
             {
                 for (int c = 0; c < 2; ++c)
@@ -673,42 +824,36 @@ void CompiledGraph::process (const BlockInfo& b, float* const* outputs, int numO
                 sendEdge (e, work, 0.0f, false);
             }
             else
-                sendEdge (e, work, level, true);
+                sendEdge (e, work, level, true, levelEnd);
         }
 
-        // Fader, pan, mute and solo: smoothed over the block so a move never clicks.
+        // Fader, pan, mute and solo: smoothed over the block so a move never clicks. Automated
+        // gains (Spec 18) are worked out every 32 samples and ramped between.
         {
-            const float g = muted ? 0.0f : st.fader.load (std::memory_order_relaxed);
-            const float pan = st.pan.load (std::memory_order_relaxed);
-            float tl, tr;
-            if (info.monoPanLaw)
+            if (! st.gainsValid) { st.gainL = blockL; st.gainR = blockR; st.gainsValid = true; }
+            const int step = autoGains ? 32 : n;
+            for (int o = 0; o < n; o += step)
             {
-                const float theta = (pan + 1.0f) * juce::MathConstants<float>::pi * 0.25f; // -3 dB at centre
-                tl = g * std::cos (theta);
-                tr = g * std::sin (theta);
-            }
-            else
-            {
-                tl = g * juce::jmin (1.0f, 1.0f - pan);
-                tr = g * juce::jmin (1.0f, 1.0f + pan);
-            }
-            if (! st.gainsValid) { st.gainL = tl; st.gainR = tr; st.gainsValid = true; }
-            if (juce::exactlyEqual (st.gainL, tl) && juce::exactlyEqual (st.gainR, tr))
-            {
-                juce::FloatVectorOperations::multiply (work[0], tl, n);
-                juce::FloatVectorOperations::multiply (work[1], tr, n);
-            }
-            else
-            {
-                const float dl = (tl - st.gainL) / (float) n, dr = (tr - st.gainR) / (float) n;
-                float gl = st.gainL, gr = st.gainR;
-                for (int i = 0; i < n; ++i)
+                const int len = juce::jmin (step, n - o);
+                float tl = blockL, tr = blockR;
+                if (autoGains) { bool m = false; gainsAt (node, b.pos + o + len, tl, tr, m); }
+                if (juce::exactlyEqual (st.gainL, tl) && juce::exactlyEqual (st.gainR, tr))
                 {
-                    gl += dl; gr += dr;
-                    work[0][i] *= gl;
-                    work[1][i] *= gr;
+                    juce::FloatVectorOperations::multiply (work[0] + o, tl, len);
+                    juce::FloatVectorOperations::multiply (work[1] + o, tr, len);
                 }
-                st.gainL = tl; st.gainR = tr;
+                else
+                {
+                    const float dl = (tl - st.gainL) / (float) len, dr = (tr - st.gainR) / (float) len;
+                    float gl = st.gainL, gr = st.gainR;
+                    for (int i = o; i < o + len; ++i)
+                    {
+                        gl += dl; gr += dr;
+                        work[0][i] *= gl;
+                        work[1][i] *= gr;
+                    }
+                    st.gainL = tl; st.gainR = tr;
+                }
             }
         }
 
@@ -716,7 +861,7 @@ void CompiledGraph::process (const BlockInfo& b, float* const* outputs, int numO
         for (auto& e : node.edges)
         {
             if (&e == &node.edges.front() || e.preFader) continue;
-            sendEdge (e, work, e.level != nullptr ? e.level->load (std::memory_order_relaxed) : e.fixedLevel, true);
+            sendEdge (e, work, sendLevel (e, b.pos), true, e.levelAuto >= 0 ? sendLevel (e, b.pos + n) : -1.0f);
         }
         const auto& mainEdge = node.edges.front();
         if (liveIn)

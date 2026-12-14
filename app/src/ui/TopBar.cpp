@@ -44,6 +44,8 @@ TopBar::TopBar (TimelineState& s) : state (s)
     midiButton.onClick = [this] { pickMidi(); };
     help (midiButton, "MIDI keyboard recording (Spec 16): overdub or replace, quantize as you play, and which keyboards Campus hears.");
     clickButton.onClick = [this] { if (onCommand) onCommand (Command::toggleMetronome); };
+    autoButton.onClick = [this] { if (onCommand) onCommand (Command::suspendAutomation); };
+    help (autoButton, "Automation (Spec 18): on, every lane plays. Click to suspend all of it and hear the song without automation.");
     loopButton.onClick = [this]
     {
         auto loop = state.getDocument().getTree().getChildWithName (NodeType::Loop);
@@ -64,7 +66,7 @@ TopBar::TopBar (TimelineState& s) : state (s)
 
     for (auto* b : { &stopButton, &playButton, &recordButton, &loopButton, &patternButton, &songButton, &tempoButton,
                      &keyButton, &stayButton, &snapButton, &mixerButton, &boothButton,
-                     &rollButton, &punchButton, &loopRecButton, &midiButton, &clickButton })
+                     &rollButton, &punchButton, &loopRecButton, &midiButton, &clickButton, &autoButton })
     {
         b->setWantsKeyboardFocus (false);
         addAndMakeVisible (b);
@@ -99,6 +101,12 @@ void TopBar::refresh()
     loopRecButton.setToggleState (state.loopRecord, juce::dontSendNotification);
     clickButton.setToggleState (t.getMetronome(), juce::dontSendNotification);
     clickButton.setFilledWhenOn (false);
+    {
+        const bool suspended = state.getDocument().getSong().isAutomationSuspended();
+        autoButton.setToggleState (! suspended, juce::dontSendNotification);
+        autoButton.setFilledWhenOn (false);
+        autoButton.setButtonText (suspended ? "Auto off" : "Auto");
+    }
     // While punched in, the record button blinks pink (QuickPunch, R2).
     midiButton.setButtonText (juce::String (state.midiReplace ? "MIDI: replace" : "MIDI: overdub") + (state.midiQuantize ? ", Q" : "") + juce::String (juce::CharPointer_UTF8 (" \xe2\x96\xbe")));
     recordButton.setToggleState ((t.isRecording() || state.midiRecording) && (t.isPunchedIn() || (juce::Time::getMillisecondCounter() / 400) % 2 == 0),
@@ -175,6 +183,7 @@ void TopBar::resized()
     place (loopRecButton, loopRecButton.idealWidth(), 30);
     place (midiButton, midiButton.idealWidth(), 30);
     place (clickButton, clickButton.idealWidth(), 30);
+    place (autoButton, autoButton.idealWidth(), 30);
 
     auto right = r;
     boothButton.setBounds (right.removeFromRight (boothButton.idealWidth()).withSizeKeepingCentre (boothButton.idealWidth(), 34));

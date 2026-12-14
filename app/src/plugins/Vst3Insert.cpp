@@ -8,6 +8,16 @@ namespace campus::plugins
 {
 namespace
 {
+/** A hosted parameter's id as saved in a lane: the plug-in's own parameter id. */
+juce::String automationIdOf (juce::AudioProcessorParameter* p)
+{
+    if (auto* h = dynamic_cast<juce::HostedAudioProcessorParameter*> (p)) return h->getParameterID();
+    return juce::String (p->getParameterIndex());
+}
+} // namespace
+
+namespace
+{
 juce::CriticalSection& registryLock() { static juce::CriticalSection l; return l; }
 std::vector<std::weak_ptr<Vst3Insert>>& registry() { static std::vector<std::weak_ptr<Vst3Insert>> r; return r; }
 } // namespace
@@ -19,6 +29,52 @@ Vst3Insert::Vst3Insert (std::unique_ptr<juce::AudioPluginInstance> p, bool isIns
     instance->setPlayHead (this);
     instance->addListener (this);
     markerNumber = CrashMarker::get().registerName (instance->getName());
+    for (auto* param : instance->getParameters())
+        if (param->isAutomatable())
+            automatable.push_back (param);
+}
+
+std::vector<engine::Processor::AutoParam> Vst3Insert::automatableParameters() const
+{
+    std::vector<AutoParam> out;
+    for (int i = 0; i < (int) automatable.size(); ++i)
+        out.push_back ({ automationIdOf (automatable[(size_t) i]), automatable[(size_t) i]->getName (64), automationRange (i) });
+    return out;
+}
+
+int Vst3Insert::automationIndex (const juce::String& id) const
+{
+    for (int i = 0; i < (int) automatable.size(); ++i)
+        if (automationIdOf (automatable[(size_t) i]) == id) return i;
+    return -1;
+}
+
+autom::Range Vst3Insert::automationRange (int i) const
+{
+    autom::Range r;   // 0..1, as VST3 hosts see every parameter
+    if (! juce::isPositiveAndBelow (i, (int) automatable.size())) return r;
+    auto* p = automatable[(size_t) i];
+    r.def = p->getDefaultValue();
+    r.unit = p->getLabel();
+    if (p->isBoolean()) r.scale = autom::Range::Scale::toggle;
+    else if (const int steps = p->getNumSteps(); steps > 1 && steps <= 128 && p->isDiscrete())
+        r.interval = 1.0 / (steps - 1);
+    return r;
+}
+
+void Vst3Insert::setAutomatedValue (int i, double v) noexcept
+{
+    if (juce::isPositiveAndBelow (i, (int) automatable.size()))
+        automatable[(size_t) i]->setValue ((float) juce::jlimit (0.0, 1.0, v));
+}
+
+juce::String Vst3Insert::automationText (int i, double v) const
+{
+    if (! juce::isPositiveAndBelow (i, (int) automatable.size())) return {};
+    auto* p = automatable[(size_t) i];
+    auto t = p->getText ((float) v, 32);
+    if (p->getLabel().isNotEmpty() && ! t.endsWith (p->getLabel())) t << " " << p->getLabel();
+    return t;
 }
 
 Vst3Insert::~Vst3Insert()
@@ -206,8 +262,24 @@ juce::MemoryBlock Vst3Insert::getState() const
     return mb;
 }
 
-void Vst3Insert::audioProcessorParameterChangeGestureEnd (juce::AudioProcessor*, int)
+void Vst3Insert::touched (int parameterIndex, double value, int phase)
 {
+    // Only the user's own moves (the message thread); the engine's automation sets values on the
+    // audio thread without notifying listeners.
+    if (onParamTouched == nullptr || ! juce::MessageManager::existsAndIsCurrentThread()) return;
+    const auto& params = instance->getParameters();
+    if (! juce::isPositiveAndBelow (parameterIndex, params.size())) return;
+    auto* p = params[parameterIndex];
+    if (! p->isAutomatable()) return;
+    onParamTouched (automationIdOf (p), value < 0 ? (double) p->getValue() : value, phase);
+}
+
+void Vst3Insert::audioProcessorParameterChanged (juce::AudioProcessor*, int index, float value) { touched (index, value, 1); }
+void Vst3Insert::audioProcessorParameterChangeGestureBegin (juce::AudioProcessor*, int index) { touched (index, -1.0, 0); }
+
+void Vst3Insert::audioProcessorParameterChangeGestureEnd (juce::AudioProcessor*, int index)
+{
+    touched (index, -1.0, 2);
     juce::MessageManager::callAsync ([a = alive, this] { if (a->load() && onEdited) onEdited(); });
 }
 

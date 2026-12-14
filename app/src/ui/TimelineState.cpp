@@ -1,12 +1,23 @@
 // LKA Campus timeline state. AGPLv3.
 #include "TimelineState.h"
+#include "MixerLogic.h"
 
 namespace campus
 {
+TimelineState::TimelineState (SongDocument& d, Transport& t)
+    : doc (&d), transport (t), edits (std::make_unique<TimelineEditor> (d)),
+      automation (std::make_unique<AutomationWriter> (d, t))
+{
+    automation->rangeOf = [this] (const ParamRef& r) { return rangeOf (r); };
+}
+
 void TimelineState::setDocument (SongDocument& d)
 {
     doc = &d;
     edits = std::make_unique<TimelineEditor> (d);
+    automation->setDocument (d);
+    shownAutomation.clear();
+    autoSel = {};
     clearSelection();
     selectedTracks.clear();
     currentSource.clear();
@@ -61,6 +72,12 @@ std::vector<TimelineRow> TimelineState::layoutRows() const
                     r.height += takeLaneHeight;
                 }
         }
+        if (! r.isGroup && shownAutomation.count (t.getId()) > 0)
+            for (auto& lane : t.getAutomation())
+            {
+                r.autoLanes.push_back ({ lane.getId(), y + r.height, autoLaneHeight });
+                r.height += autoLaneHeight;
+            }
         y += r.height;
         rows.push_back (r);
     };
@@ -73,6 +90,27 @@ std::vector<TimelineRow> TimelineState::layoutRows() const
         if (t.getType() == TrackType::group && foldedGroups.count (t.getId()) == 0)
             for (auto& child : tracks)
                 if (child.getGroupId() == t.getId()) add (child, 1);
+    }
+    // Spec 18: buses and the master get a row at the bottom, for their automation.
+    for (auto& t : doc->getSong().getTracks())
+    {
+        const auto type = t.getType();
+        if (! (type == TrackType::bus || type == TrackType::master)) continue;
+        TimelineRow r;
+        r.track = t;
+        r.isBusRow = true;
+        auto h = trackHeights.find (t.getId());
+        r.mainHeight = h != trackHeights.end() ? juce::jmax (busRowHeight, h->second) : busRowHeight;
+        r.height = r.mainHeight;
+        r.y = y;
+        if (shownAutomation.count (t.getId()) > 0)
+            for (auto& lane : t.getAutomation())
+            {
+                r.autoLanes.push_back ({ lane.getId(), y + r.height, autoLaneHeight });
+                r.height += autoLaneHeight;
+            }
+        y += r.height;
+        rows.push_back (r);
     }
     return rows;
 }
@@ -152,5 +190,86 @@ void TimelineState::setPlayheadTick (juce::int64 tick)
     transport.setPositionSamples (samples);
     if (! transport.isPlaying()) playStartedAt = samples;
     changed();
+}
+} // namespace campus
+
+namespace campus
+{
+autom::Range TimelineState::rangeOf (const ParamRef& r) const
+{
+    if (r.insertId.isEmpty() || r.param == autom::ParamId::bypass) return autom::stripRange (r.param);
+    if (auto* a = mixerAudio())
+        if (auto p = a->findProcessor (r.insertId))
+            if (const int i = p->automationIndex (r.param); i >= 0)
+                return p->automationRange (i);
+    // No engine (tests, screenshots): VST3 values are 0..1; built-ins keep their saved value's scale.
+    autom::Range range;
+    auto ins = Insert (doc->getSong().findById (r.insertId));
+    if (ins.isBuiltIn() && ins.getParams().hasProperty (r.param))
+    {
+        const double v = ins.getParams()[juce::Identifier (r.param)];
+        range.max = juce::jmax (1.0, std::abs (v) * 2.0);
+        range.min = v < 0 ? -range.max : 0.0;
+    }
+    return range;
+}
+
+juce::String TimelineState::paramName (const ParamRef& r) const
+{
+    auto song = doc->getSong();
+    if (r.insertId.isEmpty())
+    {
+        if (r.param == autom::ParamId::fader) return "Fader";
+        if (r.param == autom::ParamId::pan) return "Pan";
+        if (r.param == autom::ParamId::mute) return "Mute";
+        if (r.param.startsWith (autom::ParamId::sendPrefix))
+        {
+            const auto sendId = r.param.fromFirstOccurrenceOf (":", false, false);
+            for (auto& s : song.findTrack (r.trackId).getStrip().getSends())
+                if (s.getId() == sendId) return "Send " + mixer::sendLabel (song, s);
+            return "Send";
+        }
+        return r.param;
+    }
+    auto ins = Insert (song.findById (r.insertId));
+    juce::String insName = ins.getType() == InsertType::vst3 ? ins.getPluginName()
+                         : ins.getType() == InsertType::vstrip ? "VStrip" : ins.getType() == InsertType::assembly ? "Assembly"
+                         : ins.getType() == InsertType::honorRoll ? "Honor Roll" : ins.getType() == InsertType::vpitch ? "VPitch"
+                         : ins.getType() == InsertType::talentShow ? "Talent Show" : ins.getType() == InsertType::duck ? "Duck" : ins.getType();
+    if (r.param == autom::ParamId::bypass) return insName + ": Bypass";
+    juce::String name = r.param;
+    if (auto* a = mixerAudio())
+        if (auto p = a->findProcessor (r.insertId))
+            for (auto& ap : p->automatableParameters())
+                if (ap.id == r.param) { name = ap.name; break; }
+    return insName + ": " + name;
+}
+
+juce::String TimelineState::valueText (const ParamRef& r, double v) const
+{
+    if (r.insertId.isNotEmpty() && r.param != autom::ParamId::bypass)
+        if (auto* a = mixerAudio())
+            if (auto p = a->findProcessor (r.insertId))
+                if (const int i = p->automationIndex (r.param); i >= 0)
+                    if (auto t = p->automationText (i, v); t.isNotEmpty()) return t;
+    return rangeOf (r).format (v);
+}
+
+juce::String TimelineState::showAutomationFor (const ParamRef& r)
+{
+    if (! r.isValid()) return {};
+    auto track = doc->getSong().findTrack (r.trackId);
+    auto lane = track.findAutoLane (r.param, r.insertId);
+    juce::String id = lane.isValid() ? lane.getId() : juce::String();
+    if (id.isEmpty())
+    {
+        // A new lane starts flat at the control's current value (Spec 18).
+        const double v = automation->ownValue (r);
+        id = SongEditor (*doc).addAutoLane (r.trackId, r.param, r.insertId, { { 0.0, rangeOf (r).round (v) } });
+    }
+    shownAutomation.insert (r.trackId);
+    if (id.isNotEmpty() && onRevealLane) onRevealLane (id);
+    changed();
+    return id;
 }
 } // namespace campus

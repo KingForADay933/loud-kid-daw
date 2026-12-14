@@ -21,6 +21,9 @@ namespace IdPrefix
     inline constexpr const char* send      = "snd";
     inline constexpr const char* marker    = "mrk";
     inline constexpr const char* fxRange   = "cfx";
+    inline constexpr const char* autoLane  = "aut";   // automation lane (Spec 18)
+    inline constexpr const char* autoClip  = "acl";   // automation clip
+    inline constexpr const char* autoLink  = "lnk";   // shared by linked automation clips
 }
 
 namespace Ids

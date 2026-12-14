@@ -9,6 +9,69 @@
 
 namespace campus
 {
+ApvtsAutomation::ApvtsAutomation (juce::AudioProcessor& p)
+{
+    for (auto* param : p.getParameters())
+        if (auto* rp = dynamic_cast<juce::RangedAudioParameter*> (param))
+            if (rp->isAutomatable())
+                list.push_back (rp);
+}
+
+std::vector<engine::Processor::AutoParam> ApvtsAutomation::params() const
+{
+    std::vector<engine::Processor::AutoParam> out;
+    for (int i = 0; i < (int) list.size(); ++i)
+        out.push_back ({ list[(size_t) i]->getParameterID(), list[(size_t) i]->getName (64), range (i) });
+    return out;
+}
+
+int ApvtsAutomation::index (const juce::String& id) const
+{
+    for (int i = 0; i < (int) list.size(); ++i)
+        if (list[(size_t) i]->getParameterID() == id) return i;
+    return -1;
+}
+
+autom::Range ApvtsAutomation::range (int i) const
+{
+    autom::Range r;
+    if (! juce::isPositiveAndBelow (i, (int) list.size())) return r;
+    auto* p = list[(size_t) i];
+    const auto& nr = p->getNormalisableRange();
+    r.min = nr.start;
+    r.max = nr.end;
+    r.interval = nr.interval;
+    r.def = nr.convertFrom0to1 (p->getDefaultValue());
+    r.unit = p->getLabel();
+    if (p->isBoolean()) r.scale = autom::Range::Scale::toggle;
+    else if (std::abs (nr.skew - 1.0f) > 1.0e-4f && ! nr.symmetricSkew) { r.scale = autom::Range::Scale::skewed; r.skew = nr.skew; }
+    return r;
+}
+
+void ApvtsAutomation::set (int i, double v) noexcept
+{
+    if (! juce::isPositiveAndBelow (i, (int) list.size())) return;
+    auto* p = list[(size_t) i];
+    // setValue (not ...NotifyingHost): no listeners run here, and nothing is written to the song.
+    const float norm = p->convertTo0to1 ((float) v);
+    if (std::abs (p->getValue() - norm) > 1.0e-7f) p->setValue (norm);
+}
+
+juce::String ApvtsAutomation::text (int i, double v) const
+{
+    if (! juce::isPositiveAndBelow (i, (int) list.size())) return {};
+    auto* p = list[(size_t) i];
+    auto t = p->getText (p->convertTo0to1 ((float) v), 32);
+    if (p->getLabel().isNotEmpty() && ! t.endsWith (p->getLabel())) t << " " << p->getLabel();
+    return t;
+}
+
+double ApvtsAutomation::defaultValue (const juce::String& id) const
+{
+    const int i = index (id);
+    return i >= 0 ? range (i).def : 0.0;
+}
+
 PluginInsert::PluginInsert (std::unique_ptr<juce::AudioProcessor> p, juce::AudioProcessorValueTreeState& s,
                             const engine::InsertInfo& info, std::function<void (bool)> live)
     : processor (std::move (p)), state (s), setLive (std::move (live))

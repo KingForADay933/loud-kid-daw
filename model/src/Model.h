@@ -4,6 +4,7 @@
 // names. They are read-only views: every change goes through SongEditor (Editor.h), which
 // makes it an undoable command.
 #pragma once
+#include "Automation.h"
 #include "Comp.h"
 #include "Schema.h"
 #include "TempoMap.h"
@@ -217,6 +218,36 @@ Insert insertInSlot (const juce::ValueTree& owner, int slot);
 /** The owner of an insert node (track, clip or FX range), or invalid. */
 juce::ValueTree ownerOfInsert (const juce::ValueTree& insert);
 
+/** An automation clip (Spec 18; format 6): a reusable shape on an automation lane. Ticks. */
+struct AutoClip : Node
+{
+    using Node::Node;
+    juce::int64 getStart() const { return state[P::start]; }
+    juce::int64 getLength() const { return state[P::length]; }
+    juce::int64 getEnd() const { return getStart() + getLength(); }
+    /** Shared by linked copies (pattern link toggle, Spec 1); empty = independent. */
+    juce::String getLink() const { return state[P::link]; }
+    autom::Points getPoints() const { return autom::pointsFrom (state[P::points]); }
+    autom::Lfo getLfo() const { return autom::lfoFrom (state[P::lfo]); }
+};
+
+/** One automation lane of a track (Spec 18; format 6). */
+struct AutoLane : Node
+{
+    using Node::Node;
+    /** "fader", "pan", "mute", "send:<send id>", "bypass" (with an insert), or an insert's own
+        parameter id (with the insert's id). */
+    juce::String getParam() const { return state[P::param]; }
+    /** The insert or instrument the parameter belongs to; empty for strip controls. */
+    juce::String getInsertId() const { return state[P::insert]; }
+    autom::Mode getMode() const { return autom::modeFrom (state[P::mode]); }
+    autom::Points getPoints() const { return autom::pointsFrom (state[P::points]); }
+    std::vector<AutoClip> getClips() const;   // sorted by start
+    bool hasData() const { return state.hasProperty (P::points) || state.getChildWithName (P::clips).getNumChildren() > 0; }
+    /** Points, clips and range together, for playback and drawing. */
+    autom::Lane read (const autom::Range&) const;
+};
+
 struct Send : Node
 {
     using Node::Node;
@@ -256,6 +287,9 @@ struct Track : Node
     /** Vocal tracks: comp ranges with clip FX (Spec 17), sorted by start. */
     std::vector<FxRange> getFxRanges() const;
     Strip getStrip() const { return Strip (state.getChildWithName (NodeType::Strip)); }
+    /** Automation lanes (Spec 18), in the order they show. */
+    std::vector<AutoLane> getAutomation() const;
+    AutoLane findAutoLane (const juce::String& param, const juce::String& insertId = {}) const;
     bool isBus() const { auto t = getType(); return t == TrackType::bus || t == TrackType::group || t == TrackType::master; }
 };
 
@@ -269,6 +303,10 @@ struct Song : Node
     bool isPatternLinkOn() const { return state[P::patternLink]; }
     PlayMode getPlayMode() const { return playModeFrom (state[P::playMode]); }
     TempoMap getTempoMap() const { return TempoMap::fromSong (state); }
+    /** Edit menu "Automation follows edits" (Spec 18): on unless the song turned it off. */
+    bool automationFollowsEdits() const { return state.getProperty (P::automationFollowsEdits, true); }
+    /** The transport bar's Automation switch off: every lane is ignored (Pro Tools' Suspend). */
+    bool isAutomationSuspended() const { return state[P::automationSuspended]; }
 
     std::vector<Track> getTracks() const;
     std::vector<Pattern> getPatterns() const;

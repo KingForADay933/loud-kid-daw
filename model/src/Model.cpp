@@ -153,6 +153,41 @@ std::vector<FxRange> Track::getFxRanges() const
     return r;
 }
 
+std::vector<AutoClip> AutoLane::getClips() const
+{
+    auto c = wrap<AutoClip> (state, P::clips);
+    std::stable_sort (c.begin(), c.end(), [] (const AutoClip& a, const AutoClip& b) { return a.getStart() < b.getStart(); });
+    return c;
+}
+
+autom::Lane AutoLane::read (const autom::Range& range) const
+{
+    autom::Lane l;
+    l.range = range;
+    l.points = getPoints();
+    for (auto& c : getClips())
+    {
+        autom::ClipData d;
+        d.id = c.getId();
+        d.start = (double) c.getStart();
+        d.length = (double) c.getLength();
+        d.points = c.getPoints();
+        d.lfo = c.getLfo();
+        autom::prepareClip (d, range);
+        l.clips.push_back (std::move (d));
+    }
+    return l;
+}
+
+std::vector<AutoLane> Track::getAutomation() const { return wrap<AutoLane> (state, P::automation); }
+
+AutoLane Track::findAutoLane (const juce::String& param, const juce::String& insertId) const
+{
+    for (auto& l : getAutomation())
+        if (l.getParam() == param && l.getInsertId() == insertId) return l;
+    return {};
+}
+
 bool isInsertOwner (const juce::ValueTree& owner)
 {
     return owner.hasType (NodeType::Track) || owner.hasType (NodeType::Clip) || owner.hasType (NodeType::FxRange);

@@ -15,6 +15,8 @@ target_sources(CampusTimeline INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/src/timeline/Tools.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/timeline/TimelineEdits.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/timeline/ClipGain.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/timeline/AutomationEdits.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/automation/AutomationWriter.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/patterns/PatternLogic.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/patterns/ChordLogic.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/patterns/MidiRecord.cpp
@@ -25,6 +27,7 @@ target_sources(CampusTimeline INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/src/vocal/VocalLogic.cpp)
 target_include_directories(CampusTimeline INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/src/timeline
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/automation
     ${CMAKE_CURRENT_SOURCE_DIR}/src/patterns
     ${CMAKE_CURRENT_SOURCE_DIR}/src/mixer
     ${CMAKE_CURRENT_SOURCE_DIR}/src/export
@@ -40,7 +43,7 @@ set(CAMPUS_APP_DEFS
 
 if(CAMPUS_APP_TESTS)
     juce_add_console_app(CampusTimelineTests PRODUCT_NAME "Campus Timeline Tests")
-    target_sources(CampusTimelineTests PRIVATE tests/TimelineTests.cpp tests/PatternTests.cpp tests/MidiRecordTests.cpp tests/MixerTests.cpp tests/ExportTests.cpp tests/VocalTests.cpp tests/ImportTests.cpp
+    target_sources(CampusTimelineTests PRIVATE tests/TimelineTests.cpp tests/PatternTests.cpp tests/MidiRecordTests.cpp tests/MixerTests.cpp tests/ExportTests.cpp tests/VocalTests.cpp tests/ImportTests.cpp tests/AutomationTests.cpp
         src/audio/Ducker.cpp src/audio/AudioImport.cpp src/ui/Keymap.cpp)
     target_include_directories(CampusTimelineTests PRIVATE src/audio ${CMAKE_SOURCE_DIR}/engine/src)
     target_compile_definitions(CampusTimelineTests PRIVATE ${CAMPUS_APP_DEFS}
@@ -117,6 +120,7 @@ if(CAMPUS_APP)
         src/ui/LaneCanvas.cpp
         src/ui/LaneCanvasComp.cpp
         src/ui/LaneCanvasGain.cpp
+        src/ui/LaneCanvasAuto.cpp
         src/ui/MainComponent.cpp
         src/ui/DemoSong.cpp
         src/ui/BottomPanel.cpp
