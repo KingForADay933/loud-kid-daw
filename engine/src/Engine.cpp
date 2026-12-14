@@ -572,7 +572,7 @@ GraphInput Engine::resolve (std::shared_ptr<const SessionSnapshot> snap)
     loop.end.store (snap->loopEnd);
     loop.enabled.store (snap->loopEnabled && snap->loopEnd > snap->loopStart);
 
-    std::set<juce::String> trackIds, insertIds, sendIds, chainKeys, laneIds;
+    std::set<juce::String> trackIds, insertIds, sendIds, chainKeys, laneIds, automatedNow;
     for (auto& info : snap->tracks)
     {
         ResolvedTrack rt;
@@ -669,6 +669,7 @@ GraphInput Engine::resolve (std::shared_ptr<const SessionSnapshot> snap)
             rt.autoOverrides.push_back (o);
             laneIds.insert (a.id);
             if (a.target != AutoLaneInfo::Target::param) continue;
+            automatedNow.insert (a.insertId + "\n" + a.paramId);
             std::shared_ptr<InsertSlot> slot;
             if (info.instrument && info.instrument->id == a.insertId) slot = rt.instrument;
             for (size_t k = 0; k < info.inserts.size() && k < rt.inserts.size(); ++k)
@@ -727,6 +728,32 @@ GraphInput Engine::resolve (std::shared_ptr<const SessionSnapshot> snap)
         it = laneIds.count (it->first) ? std::next (it) : autoOverrides.erase (it);
     for (auto it = soloFlags.begin(); it != soloFlags.end();)
         it = snap->indexOf (it->first) >= 0 ? std::next (it) : soloFlags.erase (it);
+
+    // A parameter no lane drives any more goes back to the insert's own saved value (Spec 18).
+    for (auto& key : lastAutomated)
+    {
+        if (automatedNow.count (key)) continue;
+        const auto insertId = key.upToFirstOccurrenceOf ("\n", false, false);
+        const auto paramId = key.fromFirstOccurrenceOf ("\n", false, false);
+        auto it = slots.find (insertId);
+        if (it == slots.end() || it->second->processor == nullptr) continue;
+        auto& proc = *it->second->processor;
+        double value = 0.0;
+        bool found = false;
+        for (auto& info : snap->tracks)
+        {
+            auto check = [&] (const InsertInfo& ins)
+            {
+                if (ins.id == insertId && ins.params.hasProperty (paramId)) { value = ins.params[juce::Identifier (paramId)]; found = true; }
+            };
+            for (auto& ins : info.inserts) check (ins);
+            if (info.instrument) check (*info.instrument);
+        }
+        if (! found)
+            if (const int index = proc.automationIndex (paramId); index >= 0) { value = proc.automationRange (index).def; found = true; }
+        if (found) proc.setParameter (paramId, value);
+    }
+    lastAutomated = automatedNow;
 
     lastLatencies.clear();
     for (auto& [id, slot] : slots)

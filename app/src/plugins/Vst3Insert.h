@@ -37,6 +37,14 @@ public:
     bool hasSidechainInput() const noexcept override { return sidechainChannels > 0; }
     void setNonRealtime (bool offline) override { instance->setNonRealtime (offline); }
 
+    // Automation (Spec 18): the plug-in's automatable parameters as 0..1, one value per block
+    // (JUCE hands it to the plug-in with the next process call).
+    std::vector<AutoParam> automatableParameters() const override;
+    int automationIndex (const juce::String& id) const override;
+    autom::Range automationRange (int index) const override;
+    void setAutomatedValue (int index, double value) noexcept override;
+    juce::String automationText (int index, double value) const override;
+
     juce::AudioPluginInstance& getInstance() noexcept { return *instance; }
     juce::String getName() const { return instance->getName(); }
 
@@ -77,6 +85,7 @@ private:
     std::atomic<double> lastBlockMs { 0.0 };
     engine::ProcessContext current;   // audio thread: the block being processed (for the play head)
     std::shared_ptr<std::atomic<bool>> alive = std::make_shared<std::atomic<bool>> (true);
+    std::vector<juce::AudioProcessorParameter*> automatable;
 };
 
 /** The engine's factory: Campus's built-ins, plus VST3s found through the catalog. A VST3 the
