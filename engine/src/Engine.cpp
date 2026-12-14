@@ -572,7 +572,7 @@ GraphInput Engine::resolve (std::shared_ptr<const SessionSnapshot> snap)
     loop.end.store (snap->loopEnd);
     loop.enabled.store (snap->loopEnabled && snap->loopEnd > snap->loopStart);
 
-    std::set<juce::String> trackIds, insertIds, sendIds, chainKeys;
+    std::set<juce::String> trackIds, insertIds, sendIds, chainKeys, laneIds;
     for (auto& info : snap->tracks)
     {
         ResolvedTrack rt;
@@ -660,6 +660,27 @@ GraphInput Engine::resolve (std::shared_ptr<const SessionSnapshot> snap)
             }
             rt.clipFx.push_back (std::move (rc));
         }
+        // Automation (Spec 18): each lane's live-control override, and for insert parameters the
+        // processor's index and range.
+        for (auto& a : rt.info.automation)
+        {
+            auto& o = autoOverrides[a.id];
+            if (o == nullptr) o = std::make_shared<AutoOverride>();
+            rt.autoOverrides.push_back (o);
+            laneIds.insert (a.id);
+            if (a.target != AutoLaneInfo::Target::param) continue;
+            std::shared_ptr<InsertSlot> slot;
+            if (info.instrument && info.instrument->id == a.insertId) slot = rt.instrument;
+            for (size_t k = 0; k < info.inserts.size() && k < rt.inserts.size(); ++k)
+                if (info.inserts[k].id == a.insertId) slot = rt.inserts[k];
+            if (slot == nullptr || slot->processor == nullptr) continue;
+            a.paramIndex = slot->processor->automationIndex (a.paramId);
+            if (a.paramIndex < 0) continue;
+            auto lane = *a.lane;
+            lane.range = slot->processor->automationRange (a.paramIndex);
+            for (auto& c : lane.clips) autom::prepareClip (c, lane.range);
+            a.lane = std::make_shared<const autom::Lane> (std::move (lane));
+        }
         in.tracks.push_back (std::move (rt));
     }
 
@@ -702,6 +723,8 @@ GraphInput Engine::resolve (std::shared_ptr<const SessionSnapshot> snap)
         it = chainKeys.count (it->first) ? std::next (it) : chainStreams.erase (it);
     for (auto it = chainStates.begin(); it != chainStates.end();)
         it = chainKeys.count (it->first) ? std::next (it) : chainStates.erase (it);
+    for (auto it = autoOverrides.begin(); it != autoOverrides.end();)
+        it = laneIds.count (it->first) ? std::next (it) : autoOverrides.erase (it);
     for (auto it = soloFlags.begin(); it != soloFlags.end();)
         it = snap->indexOf (it->first) >= 0 ? std::next (it) : soloFlags.erase (it);
 
@@ -713,6 +736,31 @@ GraphInput Engine::resolve (std::shared_ptr<const SessionSnapshot> snap)
     lastTracks = in.tracks;
     updateSoloMutes();
     return in;
+}
+
+void Engine::setAutomationOverride (const juce::String& laneId, bool active, float value, int glideSamples)
+{
+    auto it = autoOverrides.find (laneId);
+    if (it == autoOverrides.end())
+    {
+        if (! active) return;
+        // The lane is not in a graph yet (it was just made, or was empty): it joins with the
+        // next rebuild, already held.
+        it = autoOverrides.emplace (laneId, std::make_shared<AutoOverride>()).first;
+    }
+    auto& o = *it->second;
+    o.value.store (value);
+    o.glideSamples.store (juce::jmax (0, glideSamples));
+    o.active.store (active);
+}
+
+void Engine::releaseAllAutomationOverrides()
+{
+    for (auto& [id, o] : autoOverrides)
+    {
+        o->glideSamples.store (0);
+        o->active.store (false);
+    }
 }
 
 void Engine::updateSoloMutes()

@@ -106,6 +106,25 @@ struct SideProc : Processor
     float heard = 0.0f;
 };
 
+/** Spec 18: a processor with one automatable parameter, "amount" (0 to 10), that logs every
+    value the engine sets and multiplies its audio by amount / 10. */
+struct AutoProc : Processor
+{
+    void prepare (double, int) override {}
+    void process (float* const* ch, int numCh, int n, const ProcessContext&) noexcept override
+    {
+        ++calls;
+        for (int c = 0; c < numCh; ++c) juce::FloatVectorOperations::multiply (ch[c], (float) (amount / 10.0), n);
+    }
+    std::vector<AutoParam> automatableParameters() const override { return { { "amount", "Amount", automationRange (0) } }; }
+    int automationIndex (const juce::String& id) const override { return id == "amount" ? 0 : -1; }
+    autom::Range automationRange (int) const override { autom::Range r; r.min = 0; r.max = 10; r.def = 10; return r; }
+    void setAutomatedValue (int index, double v) noexcept override { if (index == 0) { amount = v; ++sets; } }
+    bool automatesInSubBlocks() const noexcept override { return true; }
+    double amount = 10.0;
+    int sets = 0, calls = 0;
+};
+
 std::map<juce::String, Processor*> made; // insert id -> processor, for the tests to poke
 
 std::shared_ptr<Processor> testFactory (const InsertInfo& info)
@@ -128,6 +147,8 @@ std::shared_ptr<Processor> testFactory (const InsertInfo& info)
         p = std::make_shared<MidiLog>();
     else if (info.type == "test.live")
         p = std::make_shared<LiveProc>();
+    else if (info.type == "test.auto")
+        p = std::make_shared<AutoProc>();
     else if (info.type == "test.side")
         p = std::make_shared<SideProc>();
     if (p != nullptr) made[info.id] = p.get();
@@ -1035,6 +1056,100 @@ void testClipGainAndFx()
     }
 }
 
+void testAutomation()
+{
+    using namespace autom;
+    const double tps = 140.0 * 960.0 / 60.0 / sr;   // ticks per sample at the rig's tempo
+    auto tickAt = [&] (double sample) { return std::round (sample * tps); };
+
+    section ("Automation (Spec 18): a fader lane plays, ramped every 32 samples");
+    {
+        Rig rig ("autofader");
+        const auto audio = rig.addNoiseFile ("a.wav", 2, 60000, 0);
+        const auto trk = rig.ed->addTrack (TrackType::audio, "T");
+        rig.ed->addAudioClip (rig.laneOf (trk), audio, 0, LockMode::time);
+        rig.ed->setFader (trk, -12.0); // the lane wins over the fader
+        const auto lane = rig.ed->addAutoLane (trk, ParamId::fader, {},
+                                               { { 0, 0.0 }, { tickAt (24000), 0.0 }, { tickAt (24000) + 1, silenceDb } });
+        rig.rebuild();
+        expect (rig.engine.currentSnapshot()->tracks[(size_t) rig.engine.currentSnapshot()->indexOf (trk)].automation.size() == 1,
+                "the lane is in the snapshot");
+        rt::resetCounters();
+        rig.engine.play();
+        rig.run (400);
+        expect (rt::allocationsOnAudioThread() == 0, "no allocations on the audio thread");
+        expect (rig.left[10000] == noise (10000, 0) && rig.right[20000] == noise (20000, 1), "0 dB on the lane: the clip sample for sample");
+        expect (maxAbs (rig.left, 24200, 59000) == 0.0f, "-inf after the drop");
+        expect (std::abs (rig.left[24010]) < std::abs (noise (24010, 0)) + 1.0e-6f, "the drop is ramped, not stepped");
+
+        // A held control plays instead of the lane, then glides back.
+        rig.engine.stop();
+        rig.run (1, false);
+        rig.engine.locate (0);
+        rig.left.clear(); rig.right.clear();
+        rig.engine.setAutomationOverride (lane, true, -6.0f);
+        rig.engine.play();
+        rig.run (100);
+        const float half = juce::Decibels::decibelsToGain (-6.0f);
+        // Level against the source over a stretch (the noise is steady, so positions need not line up).
+        auto level = [&] (int from, int to)
+        {
+            double a = 0, b = 0;
+            for (int i = from; i < to; ++i) { a += (double) rig.left[(size_t) i] * rig.left[(size_t) i]; b += (double) noise (i, 0) * noise (i, 0); }
+            return std::sqrt (a / b);
+        };
+        expect (std::abs (level (2000, 12000) - half) < 0.02, "a held fader plays its own value (" + juce::String (level (2000, 12000)) + ")");
+        rig.engine.setAutomationOverride (lane, false, -6.0f, 4800);
+        rig.run (100);
+        const int releaseAt = 100 * block;
+        const double mid = level (releaseAt + 2000, releaseAt + 2800);
+        expect (mid > half + 0.1 && mid < 0.95, "half way through the glide back: between the two (" + juce::String (mid) + ")");
+        expect (std::abs (level (releaseAt + 5500, releaseAt + 10000) - 1.0) < 0.02, "after the glide: the lane again");
+
+        rig.ed->setAutomationSuspended (true);
+        rig.engine.stop();
+        rig.run (1, false);
+        rig.engine.locate (0);
+        rig.rebuild();
+        rig.left.clear();
+        rig.engine.play();
+        rig.run (450);
+        expect (std::abs (rig.left[30000] - noise (30000, 0) * juce::Decibels::decibelsToGain (-12.0f)) < 1.0e-6f,
+                "Suspend: the fader's own -12 dB plays everywhere");
+    }
+
+    section ("Automation: mute steps, a send rides, an insert parameter every 32 samples");
+    {
+        Rig rig ("autoparams");
+        const auto audio = rig.addNoiseFile ("a.wav", 2, 60000, 0);
+        const auto trk = rig.ed->addTrack (TrackType::audio, "T");
+        rig.ed->addAudioClip (rig.laneOf (trk), audio, 0, LockMode::time);
+        rig.ed->addAutoLane (trk, ParamId::mute, {}, { { 0, 0.0, 0.0, Shape::hold }, { tickAt (20000), 1.0, 0.0, Shape::hold } });
+        rig.rebuild();
+        rig.engine.play();
+        rig.run (300);
+        expect (rig.left[19000] == noise (19000, 0) && maxAbs (rig.left, 20100, 30000) == 0.0f, "mute lane: on, then muted (stepped)");
+    }
+    {
+        Rig rig ("autoinsert");
+        const auto audio = rig.addNoiseFile ("a.wav", 2, 60000, 0);
+        const auto trk = rig.ed->addTrack (TrackType::audio, "T");
+        rig.ed->addAudioClip (rig.laneOf (trk), audio, 0, LockMode::time);
+        const auto ins = rig.ed->setInsert (trk, 0, "test.auto");
+        rig.ed->addAutoLane (trk, "amount", ins, { { 0, 10.0 }, { tickAt (48000), 0.0 } });
+        rig.rebuild();
+        auto* p = dynamic_cast<AutoProc*> (made[ins]);
+        expect (p != nullptr, "the test processor is in place");
+        if (p == nullptr) return;
+        p->sets = p->calls = 0;
+        rig.engine.play();
+        rig.run (400);
+        expect (p->calls == 400 * (block / 32) && p->sets == p->calls, "built-ins get their values every 32 samples, processed piece by piece");
+        expect (std::abs (p->amount - 0.0) < 0.05, "the value follows the ramp to its end (" + juce::String (p->amount) + ")");
+        expect (std::abs (rig.left[24000] - noise (24000, 0) * 0.5f) < 0.01f, "half way down the ramp: half the level");
+    }
+}
+
 void testCountIn()
 {
     section ("Count-in: one bar of click, the position holding still (Spec 16)");
@@ -1132,6 +1247,7 @@ int main (int argc, char** argv)
     testMonitoring();
     testMixerTaps();
     testMetronome();
+    testAutomation();
     testCountIn();
     testClipGainAndFx();
     testSnapshotRouting();

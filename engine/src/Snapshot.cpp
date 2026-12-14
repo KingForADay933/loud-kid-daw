@@ -1,6 +1,7 @@
 // LKA Campus engine: model -> snapshot. AGPLv3.
 #include "Snapshot.h"
 #include <juce_audio_basics/juce_audio_basics.h>
+#include <algorithm>
 #include <cmath>
 
 namespace campus::engine
@@ -431,6 +432,7 @@ SessionSnapshot makeSnapshot (const Song& song, const juce::File& folder, const 
     snap.beatsPerBar = (int) (snap.tempo.ticksPerBar() / ticksPerQuarter);
     snap.samplesPerBeat = snap.tempo.ticksToSamples (ticksPerQuarter);
     snap.playMode = song.getPlayMode();
+    snap.ticksPerSample = snap.bpm * (double) ticksPerQuarter / 60.0 / snap.sampleRate;
 
     const auto loop = song.state.getChildWithName (NodeType::Loop);
     snap.loopEnabled = (bool) loop[P::enabled];
@@ -498,6 +500,44 @@ SessionSnapshot makeSnapshot (const Song& song, const juce::File& folder, const 
             if (si.target >= 0 && si.target != (int) ti)
                 info.sends.push_back (si);
         }
+
+        // Automation (Spec 18): the timeline plays it in Song mode, unless suspended.
+        if (snap.playMode == PlayMode::song && ! song.isAutomationSuspended())
+            for (auto& l : t.getAutomation())
+            {
+                AutoLaneInfo a;
+                a.id = l.getId();
+                a.mode = l.getMode();
+                if (a.mode == autom::Mode::off) continue;
+                // A lane being written plays even while it is still empty (its control drives it).
+                if (! l.hasData() && a.mode == autom::Mode::read) continue;
+                const auto param = l.getParam();
+                a.insertId = l.getInsertId();
+                if (a.insertId.isNotEmpty())
+                {
+                    const bool onTrack = std::any_of (info.inserts.begin(), info.inserts.end(), [&] (auto& i) { return i.id == a.insertId; })
+                                         || (info.instrument && info.instrument->id == a.insertId);
+                    if (! onTrack) continue;
+                    a.target = param == autom::ParamId::bypass ? AutoLaneInfo::Target::bypass : AutoLaneInfo::Target::param;
+                    a.paramId = param;
+                }
+                else if (param == autom::ParamId::fader) a.target = AutoLaneInfo::Target::fader;
+                else if (param == autom::ParamId::pan) a.target = AutoLaneInfo::Target::pan;
+                else if (param == autom::ParamId::mute) a.target = AutoLaneInfo::Target::mute;
+                else if (param.startsWith (autom::ParamId::sendPrefix))
+                {
+                    const auto sendId = param.fromFirstOccurrenceOf (":", false, false);
+                    for (size_t i = 0; i < info.sends.size(); ++i)
+                        if (info.sends[i].id == sendId) a.send = (int) i;
+                    if (a.send < 0) continue;
+                    a.target = AutoLaneInfo::Target::send;
+                }
+                else continue;
+                const auto range = a.insertId.isEmpty() || a.target == AutoLaneInfo::Target::bypass
+                                       ? autom::stripRange (param) : autom::Range {};
+                a.lane = std::make_shared<const autom::Lane> (l.read (range));
+                info.automation.push_back (std::move (a));
+            }
 
         info.armed = t.isArmed();
         const auto mon = t.state[P::monitor].toString();

@@ -46,6 +46,30 @@ public:
     virtual void setLiveMonitoring (bool /*live*/) {}
     /** True when the processor reads ProcessContext::sidechain (Spec 10 sidechain picker). */
     virtual bool hasSidechainInput() const noexcept { return false; }
+    // ---- Automation (Spec 18) ---------------------------------------------------------------
+    /** A parameter a lane can drive: its id (as saved), name and value range. */
+    struct AutoParam
+    {
+        juce::String id, name;
+        autom::Range range;
+    };
+    /** Message thread: what the lane picker lists. Built-ins give real values (dB, ms) as their
+        `params` map saves them; VST3 plug-ins give each automatable parameter as 0..1. */
+    virtual std::vector<AutoParam> automatableParameters() const { return {}; }
+    /** Message thread: the index setAutomatedValue takes for a parameter id, or -1. */
+    virtual int automationIndex (const juce::String& /*paramId*/) const { return -1; }
+    /** Message thread: one parameter's range, by index. */
+    virtual autom::Range automationRange (int /*index*/) const { return {}; }
+    /** Audio thread: a lane moved a parameter (same units as automatableParameters). Must not
+        allocate or lock, and must not write to the song. */
+    virtual void setAutomatedValue (int /*index*/, double /*value*/) noexcept {}
+    /** True when the engine should call process() in 32-sample pieces while a parameter is
+        automated (built-ins: Spec 18, "updated every 32 samples"). VST3 plug-ins get one value per
+        block instead. */
+    virtual bool automatesInSubBlocks() const noexcept { return false; }
+    /** Message thread: a value as the plug-in shows it ("-6.0 dB"), or empty to use the range. */
+    virtual juce::String automationText (int /*index*/, double /*value*/) const { return {}; }
+
     /** Message thread, before prepare(): export renders offline, faster than real time, so
         plug-ins that offer a better offline mode can use it (Spec 11, Spec 12). */
     virtual void setNonRealtime (bool /*offline*/) {}

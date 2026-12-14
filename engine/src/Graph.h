@@ -57,6 +57,22 @@ struct TrackState
     static inline std::atomic<int> live { 0 };
 };
 
+/** Live control of an automation lane (Spec 18): while a control is held (Read, Touch) or
+    latched (Latch, Write), its value plays instead of the lane. On release the lane takes over
+    again, gliding over glideSamples (Touch: 250 ms; Read: none). Keyed by lane id, outlives graphs. */
+struct AutoOverride
+{
+    std::atomic<bool> active { false };
+    std::atomic<float> value { 0.0f };
+    std::atomic<int> glideSamples { 0 };
+
+    // Audio thread only
+    bool wasActive = false;
+    float last = 0.0f, glideFrom = 0.0f;
+    juce::int64 releasedAt = 0;
+    int glideLength = 0;
+};
+
 /** A clip FX chain's playing state (Spec 17). Outlives graphs so a tail keeps ringing across a
     rebuild. Audio thread only. */
 struct ClipFxState
@@ -85,6 +101,7 @@ struct ResolvedTrack
     std::vector<std::shared_ptr<InsertSlot>> inserts; // in info.inserts order
     std::vector<std::shared_ptr<std::atomic<float>>> sendLevels; // in info.sends order, linear
     std::vector<ResolvedClipFx> clipFx;           // in info.clipFx order (Spec 17)
+    std::vector<std::shared_ptr<AutoOverride>> autoOverrides; // in info.automation order (Spec 18)
     bool removing = false;                        // a deleted track fading out (Spec 3)
 };
 
@@ -149,6 +166,13 @@ private:
         std::atomic<float>* level = nullptr;   // sends; nullptr = the main output
         float fixedLevel = 1.0f;
         bool preFader = false, sidechain = false, toCue = false;
+        int levelAuto = -1;           // Spec 18: index into Node::autos
+    };
+    /** One playing automation lane (Spec 18). */
+    struct Auto
+    {
+        const AutoLaneInfo* info = nullptr;
+        AutoOverride* live = nullptr;
     };
     struct Ins
     {
@@ -156,6 +180,10 @@ private:
         std::atomic<bool>* bypass = nullptr;
         DelayLine* bypassDelay = nullptr;
         int latency = 0;
+        // Automation (Spec 18): indices into Node::autos
+        int bypassAuto = -1;
+        std::vector<int> paramAutos;
+        bool subBlocks = false;
     };
     /** Spec 17: a clip FX chain inside a track node. */
     struct Chain
@@ -177,6 +205,9 @@ private:
         std::vector<Ins> inserts;
         std::vector<Chain> chains;
         std::vector<Edge> edges;
+        std::vector<Auto> autos;      // Spec 18
+        int faderAuto = -1, panAuto = -1, muteAuto = -1;
+        std::vector<int> instrumentAutos;
         float* in[2] {};              // input / work buffer (buses accumulate here)
         float* side[2] {};            // sidechain input, or nullptr
         int finalPhysFirst = 0, finalPhysCount = 2;  // where its signal ends up (monitor path)
@@ -188,7 +219,13 @@ private:
 
     void renderSource (Node&, const BlockInfo&, EngineStats&, bool live) noexcept;
     void renderChains (Node&, const BlockInfo&, EngineStats&) noexcept;
-    void runInserts (std::vector<Ins>&, float* const* work, int n, const ProcessContext&, bool liveIn) noexcept;
+    void runInserts (std::vector<Ins>&, float* const* work, int n, const ProcessContext&, bool liveIn, Node* automated = nullptr) noexcept;
+    void runInsert (Ins&, float* const* work, int n, const ProcessContext&, bool liveIn) noexcept;
+    /** A lane's value at a timeline sample (the held control's, while one is), NaN when the lane
+        has nothing there (the control's own value plays). */
+    double autoValue (Auto&, juce::int64 pos) noexcept;
+    /** Fader, pan and mute gains at pos (lanes, else the strip's controls). */
+    void gainsAt (Node&, juce::int64 pos, float& left, float& right, bool& muted) noexcept;
     /** Where a chain's stream reads for timeline pos: pos + latency, wrapped into the loop. */
     juce::int64 chainReadPos (const Chain&, juce::int64 pos) const noexcept;
     void scheduleNotes (Node&, const BlockInfo&) noexcept;

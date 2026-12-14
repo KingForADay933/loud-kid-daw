@@ -7,6 +7,7 @@
 #pragma once
 #include <Model.h>
 #include <GainLine.h>
+#include <Automation.h>
 #include "ClipProcessor.h"
 #include <functional>
 #include <map>
@@ -123,6 +124,22 @@ struct ClipFxInfo
     static constexpr double maxTailSeconds = 5.0;
 };
 
+/** One automation lane that plays (Spec 18): its target and its content. Lanes in Off, lanes
+    with nothing on them in Read, and every lane while automation is suspended are left out. */
+struct AutoLaneInfo
+{
+    enum class Target { fader, pan, mute, send, bypass, param };
+    juce::String id;                // the lane's id (its live-control override is keyed by it)
+    Target target = Target::fader;
+    int send = -1;                  // Target::send: index into TrackInfo::sends
+    juce::String insertId;          // bypass, param: the insert or instrument
+    juce::String paramId;           // param: the processor's parameter id
+    autom::Mode mode = autom::Mode::read;
+    /** Points and clips. For insert parameters the engine fills in the processor's range. */
+    std::shared_ptr<const autom::Lane> lane;
+    int paramIndex = -1;            // filled in by the engine (Processor::automationIndex)
+};
+
 struct TrackInfo
 {
     juce::String id, name;
@@ -141,6 +158,7 @@ struct TrackInfo
     std::vector<InsertInfo> inserts; // slot order
     std::vector<SendInfo> sends;
     std::vector<ClipFxInfo> clipFx; // Spec 17, sorted by start
+    std::vector<AutoLaneInfo> automation; // Spec 18
 
     bool armed = false;
     Monitor monitor = Monitor::autoMode;
@@ -166,6 +184,8 @@ struct SessionSnapshot
     juce::int64 contentEnd = 0;         // last sample any clip plays
 
     TempoMap tempo { 140.0, 48000.0 };
+    /** Automation positions are ticks: tick = sample * ticksPerSample (one tempo, Spec 1). */
+    double ticksPerSample = 140.0 * 960.0 / 60.0 / 48000.0;
 
     int indexOf (const juce::String& trackId) const;
 };
