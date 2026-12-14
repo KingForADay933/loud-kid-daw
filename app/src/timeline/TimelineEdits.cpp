@@ -1,5 +1,6 @@
 // LKA Campus timeline edits. AGPLv3.
 #include "TimelineEdits.h"
+#include "AutomationEdits.h"
 #include "ClipGain.h"
 #include <algorithm>
 #include <set>
@@ -165,19 +166,44 @@ juce::StringArray TimelineEditor::paint (const juce::String& laneId, const juce:
 
 // ---- Moving, copying, trimming -----------------------------------------------------------------
 
+namespace
+{
+juce::String trackIdOf (const juce::ValueTree& node)
+{
+    auto t = node;
+    while (t.isValid() && ! t.hasType (NodeType::Track)) t = t.getParent();
+    return t[P::id].toString();
+}
+
+/** Spec 18: where each clip's automation goes when it moves or copies on its own track. */
+struct AutoFollow { juce::String trackId; juce::int64 from, to, dest; };
+}
+
 juce::Result TimelineEditor::moveClips (const std::vector<ClipMove>& moves)
 {
     if (! canEdit()) return juce::Result::fail ("This song is read-only.");
     ScopedCommand cmd (doc, moves.size() == 1 ? "Move clip" : "Move clips");
     std::vector<SongEditor::ClipPlace> places;
+    std::vector<AutoFollow> follow;
+    const auto m = map();
     for (auto& mv : moves)
     {
         auto clip = findClip (mv.clipId);
         if (! clip.isValid()) continue;
         places.push_back ({ mv.clipId, startUnits (Clip (clip), mv.newStartTick), mv.newLaneId });
+        const auto span = spanOf (Clip (clip), m);
+        const auto tid = trackIdOf (clip);
+        if (mv.newLaneId.isEmpty() || trackIdOf (doc.getSong().findById (mv.newLaneId)) == tid)
+            follow.push_back ({ tid, span.start, span.end, mv.newStartTick });
     }
     // One batch, so the comp follows every moved clip together.
     auto result = editor.moveClips (places);
+    // Spec 18: the automation under each clip moves with it (latest first when moving later).
+    std::sort (follow.begin(), follow.end(), [] (const AutoFollow& a, const AutoFollow& b)
+               { return (a.dest - a.from > 0) ? a.from > b.from : a.from < b.from; });
+    if (result.wasOk())
+        for (auto& f : follow)
+            autoedit::move (doc, f.trackId, f.from, f.to, f.dest - f.from);
     refreshAutoCrossfades (cmd.um());
     return result;
 }
@@ -187,10 +213,15 @@ juce::StringArray TimelineEditor::copyClips (const std::vector<ClipMove>& moves)
     juce::StringArray made;
     if (! canEdit()) return made;
     ScopedCommand cmd (doc, moves.size() == 1 ? "Copy clip" : "Copy clips");
+    const auto m = map();
     for (auto& mv : moves)
     {
         auto clip = findClip (mv.clipId);
         if (! clip.isValid()) continue;
+        const auto span = spanOf (Clip (clip), m);
+        const auto tid = trackIdOf (clip);
+        if (mv.newLaneId.isEmpty() || trackIdOf (doc.getSong().findById (mv.newLaneId)) == tid)
+            autoedit::copy (doc, tid, span.start, span.end, mv.newStartTick);   // Spec 18
         auto id = editor.duplicateClip (mv.clipId, startUnits (Clip (clip), mv.newStartTick));
         if (id.isEmpty()) continue;
         if (mv.newLaneId.isNotEmpty() && mv.newLaneId != laneOf (clip)[P::id].toString())
@@ -427,8 +458,16 @@ void TimelineEditor::deleteClips (const juce::StringArray& clipIds)
 {
     if (! canEdit() || clipIds.isEmpty()) return;
     ScopedCommand cmd (doc, clipIds.size() == 1 ? "Delete clip" : "Delete clips");
+    const auto m = map();
     for (auto& id : clipIds)
+    {
+        if (auto clip = findClip (id); clip.isValid())
+        {
+            const auto span = spanOf (Clip (clip), m);
+            autoedit::clear (doc, trackIdOf (clip), span.start, span.end);   // Spec 18
+        }
         editor.deleteClip (id);
+    }
     refreshAutoCrossfades (cmd.um());
 }
 
@@ -552,6 +591,7 @@ void TimelineEditor::insertTime (juce::int64 at, juce::int64 length)
     for (auto mk : doc.getTree().getChildWithName (P::markers))
         if ((juce::int64) mk[P::tick] >= at)
             mk.setProperty (P::tick, (juce::int64) mk[P::tick] + length, cmd.um());
+    autoedit::insertTime (doc, at, length);   // Spec 18
     refreshAutoCrossfades (cmd.um());
 }
 
@@ -574,6 +614,7 @@ void TimelineEditor::deleteTime (juce::int64 start, juce::int64 end)
             editor.setComp (t.getId(), Comp::deleteTime (t.getComp(), m.ticksToSamples (start), m.ticksToSamples (end)));
     for (auto& t : timelineTracks())
         clipgain::deleteTimeInFxRanges (t, m.ticksToSamples (start), m.ticksToSamples (end), cmd.um());
+    autoedit::deleteTime (doc, start, end);   // Spec 18
 
     auto markers = doc.getTree().getChildWithName (P::markers);
     for (int i = markers.getNumChildren(); --i >= 0;)

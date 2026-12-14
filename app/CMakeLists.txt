@@ -15,6 +15,8 @@ target_sources(CampusTimeline INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/src/timeline/Tools.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/timeline/TimelineEdits.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/timeline/ClipGain.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/timeline/AutomationEdits.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/automation/AutomationWriter.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/patterns/PatternLogic.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/patterns/ChordLogic.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/patterns/MidiRecord.cpp
@@ -25,6 +27,7 @@ target_sources(CampusTimeline INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/src/vocal/VocalLogic.cpp)
 target_include_directories(CampusTimeline INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/src/timeline
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/automation
     ${CMAKE_CURRENT_SOURCE_DIR}/src/patterns
     ${CMAKE_CURRENT_SOURCE_DIR}/src/mixer
     ${CMAKE_CURRENT_SOURCE_DIR}/src/export

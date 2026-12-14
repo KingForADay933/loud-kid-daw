@@ -102,6 +102,13 @@ public:
     virtual void playWithCountIn (juce::int64 /*samples*/) { play(); }
     virtual bool isCountingIn() const { return false; }
 
+    // ---- Automation (Spec 18) ----------------------------------------------------------------
+    /** While `active`, a lane plays `value` (a control being held or latched) instead of its
+        points; on release it glides back over glideSamples. */
+    virtual void setAutomationOverride (const juce::String& /*laneId*/, bool /*active*/, float /*value*/, int /*glideSamples*/) {}
+    /** Every lane back to its points at once (after a write pass is saved). */
+    virtual void releaseAutomationOverrides() {}
+
     /** The metronome (Spec 8: one switch, plays in playback and recording when on). */
     virtual void setMetronome (bool) {}
     virtual bool getMetronome() const { return false; }

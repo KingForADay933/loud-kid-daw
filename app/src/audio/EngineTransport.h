@@ -49,6 +49,12 @@ public:
 
     juce::String getStatusText() const override;
 
+    void setAutomationOverride (const juce::String& laneId, bool active, float value, int glideSamples) override
+    {
+        engine.setAutomationOverride (laneId, active, value, glideSamples);
+    }
+    void releaseAutomationOverrides() override { engine.releaseAllAutomationOverrides(); }
+
     // MIDI keyboard (Spec 16)
     void setLiveMidiTarget (const juce::String& trackId, int noteChannel) override;
     void setMidiCapture (bool on) override;
