@@ -10,7 +10,10 @@
 //                               "root": 36, "midiChannel": 2, "voices": "mono" }, ... } }
 //
 // "starter:<name>" means the file in the kit folder, so a song moves between PCs without
-// carrying the kit. Any other "file" is a full path.
+// carrying the kit. "song:<path>" is a file inside the song folder (a sound from the library,
+// copied into Audio/ by Spec 2's import rule, Spec 20). Any other "file" is a full path.
+// A pad given a library sound also keeps "source": the library file it came from, so the
+// sound-alike swap (Spec 20) knows where it is in the library.
 #pragma once
 #include "SongDocument.h"
 
@@ -37,8 +40,10 @@ const std::vector<PadSound>& defaultPads();
     app, else the source tree's copy (developer builds). Empty when none is found. */
 juce::File folder();
 
-/** The file a pad entry names ("starter:<name>" or a full path). */
+/** The file a pad entry names ("starter:<name>", "song:<path>" or a full path). */
 juce::File resolve (const juce::String& fileRef);
+/** The open song's folder, for "song:" files (set when a song opens or is saved somewhere new). */
+void setSongFolder (const juce::File&);
 
 /** Every sound in the kit folder, grouped the way the sound browser lists them. */
 struct KitSound
@@ -53,6 +58,15 @@ std::vector<KitSound> sounds();
 /** The sound's entry for a Talent Show pad (Spec 7), with a free MIDI channel for chromatic
     sounds given the pads already in use (the instrument's `extra.pads`). */
 juce::var padEntryFor (const juce::String& file, const juce::var& existingPads);
+/** How to set up a pad for a sound from the library (Spec 20): tonal types play notes. */
+struct PadHints
+{
+    bool chromatic = false;
+    int root = 60;           // the sound's own note
+    bool poly = false;       // keys play chords; 808s and bass slide
+    juce::String source;     // the library file it came from
+};
+juce::var padEntryFor (const juce::String& fileRef, const juce::var& existingPads, const PadHints&);
 /** The first pad (A1..D16) that no row and no pad entry uses yet. */
 juce::String nextFreePad (const Track&);
 

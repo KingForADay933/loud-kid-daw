@@ -7,6 +7,7 @@
 #include "PluginsWindow.h"
 #include "Snapshot.h"
 #include "EngineTransport.h"
+#include "StarterKit.h"
 
 namespace campus
 {
@@ -145,6 +146,7 @@ MainComponent::MainComponent (std::unique_ptr<Transport> t)
                 }
     };
     browser.onImportAudio = [this] { importWithChooser(); };
+    openLibrary();
     topBar.onAddVocalBooth = [this] { showBoothPanel(); };
     topBar.onCommand = [this] (Command c) { perform (c); };
     state.onAddVocalBooth = [this] { showBoothPanel(); };
@@ -178,6 +180,8 @@ MainComponent::~MainComponent()
 {
     juce::Desktop::getInstance().removeFocusChangeListener (this);
     stopTimer();
+    libraryScanner.reset();            // its worker stops before the index it writes to goes
+    libraryIndex.onChanged = nullptr;
     if (auto* et = dynamic_cast<EngineTransport*> (transport.get())) et->setClipProcessorSource (nullptr);
     analyses.onAnalysed = nullptr;
     transport->setSong (nullptr);
@@ -273,6 +277,62 @@ void MainComponent::showExport()
         mixer.capturePluginStates();   // the export loads each VST3 with what the user hears now
     };
     ExportPanel::show (std::move (c));
+}
+
+void MainComponent::openLibrary()
+{
+    // Spec 20: Documents/Loud Kid Audio/Campus/Library, shared by all songs. If it can't open,
+    // the browser still lists this song, patterns and plug-ins.
+    libraryRefresher.fn = [this] { browser.libraryChanged(); };
+    const auto dbFile = library::LibraryIndex::defaultFolder().getChildFile ("Library.db");
+    if (auto r = libraryIndex.open (dbFile); r.failed())
+    {
+        state.transientMessage = r.getErrorMessage();
+        browser.setLibrary (nullptr, nullptr);
+        return;
+    }
+    // The starter kit and Captures are always places; a kit found somewhere new (another build)
+    // replaces the old one.
+    const auto kitDir = kit::folder();
+    for (auto& p : libraryIndex.places())
+        if (p.kind == "kit" && juce::File (p.path) != kitDir) libraryIndex.removePlace (p.path);
+    if (kitDir != juce::File()) libraryIndex.addPlace (kitDir, "kit");
+    libraryIndex.addPlace (BrowserPanel::capturesFolder(), "captures");
+    // Called from the scanner's thread: AsyncUpdater brings it to the message thread, coalesced.
+    libraryIndex.onChanged = [this] { libraryRefresher.triggerAsyncUpdate(); };
+    libraryScanner = std::make_unique<library::LibraryScanner> (libraryIndex);
+    libraryScanner->onProgress = [this] { libraryRefresher.triggerAsyncUpdate(); };
+    libraryScanner->rescanAll();
+    browser.setLibrary (&libraryIndex, libraryScanner.get());
+    browser.selectedRowNote = [this] { return grid.selectedRowNote(); };
+    patternUi.library = &libraryIndex;
+    patternUi.padFileFor = [this] (const juce::File& f, juce::String& error) { return padFileFor (f, error); };
+}
+
+juce::String MainComponent::padFileFor (const juce::File& f, juce::String& error)
+{
+    if (f.getParentDirectory() == kit::folder()) return "starter:" + f.getFileName();
+    auto* folder = session.getFolder();
+    // An unsaved song has no Audio/ yet: the pad plays the library file where it is.
+    if (folder == nullptr) return f.getFullPathName();
+    // Already copied into this song for another pad: use that copy again.
+    for (auto& t : session.getDocument().getSong().getTracks())
+        if (auto* pads = t.getInstrument().getExtra().getProperty ("pads", {}).getDynamicObject())
+            for (auto& p : pads->getProperties())
+            {
+                const auto file = p.value.getProperty ("file", {}).toString();
+                if (p.value.getProperty ("source", {}).toString() == f.getFullPathName() && file.startsWith ("song:")
+                    && kit::resolve (file).existsAsFile())
+                    return file;
+            }
+    // Spec 2's import rule: a WAV at the song's rate, copied into Audio/.
+    audioimport::Imported imported;
+    if (auto r = audioimport::importInto (f, folder->getSubfolder ("Audio"), session.getDocument().getSong().getSampleRate(), imported); r.failed())
+    {
+        error = r.getErrorMessage();
+        return {};
+    }
+    return "song:" + folder->relativePathOf (imported.file);
 }
 
 void MainComponent::pushCurrentPatterns()
@@ -583,6 +643,7 @@ void MainComponent::captureNow()
         else
         {
             said.add ("Captured the last phrase (" + secs + ") to Captures in the browser: drag it onto the timeline.");
+            if (libraryScanner != nullptr) libraryScanner->scan (BrowserPanel::capturesFolder());
             browser.refresh();
         }
     }
@@ -1177,6 +1238,12 @@ void MainComponent::perform (Command c)
             break;
         }
         case Command::capture: captureNow(); break;
+        case Command::findSound:
+            if (! browserOpen) { browserOpen = true; resized(); }
+            browser.focusSearch();
+            break;
+        case Command::soundAlikeNext: grid.swapRowSound (1); break;
+        case Command::soundAlikePrevious: grid.swapRowSound (-1); break;
         case Command::toggleCaptureBuffer:
         {
             const bool on = ! transport->getCaptureEnabled();

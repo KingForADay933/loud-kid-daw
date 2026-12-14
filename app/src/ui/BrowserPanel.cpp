@@ -1,86 +1,357 @@
-// LKA Campus sound browser (Phase 1). AGPLv3.
+// LKA Campus sound browser (Spec 20). AGPLv3.
 #include "BrowserPanel.h"
+#include "PatternLogic.h"
 #include "PluginHost.h"
 #include "StarterKit.h"
 #include <SongFolder.h>
 
 namespace campus
 {
+using library::Sound;
+
+namespace
+{
+const juce::String favouritesId = library::favouritesPlace;
+
+juce::String lengthText (double sec)
+{
+    if (sec <= 0) return {};
+    if (sec < 10.0) return juce::String (sec, 1) + " s";
+    const int s = (int) std::lround (sec);
+    return juce::String (s / 60) + ":" + juce::String (s % 60).paddedLeft ('0', 2);
+}
+
+struct BpmRange { const char* label; double lo, hi; };
+const BpmRange bpmRanges[] {
+    { "any", 0, 0 }, { "under 90", 1, 89.99 }, { "90 - 110", 90, 110 }, { "110 - 130", 110, 130 },
+    { "130 - 150", 130, 150 }, { "150 and up", 150, 400 },
+};
+} // namespace
+
 BrowserPanel::BrowserPanel (TimelineState& s) : state (s)
 {
-    getProperties().set ("help", "Sound browser: drag a starter kit sound onto a step grid row, or a pattern or audio onto the timeline. F8 folds it.");
-    openGroups = { "Kicks", "Snares", "808s" };
+    getProperties().set ("help", "Sound browser (F8, Ctrl+F searches): click a sound to hear it, Up / Down to step through, "
+                                 "right-click for Similar and tags. Drag onto the timeline or a step grid row.");
+    setWantsKeyboardFocus (true);
+    search.setTextToShowWhenEmpty ("Search sounds", Pal::muted());
+    search.setFont (lkc::Fonts::body (13.0f));
+    search.setColour (juce::TextEditor::backgroundColourId, juce::Colours::black);
+    search.setColour (juce::TextEditor::outlineColourId, Pal::outline());
+    search.setColour (juce::TextEditor::focusedOutlineColourId, Pal::yellow());
+    search.setColour (juce::TextEditor::textColourId, Pal::text());
+    search.setIndents (9, 6);
+    search.addListener (this);
+    search.setSelectAllWhenFocused (true);
+    addAndMakeVisible (search);
     rebuild();
+    startTimer (500);
 }
+
+BrowserPanel::~BrowserPanel() { search.removeListener (this); }
 
 juce::File BrowserPanel::capturesFolder()
 {
     return SongFolder::defaultSongsDirectory().getSiblingFile ("Captures");
 }
 
+void BrowserPanel::setLibrary (library::LibraryIndex* i, library::LibraryScanner* s)
+{
+    index = i;
+    scanner = s;
+    loadPrefs();
+    runQuery();
+}
+
+void BrowserPanel::loadPrefs()
+{
+    if (index == nullptr) return;
+    query.type = index->pref ("browser.type");
+    const auto key = index->pref ("browser.key", "any");
+    query.key = key == "fits" ? library::Query::Key::fitsSong : key == "any" ? library::Query::Key::any : library::Query::Key::specific;
+    query.specificKey = query.key == library::Query::Key::specific ? key : juce::String();
+    query.bpmLo = index->pref ("browser.bpmLo", "0").getDoubleValue();
+    query.bpmHi = index->pref ("browser.bpmHi", "0").getDoubleValue();
+    const auto kind = index->pref ("browser.kind", "all");
+    query.kind = kind == "loops" ? library::Query::Kind::loops : kind == "oneShots" ? library::Query::Kind::oneShots : library::Query::Kind::all;
+    place = index->pref ("browser.place", everywhere);
+    autoPlay = index->pref ("browser.autoPlay", "1") == "1";
+    placesOpen = index->pref ("browser.placesOpen", "1") == "1";
+}
+
+void BrowserPanel::savePrefs()
+{
+    if (index == nullptr) return;
+    index->setPref ("browser.type", query.type);
+    index->setPref ("browser.key", query.key == library::Query::Key::fitsSong ? juce::String ("fits")
+                                   : query.key == library::Query::Key::specific ? query.specificKey : juce::String ("any"));
+    index->setPref ("browser.bpmLo", juce::String (query.bpmLo));
+    index->setPref ("browser.bpmHi", juce::String (query.bpmHi));
+    index->setPref ("browser.kind", query.kind == library::Query::Kind::loops ? "loops" : query.kind == library::Query::Kind::oneShots ? "oneShots" : "all");
+    index->setPref ("browser.place", place);
+    index->setPref ("browser.autoPlay", autoPlay ? "1" : "0");
+    index->setPref ("browser.placesOpen", placesOpen ? "1" : "0");
+}
+
+void BrowserPanel::refresh()
+{
+    runQuery();
+}
+
+void BrowserPanel::libraryChanged()
+{
+    runQuery();
+}
+
+void BrowserPanel::focusSearch()
+{
+    search.grabKeyboardFocus();
+    search.selectAll();
+}
+
+void BrowserPanel::say (const juce::String& text)
+{
+    state.transientMessage = text;
+    state.changed();
+}
+
+bool BrowserPanel::isLibraryPlace (const juce::String& id) const
+{
+    return id != thisSong && id != patternsPlace && id != pluginsPlace;
+}
+
+juce::String BrowserPanel::placeLabel (const juce::String& id) const
+{
+    if (id == everywhere) return "Everywhere";
+    if (id == favouritesId) return "Favourites";
+    if (id == thisSong) return "This song";
+    if (id == patternsPlace) return "Patterns";
+    if (id == pluginsPlace) return "Plug-ins";
+    if (index != nullptr)
+        for (auto& p : index->places())
+            if (p.path == id) return p.label;
+    return juce::File (id).getFileName();
+}
+
+// ---- results ----
+
+void BrowserPanel::runQuery()
+{
+    const auto selectedPath = selected >= 0 && selected < (int) sounds.size() ? sounds[(size_t) selected].path : juce::String();
+    sounds.clear();
+    distances.clear();
+    if (index != nullptr)
+    {
+        if (similarPath.isNotEmpty())
+        {
+            if (auto of = index->findByPath (similarPath))
+                for (auto& [s, d] : index->similar (*of, similarAnyType, 60))
+                {
+                    sounds.push_back (s);
+                    distances.push_back (d);
+                }
+        }
+        else if (isLibraryPlace (place))
+        {
+            auto q = query;
+            q.text = search.getText();
+            q.place = place;
+            if (q.key == library::Query::Key::fitsSong)
+            {
+                const auto key = patterns::SongKey::of (state.getDocument().getSong());
+                q.songScale.clear();
+                for (int st : key.steps()) q.songScale.push_back ((key.root + st) % 12);
+            }
+            sounds = index->search (q, 2000);
+        }
+    }
+    selected = -1;
+    for (size_t i = 0; i < sounds.size(); ++i)
+        if (sounds[i].path == selectedPath) selected = (int) i;
+    rebuild();
+    repaint();
+}
+
 void BrowserPanel::rebuild()
 {
     items.clear();
     auto song = state.getDocument().getSong();
-    items.push_back ({ Item::heading, "Starter kit", "", {}, {}, {} });
-    const auto sounds = kit::sounds();
-    if (sounds.empty())
-        items.push_back ({ Item::note, "Kit folder not found", "", {}, {}, {} });
-    juce::String group;
-    for (auto& snd : sounds)
+    items.push_back ({ Item::heading, "PLACES", placesOpen ? "-" : "+", "places", {}, {} });
+    if (placesOpen)
     {
-        if (snd.group != group)
+        auto addPlace = [&] (const juce::String& id, const juce::String& label, const juce::String& detail, int indent = 0)
         {
-            group = snd.group;
-            int n = 0;
-            for (auto& o : sounds) if (o.group == group) ++n;
-            items.push_back ({ Item::kitGroup, group, juce::String (n), group, {}, {} });
+            Item it { Item::place, label, detail, id, {}, place == id ? Pal::yellow() : Pal::muted() };
+            it.indent = indent;
+            items.push_back (it);
+        };
+        addPlace (everywhere, "Everywhere", index != nullptr ? juce::String (index->size()) : juce::String());
+        addPlace (favouritesId, "Favourites", {});
+        std::vector<library::Place> places;
+        if (index != nullptr) places = index->places();
+        for (auto& p : places) if (p.kind == "kit") addPlace (p.path, p.label, juce::String (p.sounds));
+        items.push_back ({ Item::note, "My folders", "", {}, {}, {} });
+        for (auto& p : places) if (p.kind == "user") addPlace (p.path, p.label, juce::String (p.sounds), 1);
+        if (index != nullptr)
+        {
+            Item add { Item::addFolder, "Add folder...", "", {}, {}, {} };
+            add.indent = 1;
+            items.push_back (add);
         }
-        if (openGroups.count (group) > 0)
-            items.push_back ({ Item::kitSound, snd.label.fromFirstOccurrenceOf (" ", false, false), snd.chromatic ? "note" : "",
-                               snd.file, {}, snd.chromatic ? Pal::violet() : Pal::yellow() });
+        addPlace (thisSong, "This song", juce::String ((int) song.getAudioFiles().size()));
+        for (auto& p : places) if (p.kind == "captures") addPlace (p.path, p.label, juce::String (p.sounds));
+        addPlace (patternsPlace, "Patterns", juce::String ((int) song.getPatterns().size()));
+        addPlace (pluginsPlace, "Plug-ins and presets", {});
     }
 
-    items.push_back ({ Item::heading, "This song", "", {}, {}, {} });
-    for (auto& p : song.getPatterns())
+    if (similarPath.isNotEmpty())
     {
-        auto t = song.findTrack (p.getTrackId());
-        const auto bars = p.getLengthTicks() / juce::jmax<juce::int64> (1, song.getTempoMap().ticksPerBar());
-        items.push_back ({ Item::pattern, p.getName(), juce::String (bars) + (bars == 1 ? " bar" : " bars"), p.getId(),
-                           p.getTrackId(), colourFromHex (t.getColour()) });
+        items.push_back ({ Item::heading, "LIKE " + juce::File (similarPath).getFileNameWithoutExtension().toUpperCase(),
+                           juce::String ((int) sounds.size()), "results", {}, {} });
     }
-    for (auto& a : song.getAudioFiles())
-        items.push_back ({ Item::audio, juce::File::createFileWithoutCheckingPath (a.getFile()).getFileNameWithoutExtension(),
-                           formatTime (a.getLength(), song.getSampleRate()), a.getId(), {}, Pal::muted() });
-    items.push_back ({ Item::action, "Import audio...", "", {}, {}, {} });
+    else
+        items.push_back ({ Item::heading, placeLabel (place).toUpperCase(), isLibraryPlace (place) ? juce::String ((int) sounds.size()) : juce::String(),
+                           "results", {}, {} });
 
-    // Spec 19: what Capture kept while stopped, newest first (the full browser is Spec 20).
-    items.push_back ({ Item::heading, "Captures", "", {}, {}, {} });
-    auto captures = capturesFolder().findChildFiles (juce::File::findFiles, false, "*.wav");
-    std::sort (captures.begin(), captures.end(), [] (const juce::File& a, const juce::File& b)
-               { return a.getLastModificationTime() > b.getLastModificationTime(); });
-    if (captures.isEmpty())
-        items.push_back ({ Item::note, "Ctrl+Shift+C while stopped", "", {}, {}, {} });
-    for (int i = 0; i < juce::jmin (12, captures.size()); ++i)
+    if (similarPath.isNotEmpty() || isLibraryPlace (place))
     {
-        const auto& f = captures.getReference (i);
-        items.push_back ({ Item::capture, f.getFileNameWithoutExtension(), f.getLastModificationTime().formatted ("%H:%M"),
-                           f.getFullPathName(), {}, Pal::pink() });
+        for (size_t i = 0; i < sounds.size(); ++i)
+        {
+            const auto& s = sounds[i];
+            juce::StringArray bits;
+            bits.add (library::typeLabel (s.type));
+            if (s.key.isNotEmpty()) bits.add (s.key);
+            if (s.bpm > 0) bits.add (juce::String (s.bpm, juce::exactlyEqual (s.bpm, std::floor (s.bpm)) ? 0 : 1) + " bpm");
+            else bits.add (lengthText (s.lengthSec));
+            Item it { Item::sound, s.name, bits.joinIntoString ("  "), s.path, {},
+                      s.place.isNotEmpty() && index != nullptr && placeLabel (s.place) == "Captures" ? Pal::pink() : s.isLoop() ? Pal::violet() : Pal::yellow() };
+            it.soundIndex = (int) i;
+            items.push_back (it);
+        }
+        if (sounds.empty())
+        {
+            if (index == nullptr) items.push_back ({ Item::note, "The sound library isn't open", "", {}, {}, {} });
+            else if (scanner != nullptr && scanner->isBusy()) items.push_back ({ Item::note, "Scanning... sounds appear as they're measured", "", {}, {}, {} });
+            else if (search.getText().isNotEmpty()) items.push_back ({ Item::note, "Nothing matches. Try fewer words or Any type.", "", {}, {}, {} });
+            else if (place == favouritesId) items.push_back ({ Item::note, "Click a sound's star to keep it here", "", {}, {}, {} });
+            else if (place == everywhere) items.push_back ({ Item::note, "Add folder... to bring in your samples", "", {}, {}, {} });
+            else items.push_back ({ Item::note, "No sounds match the filters", "", {}, {}, {} });
+        }
     }
+    else if (place == thisSong)
+    {
+        for (auto& a : song.getAudioFiles())
+            items.push_back ({ Item::audio, juce::File::createFileWithoutCheckingPath (a.getFile()).getFileNameWithoutExtension(),
+                               formatTime (a.getLength(), song.getSampleRate()), a.getId(), {}, Pal::muted() });
+        items.push_back ({ Item::action, "Import audio...", "", {}, {}, {} });
+    }
+    else if (place == patternsPlace)
+    {
+        for (auto& p : song.getPatterns())
+        {
+            auto t = song.findTrack (p.getTrackId());
+            const auto bars = p.getLengthTicks() / juce::jmax<juce::int64> (1, song.getTempoMap().ticksPerBar());
+            items.push_back ({ Item::pattern, p.getName(), juce::String (bars) + (bars == 1 ? " bar" : " bars"), p.getId(),
+                               p.getTrackId(), colourFromHex (t.getColour()) });
+        }
+        if (song.getPatterns().empty()) items.push_back ({ Item::note, "Insert makes a pattern on an instrument track", "", {}, {}, {} });
+    }
+    else if (place == pluginsPlace)
+    {
+        for (auto* name : { "VStrip", "Assembly", "Honor Roll", "Talent Show", "VPitch" })
+            items.push_back ({ Item::plugin, name, "LKA", {}, {}, {} });
+        if (auto* host = plugins::PluginHost::instance())
+        {
+            const auto& cat = host->getCatalog();
+            for (auto& d : cat.instruments()) items.push_back ({ Item::plugin, d.name, "VST3i", {}, {}, {} });
+            for (auto& d : cat.effects())     items.push_back ({ Item::plugin, d.name, "VST3", {}, {}, {} });
+            if (cat.getPlugins().empty())
+                items.push_back ({ Item::note, host->isScanning() ? "Scanning for VST3 plug-ins..." : "No VST3s found (Options > Plug-ins)", "", {}, {}, {} });
+        }
+        items.push_back ({ Item::note, "Add a plug-in from a mixer slot", "", {}, {}, {} });
+    }
+    layoutChips();
+}
 
-    items.push_back ({ Item::heading, "Plug-ins", "", {}, {}, {} });
-    for (auto* name : { "VStrip", "Assembly", "Honor Roll", "Talent Show" })
-        items.push_back ({ Item::plugin, name, "LKA", {}, {}, {} });
-    // VST3s (Spec 11) load from an insert or instrument slot; the full browser with tags is Phase 2.
-    if (auto* host = plugins::PluginHost::instance())
+// ---- layout and chips ----
+
+void BrowserPanel::resized()
+{
+    search.setBounds (8, 8, getWidth() - 16, searchHeight);
+    layoutChips();
+}
+
+juce::Rectangle<int> BrowserPanel::listArea() const
+{
+    return { 0, 8 + searchHeight + 8 + 2 * (chipHeight + 4), getWidth(), getHeight() - footerHeight - (8 + searchHeight + 8 + 2 * (chipHeight + 4)) };
+}
+
+void BrowserPanel::layoutChips()
+{
+    chips.clear();
+    const int w = getWidth() - 16;
+    int y = 8 + searchHeight + 6;
+    const auto keyLabel = query.key == library::Query::Key::fitsSong ? "Fits " + patterns::SongKey::of (state.getDocument().getSong()).name()
+                        : query.key == library::Query::Key::specific ? query.specificKey : juce::String ("any");
+    juce::String bpmLabel = "any";
+    for (auto& r : bpmRanges) if (juce::exactlyEqual (r.lo, query.bpmLo) && juce::exactlyEqual (r.hi, query.bpmHi)) bpmLabel = r.label;
+    const bool similar = similarPath.isNotEmpty();
+    // Row 1: Type, Key, BPM
     {
-        const auto& cat = host->getCatalog();
-        for (auto& d : cat.instruments()) items.push_back ({ Item::plugin, d.name, "VST3i", {}, {}, {} });
-        for (auto& d : cat.effects())     items.push_back ({ Item::plugin, d.name, "VST3", {}, {}, {} });
-        if (cat.getPlugins().empty())
-            items.push_back ({ Item::note, host->isScanning() ? "Scanning for VST3 plug-ins..." : "No VST3s found (Options > Plug-ins)", "", {}, {}, {} });
+        const int a = w * 30 / 100, b = w * 42 / 100, c = w - a - b - 8;
+        chips.push_back ({ "type", "Type: " + (query.type.isEmpty() ? juce::String ("any") : library::typeLabel (query.type)), { 8, y, a, chipHeight }, query.type.isNotEmpty() });
+        chips.push_back ({ "key", "Key: " + keyLabel, { 8 + a + 4, y, b, chipHeight }, query.key != library::Query::Key::any });
+        chips.push_back ({ "bpm", "BPM: " + bpmLabel, { 8 + a + b + 8, y, c, chipHeight }, query.bpmHi > 0 });
     }
-    items.push_back ({ Item::note, "Add a plug-in from a mixer slot", "", {}, {}, {} });
+    y += chipHeight + 4;
+    if (similar)
+    {
+        const int a = w * 30 / 100, b = (w - a - 8) / 2;
+        chips.push_back ({ "back", "< Back", { 8, y, a, chipHeight }, false });
+        chips.push_back ({ "sametype", "Same type", { 8 + a + 4, y, b, chipHeight }, ! similarAnyType });
+        chips.push_back ({ "anytype", "Any type", { 8 + a + b + 8, y, w - a - b - 8, chipHeight }, similarAnyType });
+    }
+    else
+    {
+        const int a = (w - 8) / 3;
+        chips.push_back ({ "kind:oneShots", "One-shots", { 8, y, a, chipHeight }, query.kind == library::Query::Kind::oneShots });
+        chips.push_back ({ "kind:loops", "Loops", { 8 + a + 4, y, a, chipHeight }, query.kind == library::Query::Kind::loops });
+        chips.push_back ({ "kind:all", "All", { 8 + 2 * a + 8, y, w - 2 * a - 8, chipHeight }, query.kind == library::Query::Kind::all });
+    }
+    // Footer: Play, Similar, Auto-play
+    const int fy = getHeight() - footerHeight + 6;
+    const int a = (w - 8) / 3;
+    const bool previewing = state.getTransport().isPreviewing();
+    chips.push_back ({ "play", previewing ? "Stop" : "Play", { 8, fy, a, chipHeight }, previewing });
+    chips.push_back ({ "similar", "Similar", { 8 + a + 4, fy, a, chipHeight }, similar });
+    chips.push_back ({ "autoplay", juce::String ("Auto-play"), { 8 + 2 * a + 8, fy, w - 2 * a - 8, chipHeight }, autoPlay });
+}
+
+void BrowserPanel::timerCallback()
+{
+    // The scan status line and the Play/Stop chip follow the scanner and the preview.
+    const auto s = scanner != nullptr ? scanner->status() : juce::String();
+    const bool previewing = state.getTransport().isPreviewing();
+    bool chipChanged = false;
+    for (auto& c : chips) if (c.id == "play" && c.on != previewing) chipChanged = true;
+    if (s != scanStatus || chipChanged)
+    {
+        const bool finished = scanStatus.isNotEmpty() && s.isEmpty();
+        scanStatus = s;
+        layoutChips();
+        if (finished) runQuery();
+        repaint();
+    }
+}
+
+// ---- painting ----
+
+int BrowserPanel::itemHeight (const Item& it) const { return it.kind == Item::heading ? headingHeight : rowHeight; }
+
+int BrowserPanel::contentHeight() const
+{
+    int h = 0;
+    for (auto& it : items) h += itemHeight (it);
+    return h;
 }
 
 void BrowserPanel::paint (juce::Graphics& g)
@@ -89,105 +360,140 @@ void BrowserPanel::paint (juce::Graphics& g)
     g.setColour (Pal::outline());
     g.fillRect (getWidth() - 1, 0, 1, getHeight());
 
-    auto search = juce::Rectangle<int> (10, 10, getWidth() - 20, 28);
-    g.setColour (juce::Colours::black);
-    g.fillRoundedRectangle (search.toFloat(), 7.0f);
-    g.setColour (Pal::outline());
-    g.drawRoundedRectangle (search.toFloat().reduced (0.5f), 7.0f, 1.0f);
-    g.setColour (Pal::muted());
-    g.setFont (lkc::Fonts::body (12.0f));
-    g.drawText ("Search sounds (Phase 2)", search.reduced (9, 0), juce::Justification::centredLeft);
+    for (auto& c : chips)
+    {
+        const auto r = c.area.toFloat().reduced (0.5f);
+        g.setColour (c.on ? Pal::yellow().withAlpha (0.16f) : Pal::raised());
+        g.fillRoundedRectangle (r, 6.0f);
+        g.setColour (c.on ? Pal::yellow() : Pal::outline());
+        g.drawRoundedRectangle (r, 6.0f, 1.0f);
+        g.setColour (c.on ? Pal::yellow() : Pal::text());
+        g.setFont (lkc::Fonts::body (11.0f, true));
+        g.drawFittedText (c.label, c.area.reduced (5, 0), juce::Justification::centred, 1, 0.8f);
+    }
 
+    const auto list = listArea();
     g.saveState();
-    g.reduceClipRegion (0, top - 4, getWidth(), getHeight() - top + 4);
-    int y = top - scroll;
+    g.reduceClipRegion (list);
+    int y = list.getY() - scroll;
     for (size_t i = 0; i < items.size(); ++i)
     {
         auto& it = items[i];
-        const int h = it.kind == Item::heading ? headingHeight : itemHeight;
-        if (y + h < top - 4 || y > getHeight()) { y += h; continue; }
+        const int h = itemHeight (it);
+        if (y + h < list.getY() || y > list.getBottom()) { y += h; continue; }
         auto r = juce::Rectangle<int> (6, y, getWidth() - 12, h);
         if (it.kind == Item::heading)
         {
             g.setColour (Pal::muted());
-            g.setFont (lkc::Fonts::body (11.0f, true));
-            g.drawText (it.text, r.withTrimmedLeft (4).withTrimmedTop (8), juce::Justification::centredLeft);
+            g.setFont (lkc::Fonts::body (10.5f, true));
+            auto tr = r.withTrimmedLeft (4).withTrimmedTop (6);
+            g.drawText (it.detail, tr.removeFromRight (40).withTrimmedRight (4), juce::Justification::centredRight);
+            g.drawText (it.text, tr, juce::Justification::centredLeft, true);
+            y += h;
+            continue;
         }
-        else
+        const bool interactive = it.kind != Item::note;
+        bool current = it.kind == Item::sound && it.soundIndex == selected;
+        if (it.kind == Item::place && place == it.id && similarPath.isEmpty()) current = true;
+        for (auto& [track, src] : state.currentSource)
+            if (src == it.id && it.id.isNotEmpty() && (it.kind == Item::pattern || it.kind == Item::audio)) current = true;
+        if ((interactive && (int) i == hover) || current)
         {
-            const bool interactive = it.kind == Item::pattern || it.kind == Item::audio || it.kind == Item::action
-                                  || it.kind == Item::kitGroup || it.kind == Item::kitSound || it.kind == Item::capture;
-            bool current = false;
-            for (auto& [track, src] : state.currentSource)
-                if (src == it.id && it.id.isNotEmpty()) current = true;
-            if ((interactive && (int) i == hover) || current)
-            {
-                g.setColour (Pal::raised());
-                g.fillRoundedRectangle (r.toFloat(), 6.0f);
-            }
-            auto text = r.reduced (8, 0);
-            if (it.kind == Item::kitGroup)
-            {
-                juce::Path tri;
-                const auto c = text.removeFromLeft (10).toFloat().withSizeKeepingCentre (8, 8);
-                if (openGroups.count (it.id) > 0) tri.addTriangle (c.getX(), c.getY() + 1, c.getRight(), c.getY() + 1, c.getCentreX(), c.getBottom() - 1);
-                else tri.addTriangle (c.getX() + 1, c.getY(), c.getX() + 1, c.getBottom(), c.getRight() - 1, c.getCentreY());
-                g.setColour (Pal::muted());
-                g.fillPath (tri);
-                text.removeFromLeft (4);
-            }
-            if (it.kind == Item::kitSound)
-            {
-                text.removeFromLeft (12);
-                g.setColour (it.colour);
-                g.fillEllipse (text.removeFromLeft (6).withSizeKeepingCentre (6, 6).toFloat());
-                text.removeFromLeft (6);
-            }
-            if (it.kind == Item::pattern || it.kind == Item::audio || it.kind == Item::capture)
-            {
-                g.setColour (it.colour);
-                g.fillRoundedRectangle (text.removeFromLeft (8).withSizeKeepingCentre (8, 8).toFloat(), 2.0f);
-                text.removeFromLeft (6);
-            }
-            g.setFont (lkc::Fonts::body (12.0f, it.kind == Item::action || it.kind == Item::kitGroup));
-            g.setColour (it.kind == Item::note ? Pal::muted() : it.kind == Item::action ? Pal::yellow() : Pal::text());
-            g.drawText (it.text, text, juce::Justification::centredLeft, true);
-            if (it.detail.isNotEmpty())
-            {
-                g.setColour (Pal::muted());
-                g.setFont (lkc::Fonts::body (10.0f));
-                g.drawText (it.detail, text, juce::Justification::centredRight);
-            }
+            g.setColour (current ? Pal::raised().brighter (0.08f) : Pal::raised());
+            g.fillRoundedRectangle (r.toFloat(), 5.0f);
         }
+        auto text = r.reduced (8, 0).withTrimmedLeft (it.indent * 12);
+        if (it.kind == Item::sound)
+        {
+            const auto& s = sounds[(size_t) it.soundIndex];
+            // Star (favourite) at the right.
+            auto star = text.removeFromRight (14).toFloat().withSizeKeepingCentre (11, 11);
+            juce::Path p;
+            p.addStar (star.getCentre(), 5, 2.4f, 5.8f, 0.0f);
+            g.setColour (s.favourite ? Pal::yellow() : Pal::outline().brighter (0.2f));
+            if (s.favourite) g.fillPath (p); else g.strokePath (p, juce::PathStrokeType (1.0f));
+            text.removeFromRight (4);
+            g.setColour (it.colour);
+            g.fillRoundedRectangle (text.removeFromLeft (4).withSizeKeepingCentre (4, 12).toFloat(), 1.5f);
+            text.removeFromLeft (6);
+            // Details: grey while they're guesses (Spec 20), text colour once confirmed.
+            g.setFont (lkc::Fonts::body (10.0f));
+            const int dw = juce::jmin (text.getWidth() / 2, juce::GlyphArrangement::getStringWidthInt (g.getCurrentFont(), it.detail) + 4);
+            g.setColour (s.guessed() ? Pal::muted() : Pal::text().withAlpha (0.85f));
+            g.drawText (it.detail, text.removeFromRight (dw), juce::Justification::centredRight, true);
+            g.setFont (lkc::Fonts::body (12.0f, it.soundIndex == selected));
+            g.setColour (Pal::text());
+            g.drawText (it.text, text.withTrimmedRight (4), juce::Justification::centredLeft, true);
+            y += h;
+            continue;
+        }
+        if (it.kind == Item::place)
+        {
+            g.setColour (place == it.id && similarPath.isEmpty() ? Pal::yellow() : Pal::muted());
+            g.fillEllipse (text.removeFromLeft (6).withSizeKeepingCentre (6, 6).toFloat());
+            text.removeFromLeft (7);
+        }
+        if (it.kind == Item::pattern || it.kind == Item::audio)
+        {
+            g.setColour (it.colour);
+            g.fillRoundedRectangle (text.removeFromLeft (8).withSizeKeepingCentre (8, 8).toFloat(), 2.0f);
+            text.removeFromLeft (6);
+        }
+        g.setFont (lkc::Fonts::body (12.0f, it.kind == Item::action || it.kind == Item::addFolder));
+        g.setColour (it.kind == Item::note ? Pal::muted() : (it.kind == Item::action || it.kind == Item::addFolder) ? Pal::yellow() : Pal::text());
+        if (it.detail.isNotEmpty())
+        {
+            g.setColour (Pal::muted());
+            g.setFont (lkc::Fonts::body (10.0f));
+            g.drawText (it.detail, text, juce::Justification::centredRight);
+            g.setFont (lkc::Fonts::body (12.0f, it.kind == Item::action || it.kind == Item::addFolder));
+            g.setColour (it.kind == Item::note ? Pal::muted() : (it.kind == Item::action || it.kind == Item::addFolder) ? Pal::yellow() : Pal::text());
+            text.removeFromRight (30);
+        }
+        g.drawText (it.text, text, juce::Justification::centredLeft, true);
         y += h;
     }
     g.restoreState();
+
+    // Footer: scan status under the buttons.
+    g.setColour (Pal::outline());
+    g.fillRect (0, getHeight() - footerHeight, getWidth() - 1, 1);
+    g.setColour (Pal::muted());
+    g.setFont (lkc::Fonts::body (10.0f));
+    auto status = scanStatus;
+    if (status.isEmpty() && index != nullptr) status = juce::String (index->size()) + " sounds in the library";
+    g.drawText (status, juce::Rectangle<int> (10, getHeight() - 22, getWidth() - 20, 18), juce::Justification::centredLeft, true);
 }
 
-int BrowserPanel::contentHeight() const
-{
-    int h = 0;
-    for (auto& it : items) h += it.kind == Item::heading ? headingHeight : itemHeight;
-    return h;
-}
+// ---- mouse ----
 
 void BrowserPanel::mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& w)
 {
-    scroll = juce::jlimit (0, juce::jmax (0, contentHeight() - (getHeight() - top) + 10), scroll - juce::roundToInt (w.deltaY * 120.0f));
+    scroll = juce::jlimit (0, juce::jmax (0, contentHeight() - listArea().getHeight() + 10), scroll - juce::roundToInt (w.deltaY * 120.0f));
     repaint();
 }
 
 int BrowserPanel::itemAt (int py) const
 {
-    if (py < top - 4) return -1;
-    int y = top - scroll;
+    const auto list = listArea();
+    if (py < list.getY() || py >= list.getBottom()) return -1;
+    int y = list.getY() - scroll;
     for (size_t i = 0; i < items.size(); ++i)
     {
-        const int h = items[i].kind == Item::heading ? headingHeight : itemHeight;
+        const int h = itemHeight (items[i]);
         if (py >= y && py < y + h) return (int) i;
         y += h;
     }
     return -1;
+}
+
+void BrowserPanel::scrollToItem (int i)
+{
+    int y = 0;
+    for (int k = 0; k < i && k < (int) items.size(); ++k) y += itemHeight (items[(size_t) k]);
+    const int h = listArea().getHeight();
+    if (y < scroll) scroll = y;
+    else if (y + rowHeight > scroll + h) scroll = y + rowHeight - h;
 }
 
 void BrowserPanel::mouseMove (const juce::MouseEvent& e)
@@ -198,44 +504,114 @@ void BrowserPanel::mouseMove (const juce::MouseEvent& e)
 
 void BrowserPanel::mouseExit (const juce::MouseEvent&) { hover = -1; repaint(); }
 
+void BrowserPanel::play (int si, double semitones)
+{
+    if (si < 0 || si >= (int) sounds.size()) return;
+    const auto& s = sounds[(size_t) si];
+    if (! state.getTransport().previewSound (s.file(), s.isLoop(), semitones))
+        say (s.file().existsAsFile() ? "Campus can't play " + s.name + " (no audio device, or an unreadable file)." : s.name + " isn't there any more.");
+    layoutChips();
+    repaint();
+}
+
+void BrowserPanel::selectSound (int si, bool playIt)
+{
+    if (si < 0 || si >= (int) sounds.size()) return;
+    selected = si;
+    for (size_t i = 0; i < items.size(); ++i)
+        if (items[i].kind == Item::sound && items[i].soundIndex == si) scrollToItem ((int) i);
+    if (playIt) play (si);
+    repaint();
+}
+
+void BrowserPanel::moveSelection (int delta)
+{
+    if (sounds.empty()) return;
+    const int to = selected < 0 ? (delta > 0 ? 0 : (int) sounds.size() - 1) : juce::jlimit (0, (int) sounds.size() - 1, selected + delta);
+    selectSound (to, autoPlay);
+}
+
+void BrowserPanel::selectPlace (const juce::String& id)
+{
+    place = id;
+    similarPath.clear();
+    scroll = 0;
+    savePrefs();
+    runQuery();
+}
+
+void BrowserPanel::setSearchText (const juce::String& t)
+{
+    search.setText (t, false);
+    similarPath.clear();
+    runQuery();
+}
+
+void BrowserPanel::showSimilarTo (const juce::String& path)
+{
+    similarPath = path;
+    scroll = 0;
+    runQuery();
+    if (! sounds.empty()) selected = -1;
+    repaint();
+}
+
 void BrowserPanel::mouseDown (const juce::MouseEvent& e)
 {
     dragStarted = false;
+    grabKeyboardFocus();
+    for (auto& c : chips)
+        if (c.area.contains (e.getPosition()))
+        {
+            showChipMenu (c);
+            return;
+        }
     const int i = itemAt (e.y);
     if (i < 0) return;
-    auto& it = items[(size_t) i];
-    if (it.kind == Item::action) { if (onImportAudio) onImportAudio(); return; }
-    if (it.kind == Item::kitGroup)
+    auto it = items[(size_t) i];
+    switch (it.kind)
     {
-        if (openGroups.count (it.id) > 0) openGroups.erase (it.id); else openGroups.insert (it.id);
-        refresh();
-        return;
+        case Item::heading:
+            if (it.id == "places") { placesOpen = ! placesOpen; savePrefs(); rebuild(); repaint(); }
+            return;
+        case Item::place:
+            if (e.mods.isPopupMenu()) { showPlaceMenu (it); return; }
+            selectPlace (it.id);
+            return;
+        case Item::addFolder: addFolder(); return;
+        case Item::action: if (onImportAudio) onImportAudio(); return;
+        case Item::sound:
+        {
+            const auto& s = sounds[(size_t) it.soundIndex];
+            if (! e.mods.isPopupMenu() && e.x >= getWidth() - 32)   // the star
+            {
+                if (index != nullptr) index->setFavourite (s.id, ! s.favourite);
+                return;
+            }
+            selectSound (it.soundIndex, autoPlay && ! e.mods.isPopupMenu());
+            if (e.mods.isPopupMenu()) showSoundMenu (it.soundIndex);
+            return;
+        }
+        case Item::pattern:
+            state.noteSourceUsed (it.trackId, it.id);
+            state.transientMessage = "Draw (P) now places " + it.text + " on its track.";
+            state.changed();
+            return;
+        case Item::audio:
+            state.lastAudioSource = it.id;
+            for (auto& [track, src] : state.currentSource)
+                if (src.startsWith (IdPrefix::audioFile)) src = it.id;
+            state.transientMessage = "Draw (P) now places " + it.text + " on audio tracks.";
+            state.changed();
+            return;
+        case Item::plugin: case Item::note: case Item::capture: return;
     }
-    if (it.kind == Item::capture)
-    {
-        state.transientMessage = "Drag " + it.text + " onto the timeline: it is copied into the song like an import.";
-        state.changed();
-        return;
-    }
-    if (it.kind == Item::kitSound)
-    {
-        state.transientMessage = "Drag " + it.id + " onto a step grid row to give that row this sound, or below the rows to add a row.";
-        state.changed();
-        return;
-    }
-    if (it.kind == Item::pattern)
-    {
-        state.noteSourceUsed (it.trackId, it.id);
-        state.transientMessage = "Draw (P) now places " + it.text + " on its track.";
-    }
-    else if (it.kind == Item::audio)
-    {
-        state.lastAudioSource = it.id;
-        for (auto& [track, src] : state.currentSource)
-            if (src.startsWith (IdPrefix::audioFile)) src = it.id;
-        state.transientMessage = "Draw (P) now places " + it.text + " on audio tracks.";
-    }
-    state.changed();
+}
+
+void BrowserPanel::mouseDoubleClick (const juce::MouseEvent& e)
+{
+    const int i = itemAt (e.y);
+    if (i >= 0 && items[(size_t) i].kind == Item::sound) play (items[(size_t) i].soundIndex);
 }
 
 void BrowserPanel::mouseDrag (const juce::MouseEvent& e)
@@ -244,20 +620,245 @@ void BrowserPanel::mouseDrag (const juce::MouseEvent& e)
     const int i = itemAt (e.getMouseDownY());
     if (i < 0) return;
     auto& it = items[(size_t) i];
-    if (it.kind != Item::pattern && it.kind != Item::audio && it.kind != Item::kitSound && it.kind != Item::capture) return;
-    if (auto* dnd = juce::DragAndDropContainer::findParentDragContainerFor (this))
+    if (it.kind != Item::pattern && it.kind != Item::audio && it.kind != Item::sound) return;
+    auto* dnd = juce::DragAndDropContainer::findParentDragContainerFor (this);
+    if (dnd == nullptr) return;
+    dragStarted = true;
+    juce::Image img (juce::Image::ARGB, 140, 22, true);
     {
-        dragStarted = true;
-        juce::Image img (juce::Image::ARGB, 120, 22, true);
-        {
-            juce::Graphics g (img);
-            g.setColour (it.colour);
-            g.fillRoundedRectangle (0, 0, 120, 22, 5);
-            g.setColour (Pal::ink());
-            g.setFont (lkc::Fonts::body (11.0f, true));
-            g.drawText (it.text, 6, 0, 110, 22, juce::Justification::centredLeft, true);
-        }
-        dnd->startDragging ((it.kind == Item::kitSound ? "kit:" : it.kind == Item::capture ? "file:" : "source:") + it.id, this, juce::ScaledImage (img));
+        juce::Graphics g (img);
+        g.setColour (it.colour);
+        g.fillRoundedRectangle (0, 0, 140, 22, 5);
+        g.setColour (Pal::ink());
+        g.setFont (lkc::Fonts::body (11.0f, true));
+        g.drawText (it.text, 6, 0, 130, 22, juce::Justification::centredLeft, true);
     }
+    juce::String what;
+    if (it.kind == Item::sound)
+    {
+        // Starter kit sounds keep their "starter:" name on a pad; others travel as a file path.
+        const auto f = sounds[(size_t) it.soundIndex].file();
+        what = f.getParentDirectory() == kit::folder() ? "kit:" + f.getFileName() : "file:" + f.getFullPathName();
+    }
+    else
+        what = "source:" + it.id;
+    dnd->startDragging (what, this, juce::ScaledImage (img));
+}
+
+bool BrowserPanel::keyPressed (const juce::KeyPress& key)
+{
+    const auto mods = key.getModifiers();
+    if (mods.isAnyModifierKeyDown() && ! mods.isShiftDown()) return false;
+    if (key == juce::KeyPress::upKey)   { moveSelection (-1); return true; }
+    if (key == juce::KeyPress::downKey) { moveSelection (1); return true; }
+    if (key == juce::KeyPress::returnKey) { play (selected); return true; }
+    if (key == juce::KeyPress::escapeKey && similarPath.isNotEmpty()) { similarPath.clear(); runQuery(); return true; }
+    return false;
+}
+
+void BrowserPanel::textEditorTextChanged (juce::TextEditor&)
+{
+    similarPath.clear();
+    scroll = 0;
+    runQuery();
+}
+
+void BrowserPanel::textEditorReturnKeyPressed (juce::TextEditor&)
+{
+    // Enter from the search box goes to the first sound and plays it.
+    grabKeyboardFocus();
+    if (! sounds.empty()) selectSound (0, autoPlay);
+}
+
+void BrowserPanel::textEditorEscapeKeyPressed (juce::TextEditor&)
+{
+    search.setText ({}, true);
+    grabKeyboardFocus();
+}
+
+// ---- menus ----
+
+void BrowserPanel::showChipMenu (const Chip& c)
+{
+    auto opts = juce::PopupMenu::Options().withTargetComponent (this).withTargetScreenArea (localAreaToGlobal (c.area));
+    auto sp = juce::Component::SafePointer<BrowserPanel> (this);
+    if (c.id == "type")
+    {
+        juce::PopupMenu m;
+        m.addItem (1, "Any type", true, query.type.isEmpty());
+        for (int i = 0; i < library::types().size(); ++i)
+            m.addItem (i + 2, library::typeLabel (library::types()[i]), true, query.type == library::types()[i]);
+        m.showMenuAsync (opts, [sp] (int r)
+        {
+            if (sp == nullptr || r <= 0) return;
+            sp->query.type = r == 1 ? juce::String() : library::types()[r - 2];
+            sp->savePrefs();
+            sp->runQuery();
+        });
+    }
+    else if (c.id == "key")
+    {
+        juce::PopupMenu m, specific;
+        m.addItem (1, "Any key", true, query.key == library::Query::Key::any);
+        m.addItem (2, "Fits the song key (" + patterns::SongKey::of (state.getDocument().getSong()).name() + ")", true, query.key == library::Query::Key::fitsSong);
+        for (int pc = 0; pc < 12; ++pc)
+            for (int minor = 0; minor < 2; ++minor)
+            {
+                const auto k = library::keyName (pc, minor == 1);
+                specific.addItem (100 + pc * 2 + minor, k, true, query.key == library::Query::Key::specific && query.specificKey == k);
+            }
+        m.addSubMenu ("A specific key", specific);
+        m.showMenuAsync (opts, [sp] (int r)
+        {
+            if (sp == nullptr || r <= 0) return;
+            auto& q = sp->query;
+            if (r == 1) q.key = library::Query::Key::any;
+            else if (r == 2) q.key = library::Query::Key::fitsSong;
+            else { q.key = library::Query::Key::specific; q.specificKey = library::keyName ((r - 100) / 2, (r - 100) % 2 == 1); }
+            sp->savePrefs();
+            sp->runQuery();
+        });
+    }
+    else if (c.id == "bpm")
+    {
+        juce::PopupMenu m;
+        for (int i = 0; i < (int) std::size (bpmRanges); ++i)
+            m.addItem (i + 1, bpmRanges[i].label, true, juce::exactlyEqual (bpmRanges[i].lo, query.bpmLo) && juce::exactlyEqual (bpmRanges[i].hi, query.bpmHi));
+        m.addSectionHeader ("BPM filters loops only");
+        m.showMenuAsync (opts, [sp] (int r)
+        {
+            if (sp == nullptr || r <= 0) return;
+            sp->query.bpmLo = bpmRanges[r - 1].lo;
+            sp->query.bpmHi = bpmRanges[r - 1].hi;
+            sp->savePrefs();
+            sp->runQuery();
+        });
+    }
+    else if (c.id.startsWith ("kind:"))
+    {
+        const auto k = c.id.fromFirstOccurrenceOf (":", false, false);
+        query.kind = k == "loops" ? library::Query::Kind::loops : k == "oneShots" ? library::Query::Kind::oneShots : library::Query::Kind::all;
+        savePrefs();
+        runQuery();
+    }
+    else if (c.id == "back") { similarPath.clear(); runQuery(); }
+    else if (c.id == "sametype" || c.id == "anytype") { similarAnyType = c.id == "anytype"; runQuery(); }
+    else if (c.id == "play")
+    {
+        if (state.getTransport().isPreviewing()) { state.getTransport().stopPreview(); layoutChips(); repaint(); }
+        else if (selected >= 0) play (selected);
+        else if (! sounds.empty()) selectSound (0, true);
+    }
+    else if (c.id == "similar")
+    {
+        if (similarPath.isNotEmpty()) { similarPath.clear(); runQuery(); }
+        else if (selected >= 0) showSimilarTo (sounds[(size_t) selected].path);
+        else say ("Pick a sound first, then Similar lists the sounds most like it.");
+    }
+    else if (c.id == "autoplay")
+    {
+        autoPlay = ! autoPlay;
+        savePrefs();
+        layoutChips();
+        repaint();
+    }
+}
+
+void BrowserPanel::showSoundMenu (int si)
+{
+    if (index == nullptr || si < 0 || si >= (int) sounds.size()) return;
+    const auto s = sounds[(size_t) si];
+    juce::PopupMenu m, tags, type;
+    m.addItem (1, "Play");
+    m.addItem (2, "Find similar");
+    const int rowNote = selectedRowNote ? selectedRowNote() : -1;
+    const int own = library::noteOf (s.pitchHz);
+    m.addItem (3, "Preview at row note", rowNote >= 0 && own >= 0);
+    m.addSeparator();
+    m.addItem (4, s.favourite ? "Remove from Favourites" : "Add to Favourites");
+    const auto all = s.tags();
+    for (int i = 0; i < all.size(); ++i) tags.addItem (100 + i, all[i], true, true);
+    if (! all.isEmpty()) tags.addSeparator();
+    tags.addItem (5, "Add tag...");
+    m.addSubMenu ("Tags (untick to remove)", tags);
+    for (int i = 0; i < library::types().size(); ++i)
+        type.addItem (200 + i, library::typeLabel (library::types()[i]), true, s.type == library::types()[i]);
+    m.addSubMenu (juce::String ("Type: ") + library::typeLabel (s.type) + (s.guessed() ? " (guessed)" : ""), type);
+    if (s.guessed()) m.addItem (6, "Tags are right (stop showing them grey)");
+    m.addSeparator();
+    m.addItem (7, "Show in folder");
+    auto sp = juce::Component::SafePointer<BrowserPanel> (this);
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition(),
+        [sp, s, si, all, rowNote, own] (int r)
+        {
+            if (sp == nullptr || r <= 0 || sp->index == nullptr) return;
+            auto& idx = *sp->index;
+            if (r == 1) sp->play (si);
+            else if (r == 2) sp->showSimilarTo (s.path);
+            else if (r == 3) sp->play (si, rowNote - own);
+            else if (r == 4) idx.setFavourite (s.id, ! s.favourite);
+            else if (r == 6) idx.confirm (s.id);
+            else if (r == 7) s.file().revealToUser();
+            else if (r >= 200) idx.setType (s.id, library::types()[r - 200]);
+            else if (r >= 100) idx.removeTag (s.id, all[r - 100]);
+            else if (r == 5)
+            {
+                auto* w = new juce::AlertWindow ("Add a tag", "A word to find " + s.name + " by (it stays in Campus's library, never in the file).", juce::MessageBoxIconType::NoIcon);
+                w->addTextEditor ("tag", {}, "Tag");
+                w->addButton ("Add", 1, juce::KeyPress (juce::KeyPress::returnKey));
+                w->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+                w->enterModalState (true, juce::ModalCallbackFunction::create ([sp, w, id = s.id] (int result)
+                {
+                    if (result == 1 && sp != nullptr && sp->index != nullptr)
+                        sp->index->addTag (id, w->getTextEditorContents ("tag"));
+                }), true);
+            }
+        });
+}
+
+void BrowserPanel::showPlaceMenu (const Item& it)
+{
+    if (index == nullptr || ! isLibraryPlace (it.id) || it.id == everywhere || it.id == favouritesId) return;
+    juce::PopupMenu m;
+    m.addItem (1, "Scan again");
+    bool user = false;
+    for (auto& p : index->places()) if (p.path == it.id && p.kind == "user") user = true;
+    m.addItem (2, "Remove from the library", user);
+    m.addItem (3, "Show in folder");
+    auto sp = juce::Component::SafePointer<BrowserPanel> (this);
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition(),
+        [sp, path = it.id] (int r)
+        {
+            if (sp == nullptr || sp->index == nullptr) return;
+            if (r == 1 && sp->scanner != nullptr) sp->scanner->scan (juce::File (path));
+            if (r == 2)
+            {
+                sp->index->removePlace (path);
+                if (sp->place == path) sp->place = everywhere;
+                sp->savePrefs();
+                sp->say ("Removed " + juce::File (path).getFileName() + " from the library. The files are untouched.");
+                sp->runQuery();
+            }
+            if (r == 3) juce::File (path).revealToUser();
+        });
+}
+
+void BrowserPanel::addFolder()
+{
+    if (index == nullptr) return;
+    chooser = std::make_unique<juce::FileChooser> ("Add a sample folder to the library",
+                                                   juce::File::getSpecialLocation (juce::File::userDocumentsDirectory));
+    auto sp = juce::Component::SafePointer<BrowserPanel> (this);
+    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
+        [sp] (const juce::FileChooser& fc)
+        {
+            if (sp == nullptr || sp->index == nullptr) return;
+            const auto dir = fc.getResult();
+            if (! dir.isDirectory()) return;
+            sp->index->addPlace (dir, "user");
+            if (sp->scanner != nullptr) sp->scanner->scan (dir);
+            sp->selectPlace (dir.getFullPathName());
+            sp->say ("Added " + dir.getFileName() + ". Campus is measuring its sounds in the background; they appear as they're done.");
+        });
 }
 } // namespace campus

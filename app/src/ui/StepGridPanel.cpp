@@ -1,6 +1,7 @@
 // LKA Campus step grid. AGPLv3.
 #include "StepGridPanel.h"
 #include "StarterKit.h"
+#include "NameTags.h"
 
 namespace campus
 {
@@ -626,24 +627,110 @@ public:
 
     void replaceSound (const Line& l, const juce::String& file)
     {
-        auto& doc = ui.state.getDocument();
-        ScopedCommand cmd (doc, "Change row sound");
-        SongEditor ed (doc);
         auto pads = l.track.getInstrument().getExtra().getProperty ("pads", {});
-        // Drop the row's own pad from the channel count, so it keeps its channel when it can.
+        applyPadEntry (l, kit::padEntryFor (file, padsWithout (pads, l.row.getTarget())), file, "Change row sound");
+    }
+
+    /** The track's pad entries without one pad, so a row keeps its MIDI channel when it can. */
+    static juce::var padsWithout (const juce::var& pads, const juce::String& pad)
+    {
         auto* copy = new juce::DynamicObject();
         if (auto* o = pads.getDynamicObject())
             for (auto& p : o->getProperties())
-                if (p.name.toString() != l.row.getTarget()) copy->setProperty (p.name, p.value);
-        auto entry = kit::padEntryFor (file, juce::var (copy));
+                if (p.name.toString() != pad) copy->setProperty (p.name, p.value);
+        return juce::var (copy);
+    }
+
+    void applyPadEntry (const Line& l, const juce::var& entry, const juce::String& label, const juce::String& undoName)
+    {
+        auto& doc = ui.state.getDocument();
+        ScopedCommand cmd (doc, undoName);
+        SongEditor ed (doc);
         ed.setInstrumentPad (l.track.getId(), l.row.getTarget(), entry);
         const bool chromatic = (bool) entry.getProperty ("chromatic", false);
         if (chromatic != (l.row.getKind() == RowKind::note))
             ed.setRowKind (l.track.getId(), l.row.getId(), chromatic ? RowKind::note : RowKind::hit);
         if (chromatic) ed.setRowTarget (l.track.getId(), l.row.getId(), l.row.getTarget(), (int) entry.getProperty ("root", 60));
-        ui.say (l.row.getName() + " now plays " + file + ".");
+        ui.say (l.row.getName() + " now plays " + label + ".");
         ui.state.changed();
     }
+
+    // ---- sounds from the library (Spec 20) ----
+
+    /** The pad entry for a library file, or a void var (with `error`) when it can't be used. */
+    juce::var libraryEntry (const juce::File& f, const juce::var& existingPads, juce::String& rowName, juce::String& error)
+    {
+        rowName = f.getFileNameWithoutExtension().substring (0, 18);
+        if (f.getParentDirectory() == kit::folder())
+            return kit::padEntryFor (f.getFileName(), existingPads);
+        juce::String type;
+        double pitch = 0;
+        if (ui.library != nullptr)
+            if (auto s = ui.library->findByPath (f.getFullPathName())) { type = s->type; pitch = s->pitchHz; }
+        if (type.isEmpty()) type = library::readNames (f.getFileNameWithoutExtension(), {}).type;
+        const auto ref = ui.padFileFor ? ui.padFileFor (f, error) : f.getFullPathName();
+        if (ref.isEmpty()) return {};
+        kit::PadHints h;
+        h.chromatic = type == "808" || type == "keys" || type == "bass";
+        h.poly = type == "keys";
+        h.root = pitch > 0 ? juce::jlimit (12, 108, library::noteOf (pitch)) : (type == "keys" ? 60 : 36);
+        h.source = f.getFullPathName();
+        return kit::padEntryFor (ref, existingPads, h);
+    }
+
+    void replaceWithLibrarySound (const Line& l, const juce::File& f, const juce::String& undoName)
+    {
+        juce::String name, error;
+        auto pads = padsWithout (l.track.getInstrument().getExtra().getProperty ("pads", {}), l.row.getTarget());
+        auto entry = libraryEntry (f, pads, name, error);
+        if (entry.isVoid()) { ui.say (error); ui.state.changed(); return; }
+        applyPadEntry (l, entry, f.getFileNameWithoutExtension(), undoName);
+    }
+
+    void addRowWithLibrarySound (const Track& track, const juce::File& f)
+    {
+        if (f.getParentDirectory() == kit::folder()) { addRowWithSound (track, f.getFileName()); return; }
+        auto& doc = ui.state.getDocument();
+        const auto pad = kit::nextFreePad (track);
+        if (pad.isEmpty()) { ui.say ("Talent Show's 64 pads are all used on this track."); ui.state.changed(); return; }
+        juce::String name, error;
+        auto entry = libraryEntry (f, track.getInstrument().getExtra().getProperty ("pads", {}), name, error);
+        if (entry.isVoid()) { ui.say (error); ui.state.changed(); return; }
+        ScopedCommand cmd (doc, "Add row");
+        SongEditor ed (doc);
+        ed.setInstrumentPad (track.getId(), pad, entry);
+        const bool chromatic = (bool) entry.getProperty ("chromatic", false);
+        ed.addRow (track.getId(), name, chromatic ? RowKind::note : RowKind::hit, pad, (int) entry.getProperty ("root", 60));
+        ui.say ("Added a row on pad " + pad + " with " + f.getFileName() + ".");
+        ui.state.changed();
+    }
+
+public:
+    /** Alt + Up / Down on the cursor's row (Spec 20): the next or previous sound-alike, keeping
+        the steps. One undo step each, and the new sound plays. */
+    bool swapRowSound (int dir)
+    {
+        if (cursorLine < 0 || cursorLine >= (int) lines.size() || lines[(size_t) cursorLine].kind != Line::rowLine) return false;
+        const auto l = lines[(size_t) cursorLine];
+        if (ui.library == nullptr) { ui.say ("The sound library isn't open."); ui.state.changed(); return true; }
+        const auto pad = l.track.getInstrument().getExtra().getProperty ("pads", {}).getProperty (l.row.getTarget(), {});
+        auto current = pad.getProperty ("source", {}).toString();
+        if (current.isEmpty()) current = kit::resolve (pad.getProperty ("file", {}).toString()).getFullPathName();
+        if (current.isEmpty()) { ui.say (l.row.getName() + " has no sound to swap yet. Drag one from the browser first."); ui.state.changed(); return true; }
+        auto& chain = ui.swapChains[l.track.getId() + "/" + l.row.getId()];
+        const auto r = library::swapSound (*ui.library, chain, current, dir);
+        if (r.path.isNotEmpty())
+        {
+            replaceWithLibrarySound (l, juce::File (r.path), dir > 0 ? "Swap to sound-alike" : "Swap back");
+            // Heard at once on the preview bus; the pad itself reloads a moment later.
+            if (ui.audition) ui.state.getTransport().previewSound (juce::File (r.path), false);
+        }
+        ui.say (r.message);
+        ui.state.changed();
+        return true;
+    }
+
+private:
 
     static juce::String kitFile (const SourceDetails& d)
     {
@@ -651,7 +738,14 @@ public:
         return s.startsWith ("kit:") ? s.fromFirstOccurrenceOf ("kit:", false, false) : juce::String();
     }
 
-    bool isInterestedInDragSource (const SourceDetails& d) override { return kitFile (d).isNotEmpty(); }
+    /** A sound from the library (Spec 20): "file:<path>". */
+    static juce::String libraryFile (const SourceDetails& d)
+    {
+        const auto s = d.description.toString();
+        return s.startsWith ("file:") ? s.fromFirstOccurrenceOf ("file:", false, false) : juce::String();
+    }
+
+    bool isInterestedInDragSource (const SourceDetails& d) override { return kitFile (d).isNotEmpty() || libraryFile (d).isNotEmpty(); }
     void itemDragEnter (const SourceDetails& d) override { itemDragMove (d); }
     void itemDragMove (const SourceDetails& d) override
     {
@@ -666,11 +760,19 @@ public:
     void itemDropped (const SourceDetails& d) override
     {
         const auto file = kitFile (d);
+        const auto libFile = libraryFile (d);
         const int li = dropLine;
         dropLine = -1;
         dropOnAdd = false;
         repaint();
-        if (li >= 0 && lines[(size_t) li].kind == Line::rowLine) replaceSound (lines[(size_t) li], file);
+        const bool onRow = li >= 0 && lines[(size_t) li].kind == Line::rowLine;
+        if (libFile.isNotEmpty())
+        {
+            if (onRow) replaceWithLibrarySound (lines[(size_t) li], juce::File (libFile), "Change row sound");
+            else if (auto t = ui.track(); t.isValid()) addRowWithLibrarySound (t, juce::File (libFile));
+            return;
+        }
+        if (onRow) replaceSound (lines[(size_t) li], file);
         else if (auto t = ui.track(); t.isValid()) addRowWithSound (t, file);
     }
 
@@ -923,6 +1025,36 @@ void StepGridPanel::showStepsMenu()
         {
             if (r > 0) SongEditor (ui.state.getDocument()).setPatternStepTicks (id, stepChoices()[(size_t) r - 1].ticks);
         });
+}
+
+void StepGridPanel::selectRow (const juce::String& rowId)
+{
+    for (size_t i = 0; i < body->lines.size(); ++i)
+        if (body->lines[i].kind == Body::Line::rowLine && ! body->lines[i].dim && body->lines[i].row.getId() == rowId)
+        {
+            body->cursorLine = (int) i;
+            body->cursorStep = -1;
+            body->repaint();
+        }
+}
+
+int StepGridPanel::selectedRowNote() const
+{
+    const auto& lines = body->lines;
+    const int i = body->cursorLine;
+    if (i < 0 || i >= (int) lines.size() || lines[(size_t) i].kind != Body::Line::rowLine) return -1;
+    const auto& row = lines[(size_t) i].row;
+    return row.getKind() == RowKind::note ? row.getRoot() : -1;
+}
+
+void StepGridPanel::swapRowSound (int dir)
+{
+    // Spec 20: Alt + Up / Down swaps the row's sound for the next or previous sound-alike.
+    if (! body->swapRowSound (dir))
+    {
+        ui.say ("Pick a step grid row first (click its name), then Alt+Up / Alt+Down swaps its sound for sound-alikes.");
+        ui.state.changed();
+    }
 }
 
 bool StepGridPanel::keyPressed (const juce::KeyPress& key)

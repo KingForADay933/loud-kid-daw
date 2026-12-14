@@ -6,7 +6,7 @@
 #   lkc-smoke  builds tools/lkc-smoke against the pinned loud-kid-audio commit and runs it.
 #              Needs the LKA_DEPLOY_KEY secret, because loud-kid-audio is private.
 #   app        builds the Campus app against the pinned loud-kid-audio commit (Loud Kid look),
-#              runs CampusTimelineTests, and saves screenshots of the window as an artifact.
+#              runs CampusTimelineTests and CampusLibraryTests, and saves screenshots of the window as an artifact.
 #              Also needs LKA_DEPLOY_KEY.
 #
 # The workflow uses pull_request (never pull_request_target), so pull requests from forks get no
@@ -151,13 +151,16 @@ jobs:
       - name: Build CampusTimelineTests
         run: cmake --build --preset app-tests
 
+      - name: Build CampusLibraryTests (sound browser library, Spec 20)
+        run: cmake --build --preset library-tests
+
       - name: Build CampusPitchTests (inline VPitch, Spec 14)
         run: cmake --build --preset pitch-tests
 
       - name: Build CampusPluginTests (with CampusScan and two test VST3s)
         run: cmake --build --preset plugin-tests
 
-      - name: Run CampusTimelineTests, CampusPitchTests and CampusPluginTests
+      - name: Run CampusTimelineTests, CampusLibraryTests, CampusPitchTests and CampusPluginTests
         run: ctest --test-dir build/app -C Release --verbose --no-tests=error
 
       - name: Build the Campus app
@@ -193,7 +196,7 @@ jobs:
         run: |
           exe=build/app/Campus_artefacts/Release/Campus.exe
           mkdir -p screenshots
-          for scene in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+          for scene in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 23 24; do
             timeout 120 "$exe" --screenshot "screenshots/campus-scene-$scene.png" --scene $scene --size 1600x900 || echo "scene $scene failed"
           done
           ls -la screenshots

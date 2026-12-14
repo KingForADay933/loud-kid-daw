@@ -70,6 +70,7 @@ void EngineCore::publish (std::unique_ptr<CompiledGraph> graph)
 
 void EngineCore::collectGarbage()
 {
+    preview.collect();
     CompiledGraph* g = nullptr;
     while (retired.pop (g))
         delete g;
@@ -325,6 +326,7 @@ void EngineCore::process (const float* const* in, int numIn, float* const* out, 
                 if (outSub[(size_t) c] != nullptr)
                     juce::FloatVectorOperations::clear (outSub[(size_t) c], len);
         }
+        preview.mix (outSub.data(), numOutSub, len, pos, play && ! counting);
         disc = false;
 
         if (counting)

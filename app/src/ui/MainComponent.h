@@ -15,6 +15,7 @@
 #include "VocalBoothPanel.h"
 #include "PitchPanel.h"
 #include "TunedClip.h"
+#include "LibraryScanner.h"
 
 namespace campus
 {
@@ -40,6 +41,16 @@ public:
     PatternUi& getPatternUi() { return patternUi; }
     BottomPanel& getBottomPanel() { return bottom; }
     PianoRollPanel& getPianoRoll() { return piano; }
+    BrowserPanel& getBrowser() { return browser; }
+    StepGridPanel& getGrid() { return grid; }
+    /** Screenshots: waits (up to `ms`) for the library scan, then shows what it found. */
+    void waitForLibrary (int ms)
+    {
+        const auto until = juce::Time::getMillisecondCounter() + (juce::uint32) ms;
+        while (libraryScanner != nullptr && libraryScanner->isBusy() && juce::Time::getMillisecondCounter() < until)
+            juce::Thread::sleep (20);
+        browser.libraryChanged();
+    }
     /** Screenshot scenes: waits for VPitch's analyses, then redraws what shows them. */
     void settlePitchAnalyses() { analyses.waitUntilIdle (10000); piano.refresh(); pitchPanel.analysesChanged(); }
     /** Screenshot scene 15: the Pitch tab on a vocal track, its notes analysed, a few tuned. */
@@ -144,11 +155,18 @@ private:
     int lastPatternTab = 0;
     ClipClipboard clipboard;
     std::unique_ptr<juce::FileChooser> chooser;
+    // The sound browser's library (Spec 20): one index for all songs, scanned in the background.
+    library::LibraryIndex libraryIndex;
+    Refresher libraryRefresher;
+    std::unique_ptr<library::LibraryScanner> libraryScanner;
+    void openLibrary();
+    /** A library file made ready for a step grid pad (PatternUi::padFileFor). */
+    juce::String padFileFor (const juce::File&, juce::String& error);
     bool browserOpen = true;
     juce::String lastHelp;
     juce::uint32 messageShownAt = 0;
     juce::String markerDigits;   // numpad period, number, period
     bool markerEntry = false;
-    static constexpr int helpHeight = 24, browserWidth = 200, topHeight = 56;
+    static constexpr int helpHeight = 24, browserWidth = 272, topHeight = 56;
 };
 } // namespace campus

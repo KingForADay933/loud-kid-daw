@@ -9,6 +9,7 @@
 #include <map>
 #include <set>
 #include "TimelineState.h"
+#include "SoundSwap.h"
 
 namespace campus
 {
@@ -38,6 +39,15 @@ struct PatternUi
     patterns::Fold fold = patterns::Fold::off;
     /** VPitch's analyses, for Vocal ghosts (set by the main window). */
     pitch::PitchAnalyses* analyses = nullptr;
+
+    // Spec 20: the sound library, for library sounds dropped on rows and Alt+Up / Down swaps.
+    library::LibraryIndex* library = nullptr;
+    /** A library file made ready for a pad: "starter:<name>" for kit sounds, else the file copied
+        into the song's Audio/ as WAV (Spec 2) as "song:Audio/<name>.wav". Empty, with `error`
+        set, when it can't be. */
+    std::function<juce::String (const juce::File&, juce::String& error)> padFileFor;
+    /** Each row's swap list ("track/row"), kept between Alt+Up / Down presses. Not song data. */
+    std::map<juce::String, library::SwapChain> swapChains;
 
     std::function<void()> onOpenPianoRoll;   // the bottom panel switches tabs
     std::function<void()> onOpenGrid;

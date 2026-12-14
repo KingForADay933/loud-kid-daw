@@ -33,6 +33,8 @@ enum class Command
     showAutomationLane, keepLastMove, toggleAutomationFollowsEdits, suspendAutomation,
     // capture (Spec 19)
     capture, toggleCaptureBuffer,
+    // sound browser (Spec 20)
+    findSound, soundAlikeNext, soundAlikePrevious,
 };
 
 struct KeyBinding
