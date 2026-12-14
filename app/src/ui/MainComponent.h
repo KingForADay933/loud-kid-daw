@@ -37,6 +37,9 @@ public:
     TimelineState& getState() { return state; }
     PatternUi& getPatternUi() { return patternUi; }
     BottomPanel& getBottomPanel() { return bottom; }
+    PianoRollPanel& getPianoRoll() { return piano; }
+    /** Screenshot scenes: waits for VPitch's analyses, then redraws what shows them. */
+    void settlePitchAnalyses() { analyses.waitUntilIdle (10000); piano.refresh(); pitchPanel.analysesChanged(); }
     /** Screenshot scene 15: the Pitch tab on a vocal track, its notes analysed, a few tuned. */
     void openPitchForScene (const juce::String& trackId);
     /** Opens a pattern in the step grid (double-click a pattern clip, Spec 6). */

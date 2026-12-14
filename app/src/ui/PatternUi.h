@@ -4,11 +4,16 @@
 // and the piano roll's view preferences (Spec 13: snap, new note length, Keep in key and
 // auditioning are per user, never saved in the song).
 #pragma once
+#include "ChordLogic.h"
 #include "PatternLogic.h"
+#include <map>
+#include <set>
 #include "TimelineState.h"
 
 namespace campus
 {
+namespace pitch { class PitchAnalyses; }
+
 struct PatternUi
 {
     explicit PatternUi (TimelineState& s) : state (s) {}
@@ -22,6 +27,17 @@ struct PatternUi
     juce::int64 newNoteTicks = 960; // Spec 13: 1/4, then whatever was last drawn
     bool keepInKey = true;          // Spec 13: on for every song (owner, 11 Dec 2026)
     bool audition = true;           // Spec 13: on, with a preference to turn it off
+
+    // Spec 15 (per user, like the rest of the piano roll's view).
+    bool chordTool = false;                         // C: click a row to stamp a chord on it
+    patterns::ChordSettings chord;                  // triad, root position, Auto
+    enum class Ghosts { off, thisPattern, chosen, vocal };
+    Ghosts ghosts = Ghosts::thisPattern;
+    /** "Choose rows...": per edited row ("pattern/row"), the rows ("pattern/row") ticked for it. */
+    std::map<juce::String, std::set<juce::String>> chosenGhostRows;
+    patterns::Fold fold = patterns::Fold::off;
+    /** VPitch's analyses, for Vocal ghosts (set by the main window). */
+    pitch::PitchAnalyses* analyses = nullptr;
 
     std::function<void()> onOpenPianoRoll;   // the bottom panel switches tabs
     std::function<void()> onOpenGrid;

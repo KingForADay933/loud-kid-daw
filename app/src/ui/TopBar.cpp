@@ -1,6 +1,7 @@
 // LKA Campus top bar. AGPLv3.
 #include "TopBar.h"
 #include "Keymap.h"
+#include "PatternLogic.h"
 
 namespace campus
 {
@@ -234,21 +235,29 @@ void TopBar::pickRoll()
 
 void TopBar::pickKey()
 {
+    // Spec 15: nine scales, each a submenu of the 12 roots; the current key is ticked.
     static const char* roots[] { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
-    juce::PopupMenu menu, major, minor;
-    for (int i = 0; i < 12; ++i)
+    const auto current = patterns::SongKey::of (state.getDocument().getSong());
+    const auto& all = patterns::scales();
+    juce::PopupMenu menu;
+    for (size_t si = 0; si < all.size(); ++si)
     {
-        major.addItem (1 + i, juce::String (roots[i]) + " major");
-        minor.addItem (101 + i, juce::String (roots[i]) + " minor");
+        juce::PopupMenu sub;
+        for (int i = 0; i < 12; ++i)
+            sub.addItem ((int) si * 100 + i + 1, juce::String (roots[i]) + " " + all[si].id, true,
+                         current.scale == all[si].scale && current.root == i);
+        if (si == 2 || si == 6) menu.addSeparator();   // major/minor, then the modes, then pentatonics and blues
+        menu.addSubMenu (juce::String (all[si].id).substring (0, 1).toUpperCase() + juce::String (all[si].id).substring (1),
+                         sub, true, nullptr, current.scale == all[si].scale);
     }
-    menu.addSubMenu ("Major", major);
-    menu.addSubMenu ("Minor", minor);
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (keyButton),
         [this] (int id)
         {
             if (id <= 0) return;
-            const bool isMinor = id > 100;
-            SongEditor (state.getDocument()).setKey (roots[(id - 1) % 100], isMinor ? "minor" : "major");
+            const auto& list = patterns::scales();
+            const auto si = (size_t) ((id - 1) / 100);
+            if (si >= list.size()) return;
+            SongEditor (state.getDocument()).setKey (roots[(id - 1) % 100], list[si].id);
         });
 }
 } // namespace campus

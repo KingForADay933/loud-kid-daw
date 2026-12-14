@@ -56,7 +56,9 @@ MainComponent::MainComponent (std::unique_ptr<Transport> t)
         // A take's notes are ready: the editor shows them, and clips waiting for them start tuning.
         if (auto* et = dynamic_cast<EngineTransport*> (transport.get())) et->clipProcessorsChanged();
         pitchPanel.analysesChanged();
+        piano.refresh();   // Vocal ghosts (Spec 15)
     };
+    patternUi.analyses = &analyses;
     if (auto* et = dynamic_cast<EngineTransport*> (transport.get())) et->setClipProcessorSource (tunedClips.source());
     mixer.onMessage = [this] (const juce::String& text)
     {

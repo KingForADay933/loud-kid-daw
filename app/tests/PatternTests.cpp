@@ -1,7 +1,9 @@
 // LKA Campus step grid and piano roll logic tests (Specs 6 and 13). AGPLv3.
 // Run from CampusTimelineTests' main().
 #include "NewSong.h"
+#include "ChordLogic.h"
 #include "PatternLogic.h"
+#include <algorithm>
 #include <cstdio>
 
 using namespace campus;
@@ -24,7 +26,7 @@ void check (bool ok, const juce::String& what)
 void testKeys()
 {
     std::printf ("Keep in key: scales, snapping, scale steps, names (Spec 13)\n");
-    const SongKey cMajor { 0, false }, cMinor { 0, true }, aMinor { 9, true };
+    const SongKey cMajor { 0, Scale::major }, cMinor { 0, Scale::minor }, aMinor { 9, Scale::minor };
     check (inKey (60, cMajor) && ! inKey (61, cMajor) && inKey (63, cMinor) && ! inKey (64, cMinor), "C major has E, C minor has Eb");
     check (snapUpInKey (61, cMajor) == 62 && snapUpInKey (66, cMajor) == 67 && snapUpInKey (60, cMajor) == 60, "out-of-key notes go up to the next in-key note");
     check (stepInKey (60, 1, cMajor) == 62 && stepInKey (64, 1, cMajor) == 65 && stepInKey (60, -1, cMajor) == 59, "one scale step up and down");
@@ -40,7 +42,7 @@ void testKeys()
     check (SongKey::of (doc->getSong()).name() == "C major", "new songs are in C major");
     SongEditor (*doc).setKey ("D#", "minor");
     auto k = SongKey::of (doc->getSong());
-    check (k.root == 3 && k.minor, "D# minor parses");
+    check (k.root == 3 && k.scale == Scale::minor, "D# minor parses");
 }
 
 void testCells()
@@ -84,7 +86,7 @@ void testPianoRollEdits()
     auto kit = s.getTracks().front();
     const auto beat = s.getPatterns().front().getId();
     const auto keys = kit.getRows()[7].getId();
-    const SongKey cMajor { 0, false };
+    const SongKey cMajor { 0, Scale::major };
     auto pat = [&] { return s.findPattern (beat); };
     auto at = [&] (int i) { return NoteData::from (pat().getNotes()[(size_t) i]); };
 
@@ -125,6 +127,114 @@ void testPianoRollEdits()
     auto rn = rowNotes (pat(), keys);
     check (rn.size() == pat().getNotes().size(), "every note is on the keys row");
 }
+void testScales()
+{
+    std::printf ("Scales: the nine scales, key names, parents, spelling (Spec 15)\n");
+    check (scales().size() == 9, "nine scales");
+    const SongKey cHarm { 0, Scale::harmonicMinor }, dDorian { 2, Scale::dorian }, cBlues { 0, Scale::blues };
+    check (inKey (71, cHarm) && ! inKey (70, cHarm) && inKey (68, cHarm), "C harmonic minor has B and Ab");
+    check (inKey (71, dDorian) && ! inKey (70, dDorian), "D dorian has B natural");
+    check (inKey (66, cBlues) && ! inKey (62, cBlues) && cBlues.steps().size() == 6, "C blues has F#, no D");
+    check (stepInKey (60, 5, { 0, Scale::majorPentatonic }) == 72, "five pentatonic steps is an octave");
+    check (SongKey { 6, Scale::majorPentatonic }.name() == "F# major pentatonic", "scale names");
+    check (cBlues.chordKey().scale == Scale::minor && SongKey { 0, Scale::majorPentatonic }.chordKey().scale == Scale::major, "parents");
+    check (SongKey { 0, Scale::minor }.prefersFlats() && ! SongKey { 9, Scale::minor }.prefersFlats()
+           && SongKey { 5, Scale::major }.prefersFlats() && ! SongKey { 7, Scale::mixolydian }.prefersFlats(), "flat keys");
+    check (scaleFromId ("Harmonic Minor") == Scale::harmonicMinor && scaleFromId ("lydian") == Scale::major, "ids read back; unknown is major");
+
+    auto doc = createNewSong();
+    SongEditor (*doc).setKey ("A", "minor pentatonic");
+    check (SongKey::of (doc->getSong()) .scale == Scale::minorPentatonic, "the song file holds the new scales");
+}
+
+void testChords()
+{
+    std::printf ("Chord stamp: root, inversions, Auto and fixed quality, names (Spec 15)\n");
+    const SongKey cMajor { 0, Scale::major }, cMinor { 0, Scale::minor }, cHarm { 0, Scale::harmonicMinor };
+    ChordSettings triad, inv1;
+    inv1.inversion = 1;
+    auto c = buildChord (62, inv1, cMajor);
+    check (c.notes == std::vector<int> { 65, 69, 74 }, "spec example: C major, D4, 1st inversion = F4 A4 D5");
+    check (c.quality == Quality::min && c.name() == "Dm / F" && c.readout() == "Dm / F (1st inversion)", "named Dm / F");
+    c = buildChord (60, triad, cMajor);
+    check (c.notes == std::vector<int> { 60, 64, 67 } && c.name() == "C", "C major triad");
+    ChordSettings seventh;
+    seventh.setSize (4);
+    check (buildChord (71, seventh, cMajor).name() == "Bm7b5", "vii of C major is m7b5");
+    check (buildChord (67, seventh, cMajor).notes == std::vector<int> { 67, 71, 74, 77 }, "G7 in C");
+    check (buildChord (67, seventh, cHarm).quality == Quality::dom7 && buildChord (60, seventh, cHarm).quality == Quality::minMaj7, "harmonic minor: V7, i mMaj7");
+    check (buildChord (63, seventh, cHarm).name() == "Eb+maj7", "harmonic minor III is +maj7, spelled with flats");
+    seventh.inversion = 3;
+    auto f = buildChord (65, seventh, cMinor);
+    check (f.notes == std::vector<int> { 75, 77, 80, 84 } && f.name() == "Fm7 / Eb", "3rd inversion: the 7th is in the bass");
+    ChordSettings fm1;
+    fm1.inversion = 1;
+    check (buildChord (65, fm1, cMinor).name() == "Fm / Ab", "spec example: Fm / Ab");
+    fm1.setSize (4);
+    check (buildChord (65, fm1, cMinor).readout() == "Fm7 / Ab (1st inversion)", "spec toolbar readout");
+
+    ChordSettings fixed;
+    fixed.setQuality (Quality::maj);
+    check (buildChord (62, fixed, cMajor).notes == std::vector<int> { 62, 66, 69 }, "a fixed quality draws exactly that (D major in C)");
+    fixed.setSize (4);
+    check (! fixed.quality().has_value(), "7ths keep their own quality (Auto)");
+    auto oop = buildChord (61, triad, cMajor);
+    check (oop.outOfKeyRoot && oop.quality == Quality::min && oop.notes.front() == 61, "out-of-key root: next in-key shape (D's), on the clicked root");
+    auto pent = buildChord (69, triad, { 9, Scale::minorPentatonic });
+    check (pent.fromParent && pent.name() == "Am" && pent.readout().contains ("from A minor"), "pentatonic keys use the parent scale and say so");
+    check (buildChord (127, triad, cMajor).notes.back() <= 127, "kept on the keyboard");
+
+    ChordSettings s;
+    s.setSize (4); s.inversion = 3; s.setSize (3);
+    check (s.inversion == 2, "a 3rd inversion becomes 2nd on a triad");
+    s.cycleInversion();
+    check (s.inversion == 0, "I cycles back to root");
+
+    check (recogniseChord ({ 60, 64, 67, 72 }, false)->name == "C", "octave doubles still name the chord");
+    check (recogniseChord ({ 64, 67, 72 }, false)->name == "C / E" && recogniseChord ({ 64, 67, 72 }, false)->inversion == 1, "inversions recognised");
+    check (! recogniseChord ({ 60, 62, 64 }, false).has_value() && ! recogniseChord ({ 60, 67 }, false).has_value(), "clusters and 5ths are not chords");
+    check (recogniseChord ({ 57, 60, 64, 67 }, false)->name == "Am7", "Am7 (not C6)");
+
+    auto doc = createNewSong();
+    SongEditor ed (*doc);
+    auto song = doc->getSong();
+    const auto beat = song.getPatterns().front().getId();
+    const auto keys = song.getTracks().front().getRows()[7].getId();
+    ed.addNotes (beat, { { keys, 0, 960, 100, 65, false }, { keys, 0, 960, 100, 69, false }, { keys, 0, 960, 100, 74, false },
+                         { keys, 960, 960, 100, 60, false }, { keys, 960, 960, 100, 62, false } });
+    auto found = findChords (song.findPattern (beat), keys, cMajor);
+    check (found.size() == 1 && found[0].tick == 0 && found[0].name == "Dm / F" && found[0].length == 960, "ruler names the chord group, not the cluster");
+}
+
+void testGhostsAndFold()
+{
+    std::printf ("Ghost notes and fold (Spec 15)\n");
+    auto doc = createNewSong();
+    SongEditor ed (*doc);
+    auto song = doc->getSong();
+    auto kit = song.getTracks().front();
+    const auto beat = song.getPatterns().front().getId();
+    const auto keys = kit.getRows()[7].getId();
+    const auto bass = ed.addRow (kit.getId(), "Bass", RowKind::note, "", 36);
+    ed.addNotes (beat, { { keys, 0, 960, 100, 64, false }, { bass, 0, 960, 100, 40, false } });
+    auto p = song.findPattern (beat);
+    auto others = otherNoteRows (song, p, keys);
+    bool hasBass = false, hasSelf = false;
+    for (auto& r : others) { hasBass = hasBass || r.rowId == bass; hasSelf = hasSelf || r.rowId == keys; }
+    check (hasBass && ! hasSelf, "this pattern's other note rows");
+    auto g = rowGhosts (song, others, p.getLengthTicks());
+    check (g.size() == 1 && g[0].note == 40 && g[0].rowId == bass, "ghosts are the other rows' notes");
+    check (allNoteRows (song).size() >= others.size() + 1, "every note row in the pool");
+    check (RowRef::fromKey (RowRef { "p1", "r2" }.key()).rowId == "r2", "row refs round trip");
+
+    const SongKey cMajor { 0, Scale::major };
+    check (foldedRows (Fold::off, cMajor, {}, {}).size() == 128, "fold off shows every row");
+    auto sc = foldedRows (Fold::scale, cMajor, { 61 }, {});
+    check (std::find (sc.begin(), sc.end(), 61) != sc.end() && std::find (sc.begin(), sc.end(), 63) == sc.end() && sc.size() == 76, "scale fold keeps out-of-key notes' rows");
+    auto used = foldedRows (Fold::used, cMajor, { 64, 64 }, { 40 });
+    check (used == std::vector<int> { 40, 64 }, "used fold: the row's and the ghosts' notes");
+    check (foldedRows (Fold::used, cMajor, {}, {}).size() == 128, "used fold on an empty row shows everything");
+}
 } // namespace
 
 int runPatternTests (int& checks, int& failures)
@@ -132,6 +242,9 @@ int runPatternTests (int& checks, int& failures)
     testKeys();
     testCells();
     testPianoRollEdits();
+    testScales();
+    testChords();
+    testGhostsAndFold();
     checks += pchecks;
     failures += pfailures;
     return pfailures;
