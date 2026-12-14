@@ -35,9 +35,9 @@ std::vector<KeyBinding> makeKeymap()
         { Command::saveSong,         "Save",                     "Ctrl+S",           "Pro Tools", { key ('S', ctrl) } },
         { Command::saveSongAs,       "Save as",                  "Ctrl+Shift+S",     "Pro Tools", { key ('S', ctrl | shift) } },
         { Command::importAudio,      "Import audio",             "Ctrl+Shift+U",     "Campus", { key ('U', ctrl | shift) } },
-        // Spec 12 suggested Ctrl+E, but that is Split here (Pro Tools keys); Ctrl+Alt+B is Pro
-        // Tools' Bounce Mix.
-        { Command::exportSong,       "Export (WAV)...",          "Ctrl+Alt+B",       "Pro Tools", { key ('B', ctrl | alt) } },
+        // Spec 12 suggested Ctrl+E, but that is Split here (Pro Tools keys). Ctrl+Alt+B (Pro Tools'
+        // Bounce Mix) went to Render in place with Spec 21 (Q58), so export takes Shift as well.
+        { Command::exportSong,       "Export (WAV)...",          "Ctrl+Alt+Shift+B", "Campus", { key ('B', ctrl | alt | shift) } },
         { Command::undo,             "Undo",                     "Ctrl+Z",           "Pro Tools", { key ('Z', ctrl) } },
         { Command::redo,             "Redo",                     "Ctrl+Shift+Z",     "Pro Tools", { key ('Z', ctrl | shift), key ('Y', ctrl) } },
         { Command::split,            "Split",                    "Ctrl+E",           "Pro Tools", { key ('E', ctrl) } },
@@ -89,6 +89,9 @@ std::vector<KeyBinding> makeKeymap()
         { Command::findSound,        "Search sounds",            "Ctrl+F",           "Campus", { key ('F', ctrl) } },
         { Command::soundAlikeNext,   "Row sound: next sound-alike", "Alt+Down",      "Campus", { key (K::downKey, alt) } },
         { Command::soundAlikePrevious, "Row sound: previous sound-alike", "Alt+Up",  "Campus", { key (K::upKey, alt) } },
+        // Spec 21
+        { Command::renderInPlace,    "Render in place...",       "Ctrl+Alt+B",       "Pro Tools", { key ('B', ctrl | alt) } },
+        { Command::consolidate,      "Consolidate",              "Alt+Shift+3",      "Pro Tools", { key ('3', alt | shift), key ('#', alt | shift) } },
     };
 }
 

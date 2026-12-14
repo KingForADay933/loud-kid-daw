@@ -396,6 +396,16 @@ juce::File SongFolder::newCaptureFile (const juce::String& trackName) const
     return f;
 }
 
+juce::File SongFolder::newRenderFile (const juce::String& trackName) const
+{
+    // "<Track> R<n>.wav" (Spec 21, Spec 2's naming: never replacing an existing file).
+    auto audio = getSubfolder ("Audio");
+    auto f = audio.getChildFile (safeName (trackName) + " R1.wav");
+    for (int n = 2; f.exists() || f.getSiblingFile (f.getFileName() + ".partial").exists(); ++n)
+        f = audio.getChildFile (safeName (trackName) + " R" + juce::String (n) + ".wav");
+    return f;
+}
+
 juce::String SongFolder::safeFileName (const juce::String& name) { return safeName (name); }
 
 juce::Result SongFolder::importCopy (const juce::File& source, juce::File& copyOut) const

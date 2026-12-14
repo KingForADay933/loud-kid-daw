@@ -16,6 +16,7 @@ target_sources(CampusTimeline INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/src/timeline/TimelineEdits.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/timeline/ClipGain.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/timeline/AutomationEdits.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/timeline/RenderLogic.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/automation/AutomationWriter.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/patterns/PatternLogic.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/patterns/ChordLogic.cpp
@@ -57,7 +58,7 @@ set(CAMPUS_APP_DEFS
 
 if(CAMPUS_APP_TESTS)
     juce_add_console_app(CampusTimelineTests PRODUCT_NAME "Campus Timeline Tests")
-    target_sources(CampusTimelineTests PRIVATE tests/TimelineTests.cpp tests/PatternTests.cpp tests/MidiRecordTests.cpp tests/MixerTests.cpp tests/ExportTests.cpp tests/VocalTests.cpp tests/ImportTests.cpp tests/AutomationTests.cpp
+    target_sources(CampusTimelineTests PRIVATE tests/TimelineTests.cpp tests/PatternTests.cpp tests/MidiRecordTests.cpp tests/MixerTests.cpp tests/ExportTests.cpp tests/VocalTests.cpp tests/ImportTests.cpp tests/AutomationTests.cpp tests/RenderTests.cpp
         src/audio/Ducker.cpp src/audio/AudioImport.cpp src/ui/Keymap.cpp)
     target_include_directories(CampusTimelineTests PRIVATE src/audio ${CMAKE_SOURCE_DIR}/engine/src)
     target_compile_definitions(CampusTimelineTests PRIVATE ${CAMPUS_APP_DEFS}
@@ -162,6 +163,7 @@ if(CAMPUS_APP)
         src/audio/AudioImport.cpp
         src/audio/EngineTransport.cpp
         src/audio/Exporter.cpp
+        src/audio/Renderer.cpp
         src/ui/ExportPanel.cpp
         src/ui/PluginPicker.cpp
         src/ui/PluginsWindow.cpp
@@ -312,7 +314,8 @@ if(CAMPUS_APP AND CAMPUS_APP_TESTS)
         src/plugins/PluginCatalog.cpp
         src/plugins/CrashMarker.cpp
         src/plugins/Vst3Insert.cpp
-        src/audio/Exporter.cpp)
+        src/audio/Exporter.cpp
+        src/audio/Renderer.cpp)
     target_include_directories(CampusPluginTests PRIVATE src/plugins src/audio)
     target_compile_definitions(CampusPluginTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0
         JUCE_MODAL_LOOPS_PERMITTED=1 JUCE_PLUGINHOST_VST3=1

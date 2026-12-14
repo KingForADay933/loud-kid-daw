@@ -502,6 +502,10 @@ void LaneCanvas::showCompMenu (const TimelineRow& row, juce::Point<float> p)
     m.addSeparator();
     m.addItem (3, inRange ? "Clear clip gain in the range" : "Clear clip gain on this take clip", inRange || compGainTargetAt (row, p).isValid());
     m.addItem (4, "Show clip gain line", true, state.showGainLine);
+    // Spec 21: the comp as it plays, over the range (or the segment clicked, else the whole comp).
+    m.addSeparator();
+    m.addItem (5, inRange ? "Render the range in place..." : (seg >= 0 ? "Render this comp segment in place..." : "Render the comp in place..."), ! comp.empty());
+    m.addItem (6, inRange ? "Consolidate the range" : "Consolidate this comp segment", inRange || seg >= 0);
     auto sp = juce::Component::SafePointer<LaneCanvas> (this);
     const auto target = compGainTargetAt (row, p);
     m.showMenuAsync (juce::PopupMenu::Options(), [this, sp, trackId, existing, inRange, seg, comp, target, p] (int id)
@@ -554,6 +558,15 @@ void LaneCanvas::showCompMenu (const TimelineRow& row, juce::Point<float> p)
                     ed.clearClipGain ({ target.clipId });
                 break;
             case 4: state.showGainLine = ! state.showGainLine; break;
+            case 5: case 6:
+            {
+                render::Request r;
+                r.trackId = trackId;
+                if (inRange) { r.startTick = state.range.start; r.endTick = state.range.end; }
+                else if (seg >= 0) { r.startTick = map.samplesToTicks (comp[(size_t) seg].start); r.endTick = map.samplesToTicks (comp[(size_t) seg].end()); }
+                if (state.onRender) state.onRender (r, id == 6);
+                break;
+            }
             default: break;
         }
         state.changed();

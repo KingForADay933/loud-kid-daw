@@ -16,6 +16,8 @@
 #include "PitchPanel.h"
 #include "TunedClip.h"
 #include "LibraryScanner.h"
+#include "Renderer.h"
+#include <deque>
 
 namespace campus
 {
@@ -125,6 +127,16 @@ private:
     /** Where the keyboard plays: the armed instrument track, else the grid's track. */
     void updateMidiTarget();
     void stepCompTake (int dir);
+    // Render in place (Spec 21): one render at a time, the rest wait their turn. Each runs its
+    // own engine from the timer, so playback keeps going.
+    void renderSelection (bool consolidate);
+    void requestRender (const render::Request&, bool consolidate);
+    void queueRender (const render::Request&, render::Scope);
+    void pumpRender();
+    void finishRender();
+    void cancelRender (const juce::String& trackId);
+    std::unique_ptr<Renderer> renderer;
+    std::deque<render::Plan> renderQueue;
     // Capture (Spec 19)
     void captureNow();
     void updateCapture();

@@ -510,6 +510,147 @@ juce::String SongEditor::duplicateTrack (const juce::String& trackId)
     return newId;
 }
 
+// ---- Render in place (Spec 21) ----------------------------------------------------------------
+
+juce::String SongEditor::addRenderTrack (const RenderTrackOptions& o)
+{
+    if (! canEdit()) return {};
+    auto s = song();
+    auto source = s.findTrack (o.sourceTrackId);
+    if (! source.isValid() || source.isBus()) return {};
+
+    ScopedCommand cmd (doc, "Render in place");
+    auto* um = cmd.um();
+
+    // The new track starts as a copy of the source's strip (fader, pan, sends, output, colour),
+    // with new ids for the sends so its send lanes point at its own sends.
+    juce::ValueTree t (NodeType::Track);
+    const auto newId = Ids::make (IdPrefix::track);
+    t.setProperty (P::id, newId, nullptr)
+     .setProperty (P::type, toString (TrackType::audio), nullptr)
+     .setProperty (P::name, o.name.isNotEmpty() ? o.name : source.getName() + " render", nullptr)
+     .setProperty (P::color, source.getColour(), nullptr)
+     .setProperty (P::group, source.state[P::group], nullptr)
+     .setProperty (P::input, "", nullptr)
+     .setProperty (P::output, source.getOutput(), nullptr)
+     .setProperty (P::armed, false, nullptr)
+     .setProperty (P::monitor, "auto", nullptr)
+     .setProperty (P::mute, false, nullptr)
+     .setProperty (P::solo, false, nullptr);
+    {
+        juce::ValueTree lanes (P::lanes), lane (NodeType::Lane);
+        lane.setProperty (P::id, Ids::make (IdPrefix::lane), nullptr);
+        lane.appendChild (juce::ValueTree (P::clips), nullptr);
+        lanes.appendChild (lane, nullptr);
+        t.appendChild (lanes, nullptr);
+    }
+
+    std::map<juce::String, juce::String> ids;
+    auto strip = copyWithNewIds (source.getStrip().state, &ids);
+    if (! o.copyInserts)
+        if (auto ins = strip.getChildWithName (P::inserts); ins.isValid()) ins.removeAllChildren (nullptr);
+    t.appendChild (strip, nullptr);
+
+    // Automation of the strip controls always comes along (the render never has it); the
+    // inserts' lanes only with the inserts.
+    juce::ValueTree lanesOut (P::automation);
+    for (auto& lane : source.getAutomation())
+    {
+        auto param = lane.getParam();
+        const bool strip = lane.getInsertId().isEmpty();
+        if (! strip && ! o.copyInserts) continue;
+        auto copy = copyWithNewIds (lane.state);
+        if (param.startsWith (autom::ParamId::sendPrefix))
+        {
+            auto it = ids.find (param.fromFirstOccurrenceOf (autom::ParamId::sendPrefix, false, false));
+            if (it == ids.end()) continue;
+            copy.setProperty (P::param, autom::ParamId::sendPrefix + it->second, nullptr);
+        }
+        if (! strip)
+        {
+            auto it = ids.find (lane.getInsertId());
+            if (it == ids.end()) continue;
+            copy.setProperty (P::insert, it->second, nullptr);
+        }
+        lanesOut.appendChild (copy, nullptr);
+    }
+    if (lanesOut.getNumChildren() > 0) t.appendChild (lanesOut, nullptr);
+
+    // What it silences on the source, for Unrender.
+    auto* from = new juce::DynamicObject();
+    from->setProperty ("track", source.getId());
+    juce::Array<juce::var> clips;
+    for (auto& id : o.muteClips)
+        if (auto c = s.findById (id); c.hasType (NodeType::Clip) && ! (bool) c[P::muted])
+        {
+            clips.add (id);
+            c.setProperty (P::muted, true, um);
+        }
+    from->setProperty ("clips", clips);
+    from->setProperty ("trackMuted", o.muteTrack && ! source.isMuted());
+    if (o.muteTrack && ! source.isMuted())
+        source.state.setProperty (P::mute, true, um);
+    if (source.getType() == TrackType::vocal && o.compTo > o.compFrom)
+    {
+        juce::Array<juce::var> segs;
+        for (auto& seg : source.getComp())
+        {
+            const auto a = juce::jmax (seg.start, o.compFrom), b = juce::jmin (seg.end(), o.compTo);
+            if (b <= a || seg.take.isEmpty()) continue;
+            segs.add (juce::Array<juce::var> { a, b - a, seg.take, seg.fade });
+        }
+        from->setProperty ("range", juce::Array<juce::var> { o.compFrom, o.compTo });
+        from->setProperty ("comp", segs);
+        writeComp (source.state, Comp::assign (source.getComp(), o.compFrom, o.compTo - o.compFrom, {}), um);
+    }
+    t.setProperty (P::renderedFrom, juce::var (from), nullptr);
+
+    auto tracks = list (doc.getTree(), P::tracks, um);
+    tracks.addChild (t, tracks.indexOf (source.state) + 1, um);
+    return newId;
+}
+
+juce::Result SongEditor::unrender (const juce::String& renderTrackId)
+{
+    if (! canEdit()) return juce::Result::fail ("This song is read-only.");
+    auto s = song();
+    auto track = s.findTrack (renderTrackId);
+    if (! track.isRender()) return juce::Result::fail ("This track is not a render.");
+    const auto from = track.getRenderedFrom();
+
+    ScopedCommand cmd (doc, "Unrender");
+    auto* um = cmd.um();
+    auto source = s.findTrack (from["track"].toString());
+    if (auto* clips = from["clips"].getArray())
+        for (auto& id : *clips)
+            if (auto c = s.findById (id.toString()); c.hasType (NodeType::Clip))
+                c.setProperty (P::muted, false, um);
+    if (source.isValid())
+    {
+        if ((bool) from["trackMuted"])
+            source.state.setProperty (P::mute, false, um);
+        auto* range = from["range"].getArray();
+        if (source.getType() == TrackType::vocal && range != nullptr && range->size() == 2)
+        {
+            // The comp segments it silenced come back over that range (the takes they name may
+            // have been deleted since; those stay silent).
+            auto comp = source.getComp();
+            auto takes = source.state.getChildWithName (P::takes);
+            if (auto* segs = from["comp"].getArray())
+                for (auto& sv : *segs)
+                    if (auto* a = sv.getArray(); a != nullptr && a->size() >= 3)
+                    {
+                        const auto take = (*a)[2].toString();
+                        if (! takes.getChildWithProperty (P::id, take).isValid()) continue;
+                        comp = Comp::assign (comp, (juce::int64) (*a)[0], (juce::int64) (*a)[1], take);
+                    }
+            writeComp (source.state, Comp::normalise (comp), um);
+        }
+    }
+    if (auto r = deleteTrack (renderTrackId); r.failed()) return r;
+    return juce::Result::ok();
+}
+
 void SongEditor::renameTrack (const juce::String& id, const juce::String& name)
 {
     auto t = song().findTrack (id);
@@ -1697,6 +1838,32 @@ void SongEditor::deleteClip (const juce::String& clipId)
     if (! canEdit() || ! clip.hasType (NodeType::Clip)) return;
     ScopedCommand cmd (doc, "Delete clip");
     clip.getParent().removeChild (clip, cmd.um());
+}
+
+juce::Result SongEditor::replaceClipAudio (const juce::String& clipId, const juce::String& audioId, juce::int64 length)
+{
+    auto s = song();
+    auto clip = s.findById (clipId);
+    if (! canEdit()) return juce::Result::fail ("This song is read-only.");
+    if (! clip.hasType (NodeType::Clip) || Clip (clip).getKind() != ClipKind::audio) return juce::Result::fail ("The clip is gone.");
+    if (! s.findAudioFile (audioId).isValid() || length <= 0) return juce::Result::fail ("No rendered audio.");
+    ScopedCommand cmd (doc, "Render in place");
+    auto* um = cmd.um();
+    clip.setProperty (P::source, audioId, um)
+        .setProperty (P::offset, (juce::int64) 0, um)
+        .setProperty (P::length, length, um)
+        .setProperty (P::gain, 0.0, um);
+    for (auto* p : { &P::gainLine, &P::pitch, &P::cutTail })
+        if (clip.hasProperty (*p)) clip.removeProperty (*p, um);
+    if (auto fx = clip.getChildWithName (P::clipFx); fx.isValid()) clip.removeChild (fx, um);
+    for (auto* type : { &NodeType::FadeIn, &NodeType::FadeOut })
+    {
+        auto f = clip.getChildWithName (*type);
+        auto fresh = makeFade (*type);
+        if (f.isValid()) f.copyPropertiesFrom (fresh, um);
+        else clip.appendChild (fresh, um);
+    }
+    return juce::Result::ok();
 }
 
 // ---- Audio pool, takes and comps -------------------------------------------------------------

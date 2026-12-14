@@ -35,6 +35,8 @@ enum class Command
     capture, toggleCaptureBuffer,
     // sound browser (Spec 20)
     findSound, soundAlikeNext, soundAlikePrevious,
+    // render in place (Spec 21)
+    renderInPlace, consolidate,
 };
 
 struct KeyBinding

@@ -29,6 +29,7 @@
 #include "EngineTransport.h"
 #include "ExportPanel.h"
 #include "Exporter.h"
+#include "Renderer.h"
 #include "MainComponent.h"
 #include "ClipFxStrip.h"
 #include "TunedClip.h"
@@ -709,6 +710,45 @@ private:
                     main.settlePitchAnalyses();
                 }
             }
+        }
+        else if (scene == 25)
+        {
+            // 25 (Spec 21): the Kit's first four bars rendered in place With inserts, for real
+            // (the built-in instruments, offline), to "Kit render" right under it; the rendered
+            // pattern clips greyed on the Kit. Hook Vox is rendering, its bar and Cancel showing.
+            auto& doc = s.getDocument();
+            kit::fillEmptyKits (doc);
+            auto song = doc.getSong();
+            auto kitTrack = song.getTracks().front();
+            render::Request req;
+            req.trackId = kitTrack.getId();
+            for (auto& lane : kitTrack.getLanes())
+                for (auto& c : lane.getClips())
+                    if (c.getKind() == ClipKind::pattern && c.getStart() < bar * 4) req.clipIds.add (c.getId());
+            std::vector<render::Plan> plans;
+            if (render::plan (song, req, render::Scope::withInserts, plans).wasOk() && ! plans.empty() && main.getSession().getFolder() != nullptr)
+            {
+                Renderer::Job job;
+                job.doc = &doc;
+                job.songFolder = main.getSession().getFolder()->getFolder();
+                job.factory = makeBuiltinFactory();
+                job.plan = plans.front();
+                Renderer r (job);
+                if (r.begin().wasOk())
+                {
+                    while (r.renderSome (50)) {}
+                    juce::String newTrack;
+                    if (r.getResult().wasOk() && render::apply (doc, plans.front(), r.getRendered(), &newTrack).wasOk())
+                        s.selectedTracks = { newTrack };
+                }
+            }
+            for (auto& t : doc.getSong().getTracks())
+                if (t.getName() == "Hook Vox") s.rendering[t.getId()] = 0.62;
+            s.foldedTakes.clear();
+            for (auto& r : s.layoutRows()) { s.trackHeights[r.track.getId()] = 62; s.foldedTakes.insert (r.track.getId()); }
+            main.getBottomPanel().setPanelHeight (BottomPanel::minHeight);
+            s.transientMessage = "Rendered 4 pattern clips on Kit to a new track (Kit R1.wav). Right-click its name for Unrender.";
+            main.resized();
         }
         else if (scene == 23 || scene == 24)
         {

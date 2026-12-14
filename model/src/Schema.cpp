@@ -83,6 +83,9 @@ std::map<juce::String, std::vector<Field>> buildTable()
         { P::clipFx, K::list, N::FxRange }, // format 5 (Spec 17): Vocal tracks, FX on comp ranges
         { P::automation, K::list, N::AutoLane }, // format 6 (Spec 18)
         { P::strip, K::child, N::Strip },
+        // Spec 21: optional, on a track made by Render in place. Older format-7 readers keep it
+        // as an unknown key, so it needs no new format version.
+        { P::renderedFrom, K::object },
     };
     // An automation lane (Spec 18): which parameter (a strip control, or an insert's parameter
     // with the insert's id), its write mode, its points [tick, value(, curve(, shape))] and its

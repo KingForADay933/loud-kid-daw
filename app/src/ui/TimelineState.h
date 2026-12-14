@@ -5,6 +5,7 @@
 #pragma once
 #include "AutomationWriter.h"
 #include "MixerAudio.h"
+#include "RenderLogic.h"
 #include "TimelineEdits.h"
 #include "Tools.h"
 #include "Transport.h"
@@ -174,6 +175,18 @@ public:
     /** Shows a control's lane (making it if needed) and scrolls to it (Ctrl+Alt+A, "Show automation"). */
     juce::String showAutomationFor (const ParamRef&);
     std::function<void (const juce::String& laneId)> onRevealLane;
+
+    // ---- Render in place (Spec 21) ------------------------------------------------------------
+    /** Tracks rendering now (or waiting their turn) -> progress 0 to 1, shown as a bar with
+        Cancel on the track's header. */
+    std::map<juce::String, double> rendering;
+    /** Render in place (consolidate false) or Consolidate on what the user picked; the window
+        asks "How much of the track" and runs it. */
+    std::function<void (const render::Request&, bool consolidate)> onRender;
+    std::function<void (const juce::String& trackId)> onCancelRender;
+    /** What Ctrl+Alt+B works on: the selected clips (on the first selected clip's track), else
+        the range (its first track), else the first selected track. Empty trackId = nothing. */
+    render::Request renderRequest() const;
 
     // ---- Help strip ---------------------------------------------------------------------
     bool helpStripOn = true;

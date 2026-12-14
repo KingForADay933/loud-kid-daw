@@ -93,6 +93,8 @@ public:
 
     /** "<Track> C<n>.wav" in Audio/: a captured take (Spec 19), the first free number. */
     juce::File newCaptureFile (const juce::String& trackName) const;
+    /** "<Track> R<n>.wav" in Audio/: a render in place or consolidate (Spec 21), the first free number. */
+    juce::File newRenderFile (const juce::String& trackName) const;
     /** A name with the characters Windows forbids in file names replaced. */
     static juce::String safeFileName (const juce::String&);
 

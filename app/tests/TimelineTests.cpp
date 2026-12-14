@@ -544,6 +544,7 @@ void testTransport()
 void runExportTests (int& checks, int& failures);
 void runAutomationTests (int& checks, int& failures); // AutomationTests.cpp (Spec 18)
 void runImportTests (int& checks, int& failures); // ImportTests.cpp (Spec 2 import)
+void runRenderTests (int& checks, int& failures); // RenderTests.cpp (Spec 21)
 
 int main()
 {
@@ -564,6 +565,7 @@ int main()
     runVocalTests (checks, failures);
     runImportTests (checks, failures);
     runAutomationTests (checks, failures);
+    runRenderTests (checks, failures);
     std::printf ("\n%d checks, %d failed\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }
