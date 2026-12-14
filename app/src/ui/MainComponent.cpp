@@ -150,6 +150,8 @@ MainComponent::MainComponent (std::unique_ptr<Transport> t)
     topBar.onAddVocalBooth = [this] { showBoothPanel(); };
     topBar.onCommand = [this] (Command c) { perform (c); };
     state.onAddVocalBooth = [this] { showBoothPanel(); };
+    state.onRender = [this] (const render::Request& r, bool consolidate) { requestRender (r, consolidate); };
+    state.onCancelRender = [this] (const juce::String& trackId) { cancelRender (trackId); };
     addChildComponent (booth);
     booth.onClose = [this] (const juce::String& id)
     {
@@ -228,6 +230,11 @@ void MainComponent::openPitchForScene (const juce::String& trackId)
 
 void MainComponent::songReplaced()
 {
+    // A render of the old song has nowhere to go (Spec 21).
+    if (renderer != nullptr) renderer->cancel();
+    renderer.reset();
+    renderQueue.clear();
+    state.rendering.clear();
     auto& doc = session.getDocument();
     doc.onStructureChanged = [this] { refresher.triggerAsyncUpdate(); };
     doc.onParameterChanged = [this] (const juce::ValueTree&, const juce::Identifier&) { refresher.triggerAsyncUpdate(); };
@@ -601,6 +608,156 @@ void MainComponent::updateCapture()
     }
 }
 
+// ---- Render in place (Spec 21) ------------------------------------------------------------------
+
+void MainComponent::renderSelection (bool consolidate)
+{
+    const auto r = state.renderRequest();
+    if (r.trackId.isEmpty())
+    {
+        state.transientMessage = consolidate ? "Select audio clips or a range to consolidate."
+                                             : "Select clips, a range or a track header to render in place.";
+        messageShownAt = 0;
+        state.changed();
+        return;
+    }
+    requestRender (r, consolidate);
+}
+
+void MainComponent::requestRender (const render::Request& req, bool consolidate)
+{
+    auto& doc = session.getDocument();
+    auto say = [&] (const juce::String& s) { state.transientMessage = s; messageShownAt = 0; state.changed(); };
+    if (renderFactory == nullptr) { say ("Render in place needs the audio engine, which is off in this window."); return; }
+    if (session.getFolder() == nullptr) { say ("Save the song first: renders are written to its Audio folder."); return; }
+    if (doc.isReadOnly()) { say ("This song is read-only."); return; }
+    auto r = req;
+    r.consolidate = consolidate;
+    if (consolidate)
+    {
+        queueRender (r, render::Scope::clipOnly);
+        return;
+    }
+    std::vector<render::Plan> plans;
+    const auto scope = render::defaultScope (doc.getSong(), r);
+    if (auto res = render::plan (doc.getSong(), r, scope, plans); res.failed()) { say (res.getErrorMessage()); return; }
+
+    // The panel's one question (Spec 21): How much of the track. The default is ticked.
+    juce::PopupMenu m;
+    m.addSectionHeader ("Render in place: " + plans.front().describe);
+    m.addSectionHeader ("How much of the track?");
+    m.addItem (1, "Clip only: everything on the clip, the track's effects stay live", true, scope == render::Scope::clipOnly);
+    m.addItem (2, "With inserts: the track's effects too, before the fader", true, scope == render::Scope::withInserts);
+    auto sp = juce::Component::SafePointer<MainComponent> (this);
+    m.showMenuAsync (juce::PopupMenu::Options(), [sp, r] (int choice)
+    {
+        if (sp == nullptr || choice == 0) return;
+        sp->queueRender (r, choice == 1 ? render::Scope::clipOnly : render::Scope::withInserts);
+    });
+}
+
+void MainComponent::queueRender (const render::Request& r, render::Scope scope)
+{
+    auto& doc = session.getDocument();
+    std::vector<render::Plan> plans;
+    if (auto res = render::plan (doc.getSong(), r, scope, plans); res.failed())
+    {
+        state.transientMessage = res.getErrorMessage();
+        messageShownAt = 0;
+        state.changed();
+        return;
+    }
+    for (auto& p : plans)
+    {
+        renderQueue.push_back (p);
+        state.rendering[p.trackId] = 0.0;
+    }
+    state.changed();
+}
+
+void MainComponent::pumpRender()
+{
+    if (renderer == nullptr)
+    {
+        if (renderQueue.empty()) return;
+        auto plan = renderQueue.front();
+        renderQueue.pop_front();
+        // As export does: tuned clips render tuned, and each VST3 loads with what is heard now.
+        analyses.waitUntilIdle (120000);
+        mixer.capturePluginStates();
+        Renderer::Job job;
+        job.doc = &session.getDocument();
+        job.songFolder = session.getFolder()->getFolder();
+        job.factory = renderFactory;
+        job.clipProcessor = tunedClips.source();
+        job.plan = plan;
+        renderer = std::make_unique<Renderer> (job);
+        if (auto r = renderer->begin(); r.failed())
+        {
+            renderer.reset();
+            state.rendering.erase (plan.trackId);
+            state.transientMessage = r.getErrorMessage();
+            messageShownAt = 0;
+            state.changed();
+            return;
+        }
+    }
+    // About a fifth of the message thread, so the window stays smooth while it renders.
+    const bool more = renderer->renderSome (8);
+    state.rendering[renderer->getPlan().trackId] = renderer->getProgress();
+    timeline.getHeaders().repaint();
+    if (! more) finishRender();
+}
+
+void MainComponent::finishRender()
+{
+    auto done = std::move (renderer);
+    const auto plan = done->getPlan();
+    bool stillQueued = false;
+    for (auto& p : renderQueue) stillQueued = stillQueued || p.trackId == plan.trackId;
+    if (! stillQueued) state.rendering.erase (plan.trackId);
+    auto say = [&] (const juce::String& s) { state.transientMessage = s; messageShownAt = 0; state.changed(); };
+    if (done->getResult().failed())
+    {
+        if (done->getResult().getErrorMessage() != "Render cancelled.") say (done->getResult().getErrorMessage());
+        return;
+    }
+    auto& doc = session.getDocument();
+    juce::String newTrack, newTake;
+    if (auto r = render::apply (doc, plan, done->getRendered(), &newTrack, &newTake); r.failed())
+    {
+        // The file stays in Audio/ (Clean up unused audio removes it), nothing in the song changed.
+        say (r.getErrorMessage());
+        return;
+    }
+    const auto file = done->getRendered().file.file.fromLastOccurrenceOf ("/", false, false);
+    if (newTrack.isNotEmpty())
+    {
+        if (plan.wholeTrack) state.trackHeights[plan.trackId] = TimelineState::minTrackHeight;   // muted and folded
+        state.selectedTracks = { newTrack };
+        say ("Rendered " + plan.describe + " to a new track (" + file + "). Right-click its name for Unrender.");
+    }
+    else if (newTake.isNotEmpty())
+        say ((plan.consolidate ? "Consolidated " : "Rendered ") + plan.describe + " to a new take, swiped into the comp. The old takes are all still there.");
+    else
+        say ((plan.consolidate ? "Consolidated " : "Rendered ") + plan.describe + " (" + file + "). Undo puts the original back.");
+}
+
+void MainComponent::cancelRender (const juce::String& trackId)
+{
+    for (auto it = renderQueue.begin(); it != renderQueue.end();)
+        it = it->trackId == trackId ? renderQueue.erase (it) : it + 1;
+    if (renderer != nullptr && renderer->getPlan().trackId == trackId)
+    {
+        renderer->cancel();
+        renderer.reset();
+    }
+    state.rendering.erase (trackId);
+    state.transientMessage = "Render cancelled.";
+    messageShownAt = 0;
+    state.changed();
+}
+
 void MainComponent::captureNow()
 {
     auto& doc = session.getDocument();
@@ -774,6 +931,7 @@ juce::String MainComponent::helpText() const
 
 void MainComponent::timerCallback()
 {
+    pumpRender();
     updateMidiTarget();
     updateCapture();
     midiTick();
@@ -1238,6 +1396,8 @@ void MainComponent::perform (Command c)
             break;
         }
         case Command::capture: captureNow(); break;
+        case Command::renderInPlace: renderSelection (false); break;
+        case Command::consolidate: renderSelection (true); break;
         case Command::findSound:
             if (! browserOpen) { browserOpen = true; resized(); }
             browser.focusSearch();
@@ -1488,6 +1648,8 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
             item (Command::muteClips, hasClips); item (Command::nudgeLeft, hasClips); item (Command::nudgeRight, hasClips);
             item (Command::clipGainUp, hasClips || hasRange); item (Command::clipGainDown, hasClips || hasRange); m.addSeparator();
             item (Command::insertTime); item (Command::deleteTime, hasRange); m.addSeparator();
+            item (Command::renderInPlace, hasClips || hasRange || ! state.selectedTracks.isEmpty());
+            item (Command::consolidate, hasClips || hasRange); m.addSeparator();
             item (Command::addMarker); item (Command::loopSelection, hasClips || hasRange); item (Command::selectAll); m.addSeparator();
             item (Command::toggleAutomationFollowsEdits, true, doc.getSong().automationFollowsEdits());
             item (Command::keepLastMove); item (Command::showAutomationLane);

@@ -165,7 +165,7 @@ void Exporter::finish()
         return;
     }
     finished = true;
-    measure();
+    if (job.measure) measure();
 }
 
 void Exporter::measure()

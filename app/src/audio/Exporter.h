@@ -33,6 +33,8 @@ public:
         juce::File target;              // the .wav to write (an existing file is replaced)
         /** Inline tuning (Spec 14): the same source the playing engine uses, so export matches playback. */
         decltype (engine::SnapshotOptions::clipProcessor) clipProcessor;
+        /** The loudness report when it finishes (Spec 12). Render in place has no use for it. */
+        bool measure = true;
     };
 
     explicit Exporter (Job);

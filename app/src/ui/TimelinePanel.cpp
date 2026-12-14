@@ -643,6 +643,24 @@ void TrackHeaders::paint (juce::Graphics& g)
         if (r.height != r.mainHeight) g.fillRect (0, y + r.height - 1, getWidth(), 1);
     }
 
+    // Render in place (Spec 21): a progress bar with Cancel on each track that is rendering.
+    for (auto& r : state.layoutRows())
+    {
+        auto it = state.rendering.find (r.track.getId());
+        if (r.isGroup || it == state.rendering.end()) continue;
+        const auto area = renderBarFor (r, r.y - state.verticalScroll);
+        g.setColour (Pal::surface().withAlpha (0.92f));
+        g.fillRoundedRectangle (area.toFloat(), 4.0f);
+        auto bar = area.reduced (4, 0).withTrimmedRight (54).withSizeKeepingCentre (area.getWidth() - 62, 6);
+        g.setColour (Pal::raised());
+        g.fillRoundedRectangle (bar.toFloat(), 3.0f);
+        g.setColour (Pal::yellow());
+        g.fillRoundedRectangle (bar.toFloat().withWidth ((float) bar.getWidth() * (float) juce::jlimit (0.0, 1.0, it->second)), 3.0f);
+        g.setColour (Pal::text());
+        g.setFont (lkc::Fonts::body (11.0f, true));
+        g.drawText ("Cancel", area.withTrimmedLeft (area.getWidth() - 54), juce::Justification::centred);
+    }
+
     auto add = addButtonArea();
     g.setColour (Pal::raised());
     g.fillRoundedRectangle (add.toFloat(), 7.0f);
@@ -654,6 +672,11 @@ void TrackHeaders::paint (juce::Graphics& g)
 
     g.setColour (Pal::outline());
     g.fillRect (getWidth() - 1, 0, 1, getHeight());
+}
+
+juce::Rectangle<int> TrackHeaders::renderBarFor (const TimelineRow& r, int y) const
+{
+    return { 8, y + r.mainHeight - 20, getWidth() - 16, 16 };
 }
 
 void TrackHeaders::mouseMove (const juce::MouseEvent& e)
@@ -686,6 +709,11 @@ void TrackHeaders::mouseDown (const juce::MouseEvent& e)
             return;
         }
         if (e.y < y || e.y >= y + r.height) continue;
+        if (! r.isGroup && state.rendering.count (r.track.getId()) > 0 && renderBarFor (r, y).contains (e.getPosition()))
+        {
+            if (e.x >= renderBarFor (r, y).getRight() - 54 && state.onCancelRender) state.onCancelRender (r.track.getId());
+            return;
+        }
         if (auto* lane = r.takeLaneAt (e.y + state.verticalScroll))
             if (takeLaneMouseDown (e, r, *lane)) return;
         if (auto* lane = r.autoLaneAt (e.y + state.verticalScroll))
@@ -762,9 +790,40 @@ void TrackHeaders::mouseDown (const juce::MouseEvent& e)
             m.addItem (2, "Duplicate track");
             m.addItem (3, "Delete track");
             if (r.isGroup) m.addItem (4, "Ungroup");
+            if (! r.isGroup && ! r.isBusRow)
+            {
+                // Spec 21
+                m.addSeparator();
+                juce::PopupMenu::Item ri ("Render in place...");
+                ri.itemID = 5;
+                ri.shortcutKeyDescription = "Ctrl+Alt+B";
+                m.addItem (ri);
+                if (r.track.isRender())
+                {
+                    const auto source = state.getDocument().getSong().findTrack (r.track.getRenderedFrom()["track"].toString());
+                    m.addItem (6, source.isValid() ? "Unrender (back to " + source.getName() + ")" : juce::String ("Unrender"));
+                }
+            }
             m.showMenuAsync (juce::PopupMenu::Options(), [this, id, y, row = r] (int choice)
             {
                 SongEditor ed (state.getDocument());
+                if (choice == 5 && state.onRender)
+                {
+                    render::Request req;
+                    req.trackId = id;
+                    if (! state.range.isEmpty() && state.range.trackIds.contains (id)) { req.startTick = state.range.start; req.endTick = state.range.end; }
+                    state.onRender (req, false);
+                }
+                if (choice == 6)
+                {
+                    const auto source = row.track.getRenderedFrom()["track"].toString();
+                    if (auto res = ed.unrender (id); res.failed()) state.transientMessage = res.getErrorMessage();
+                    else
+                    {
+                        state.selectedTracks = { source };
+                        state.trackHeights.erase (source);
+                    }
+                }
                 if (choice == 1) renameTrack (row, y);
                 if (choice == 2) ed.duplicateTrack (id);
                 if (choice == 3) { ed.deleteTrack (id); state.selectedTracks.removeString (id); }

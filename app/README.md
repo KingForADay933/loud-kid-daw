@@ -73,7 +73,7 @@ Not yet (each waits on another piece): the step grid and piano roll in the botto
 - `src/export/ExportLogic` (headless: settings, names, ranges, tail, TPDF dither, loudness range,
   report) and `src/audio/Exporter` (offline render through a fresh engine, pre-roll, latency trim).
 - UI: `PluginPicker` (slot menus and search), `PluginsWindow` (Options > Plug-ins),
-  `ExportPanel` (File > Export, Ctrl+Alt+B).
+  `ExportPanel` (File > Export, Ctrl+Alt+Shift+B).
 - `Campus --export out.wav [--mix] [--bits N] [song]` and `Campus --scan-plugins`.
 - Tests: `CampusPluginTests` (preset `plugin-tests`) builds two tiny VST3s (`tests/plugins`) and
   runs them through CampusScan, the engine, save/reopen and the exporter.

@@ -65,6 +65,24 @@ struct BoothOptions
     juce::String colour;             // empty = the next track colour
 };
 
+/** A track made by Render in place (Spec 21): what it copies from its source and what it
+    silences there, so Unrender can put it all back. */
+struct RenderTrackOptions
+{
+    juce::String sourceTrackId;
+    juce::String name;                 // empty = "<Source> render"
+    /** Clip only renders of pattern clips: the new track gets copies of the source's inserts
+        and their automation, so it sounds as the source did. */
+    bool copyInserts = false;
+    /** Source clips muted (greyed); Unrender unmutes them. */
+    juce::StringArray muteClips;
+    /** The whole source track muted (and folded, by the window); Unrender unmutes it. */
+    bool muteTrack = false;
+    /** A Vocal source rendered over a range: its comp goes silent over [compFrom, compTo) and
+        Unrender puts the segments back. Samples; empty = leave the comp alone. */
+    juce::int64 compFrom = 0, compTo = 0;
+};
+
 class SongEditor
 {
 public:
@@ -92,6 +110,14 @@ public:
     /** Copy with new ids for it and everything in it. Its patterns are copied too, since a pattern
         belongs to one track; audio-pool references stay shared. */
     juce::String duplicateTrack (const juce::String& trackId);
+    /** Render in place (Spec 21): a new Audio track right under the source, with its colour,
+        output, fader, pan, sends and their automation (a render never includes those, so the
+        result sits in the mix at the same level). Silences the source as the options say.
+        Returns the new track's id; it has one empty lane for the rendered clips. */
+    juce::String addRenderTrack (const RenderTrackOptions&);
+    /** "Unrender" on a render's track: deletes it and un-silences its source (clips, track or
+        comp range), as one undo step. */
+    juce::Result unrender (const juce::String& renderTrackId);
     void renameTrack (const juce::String& trackId, const juce::String& name);
     void setTrackColour (const juce::String& trackId, const juce::String& colour);
     void setMute (const juce::String& trackId, bool);
@@ -275,6 +301,10 @@ public:
     /** Every clip FX off the clip. */
     void removeClipFx (const juce::String& clipId);
     void deleteClip (const juce::String& clipId);
+    /** Render in place and Consolidate (Spec 21): the clip now plays this rendered file from its
+        start, at `length` samples, with everything the file already holds taken off the clip
+        (gain, gain line, fades, pitch edits, clip FX). Same id, place and lock mode. */
+    juce::Result replaceClipAudio (const juce::String& clipId, const juce::String& audioId, juce::int64 length);
 
     // ---- Audio pool, takes and comps ----------------------------------------------------
     juce::String addAudioFile (const RecordedFile&);

@@ -63,6 +63,8 @@ private:
     void renameTake (const juce::String& trackId, const juce::String& takeId, int y);
     void showTakeMenu (const juce::String& trackId, const juce::String& takeId, int y);
     juce::Rectangle<int> addButtonArea() const;
+    /** Spec 21: the progress bar and Cancel over a rendering track's header. */
+    juce::Rectangle<int> renderBarFor (const TimelineRow&, int y) const;
     void renameTrack (const TimelineRow&, int y);
     /** An automation lane's header (Spec 18): parameter picker, mode chip, value, remove. */
     struct AutoParts { juce::Rectangle<int> name, mode, value, remove; };

@@ -306,6 +306,11 @@ struct Track : Node
     std::vector<AutoLane> getAutomation() const;
     AutoLane findAutoLane (const juce::String& param, const juce::String& insertId = {}) const;
     bool isBus() const { auto t = getType(); return t == TrackType::bus || t == TrackType::group || t == TrackType::master; }
+    /** Spec 21: a track made by Render in place remembers its source here, for Unrender:
+        { track, clips: [muted source clip ids], trackMuted, range: [start, end], comp: [[start,
+        length, take(, fade)]...] } (samples). Void on every other track. */
+    juce::var getRenderedFrom() const { return state[P::renderedFrom]; }
+    bool isRender() const { return getRenderedFrom().isObject(); }
 };
 
 struct Song : Node

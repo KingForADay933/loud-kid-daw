@@ -144,6 +144,34 @@ juce::String TimelineState::focusTrack() const
     return {};
 }
 
+render::Request TimelineState::renderRequest() const
+{
+    render::Request r;
+    auto s = doc->getSong();
+    auto trackOf = [] (juce::ValueTree n) { while (n.isValid() && ! n.hasType (NodeType::Track)) n = n.getParent(); return n; };
+    if (! selectedClips.empty())
+    {
+        // Clips in screen order are not needed: the planner sorts them by time.
+        for (auto& id : selectedClipArray())
+        {
+            auto t = trackOf (s.findById (id));
+            if (! t.isValid()) continue;
+            if (r.trackId.isEmpty()) r.trackId = t[P::id].toString();
+            if (t[P::id].toString() == r.trackId) r.clipIds.add (id);
+        }
+        if (r.trackId.isNotEmpty()) return r;
+    }
+    if (! range.isEmpty())
+    {
+        r.trackId = range.trackIds[0];
+        r.startTick = range.start;
+        r.endTick = range.end;
+        return r;
+    }
+    if (! selectedTracks.isEmpty()) r.trackId = selectedTracks[0];
+    return r;
+}
+
 juce::String TimelineState::sourceForTrack (const Track& t) const
 {
     auto s = doc->getSong();

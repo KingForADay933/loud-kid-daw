@@ -7,6 +7,7 @@
 #include "Exporter.h"
 #include "NewSong.h"
 #include "PluginCatalog.h"
+#include "Renderer.h"
 #include "SongFolder.h"
 #include "Vst3Insert.h"
 #include <cstdio>
@@ -531,6 +532,133 @@ void testExport (Loaded& L)
     expect (none.result.failed() && none.result.getErrorMessage().contains ("empty"), "an empty song says so");
 }
 
+// ---- Render in place (Spec 21) ------------------------------------------------------------------
+
+struct RenderRun
+{
+    juce::Result result = juce::Result::ok();
+    render::Rendered rendered;
+    float gain = 1.0f;
+    juce::AudioBuffer<float> audio;
+};
+
+RenderRun runRender (SongRig& rig, Loaded& L, const render::Plan& plan, bool cancelHalfway = false)
+{
+    RenderRun out;
+    Renderer::Job job;
+    job.doc = rig.doc.get();
+    job.songFolder = rig.songDir;
+    job.factory = withVst3 ({}, L.catalog, L.format);
+    job.plan = plan;
+    Renderer r (job);
+    out.result = r.begin();
+    if (out.result.failed()) return out;
+    if (cancelHalfway)
+    {
+        r.renderSome (1);
+        r.cancel();
+    }
+    while (r.renderSome (20)) {}
+    out.result = r.getResult();
+    out.rendered = r.getRendered();
+    out.gain = r.getAppliedGain();
+    if (out.result.wasOk())
+    {
+        juce::WavAudioFormat wav;
+        auto file = rig.songDir.getChildFile (out.rendered.file.file);
+        std::unique_ptr<juce::AudioFormatReader> rd (wav.createReaderFor (file.createInputStream().release(), true));
+        if (rd != nullptr)
+        {
+            out.audio.setSize ((int) rd->numChannels, (int) rd->lengthInSamples);
+            rd->read (&out.audio, 0, (int) rd->lengthInSamples, 0, true, true);
+        }
+    }
+    return out;
+}
+
+render::Plan onePlan (SongRig& rig, const render::Request& r, render::Scope scope)
+{
+    std::vector<render::Plan> plans;
+    auto res = render::plan (rig.doc->getSong(), r, scope, plans);
+    expect (res.wasOk() && plans.size() == 1, "planned: " + res.getErrorMessage());
+    return plans.empty() ? render::Plan() : plans.front();
+}
+
+void testRender (Loaded& L)
+{
+    if (! L.ok) return;
+    section ("Render in place: a pattern clip through the real engine (Spec 21)");
+    SongRig rig ("render");
+    rig.addSynth (L.synth);
+    const auto fxId = rig.ed->setInsertPlugin (rig.synthTrack, 0, refOf (L.fx));
+    rig.ed->setVst3State (fxId, L.fxState (-12.0f));
+    rig.ed->setFader (rig.synthTrack, -6.0);
+    rig.ed->setPan (rig.synthTrack, -0.5);
+    const auto clipId = rig.doc->getSong().findTrack (rig.synthTrack).getLanes().front().getClips().front().getId();
+    const auto bar = (int) rig.doc->getSong().getTempoMap().ticksToSamples (3840);
+
+    render::Request req;
+    req.trackId = rig.synthTrack;
+    req.clipIds = { clipId };
+    auto with = runRender (rig, L, onePlan (rig, req, render::Scope::withInserts));
+    auto dry = runRender (rig, L, onePlan (rig, req, render::Scope::clipOnly));
+    expect (with.result.wasOk() && dry.result.wasOk(), "both rendered: " + with.result.getErrorMessage() + dry.result.getErrorMessage());
+    if (with.result.failed() || dry.result.failed()) return;
+    expect (with.rendered.file.file == "Audio/Keys R1.wav" && dry.rendered.file.file == "Audio/Keys R2.wav", "Audio/<Track> R<n>.wav, never replacing ("
+            + with.rendered.file.file + ")");
+    expect (with.rendered.file.channels == 1 && with.audio.getNumChannels() == 1, "the synth plays the same in both sides, so the file is mono");
+    expect (with.rendered.file.length >= bar && with.rendered.file.length < bar + 4800, "one bar, the tail trimmed where it falls below -90 dB ("
+            + juce::String (with.rendered.file.length) + " vs " + juce::String (bar) + ")");
+    expect (with.rendered.file.hash.isNotEmpty(), "hashed like every pool file");
+    const float pw = with.audio.getMagnitude (0, bar / 4, bar / 2), pd = dry.audio.getMagnitude (0, bar / 4, bar / 2);
+    expect (std::abs (pd - 0.25f) < 0.02f, "Clip only: the instrument alone, fader and pan left out (" + juce::String (pd, 3) + ")");
+    expect (std::abs (juce::Decibels::gainToDecibels (pw / pd) + 12.0f) < 0.3f, "With inserts: the effect's -12 dB is in it, the fader's -6 dB is not ("
+            + juce::String (juce::Decibels::gainToDecibels (pw / pd), 2) + " dB)");
+    int firstSound = -1;
+    for (int i = 0; i < with.audio.getNumSamples() && firstSound < 0; ++i) if (std::abs (with.audio.getSample (0, i)) > 1.0e-4f) firstSound = i;
+    expect (firstSound >= 0 && firstSound < 4, "the file starts where the clip starts (" + juce::String (firstSound) + ")");
+
+    juce::String newTrack;
+    auto applied = render::apply (*rig.doc, onePlan (rig, req, render::Scope::withInserts), with.rendered, &newTrack);
+    expect (applied.wasOk() && newTrack.isNotEmpty(), "applied to a new track");
+    auto t = rig.doc->getSong().findTrack (newTrack);
+    expect (std::abs (t.getStrip().getFaderDb() + 6.0) < 1e-9 && std::abs (t.getStrip().getPan() + 0.5) < 1e-9,
+            "the new track has the source's fader and pan, so it sits in the mix at the same level");
+
+    section ("Render in place: a mono audio clip keeps its level (pan law) and bakes its clip gain");
+    auto audioDir = rig.songDir.getChildFile ("Audio");
+    audioDir.createDirectory();
+    auto src = audioDir.getChildFile ("tone.wav");
+    {
+        juce::WavAudioFormat wav;
+        std::unique_ptr<juce::OutputStream> os = std::make_unique<juce::FileOutputStream> (src);
+        auto w = wav.createWriterFor (os, juce::AudioFormatWriterOptions().withSampleRate (48000).withNumChannels (1).withBitsPerSample (24));
+        juce::AudioBuffer<float> tone (1, 48000);
+        for (int i = 0; i < 48000; ++i) tone.setSample (0, i, 0.5f * (float) std::sin (i * 2.0 * juce::MathConstants<double>::pi * 220.0 / 48000.0));
+        w->writeFromAudioSampleBuffer (tone, 0, 48000);
+    }
+    const auto gtr = rig.ed->addTrack (TrackType::audio, "Gtr");
+    const auto a = rig.ed->addAudioFile ({ "Audio/tone.wav", SongFolder::hashFile (src), 1, 48000 });
+    const auto clip = rig.ed->addAudioClip (rig.doc->getSong().findTrack (gtr).getLanes().front().getId(), a, 0, LockMode::time);
+    rig.ed->setClipGain (clip, -6.0206);
+    render::Request ar;
+    ar.trackId = gtr;
+    ar.clipIds = { clip };
+    auto mono = runRender (rig, L, onePlan (rig, ar, render::Scope::clipOnly));
+    expect (mono.result.wasOk() && mono.rendered.file.channels == 1 && mono.rendered.file.length == 48000, "mono in, mono out, the clip's length (no clip FX, no tail)");
+    expect (std::abs (mono.gain - juce::MathConstants<float>::sqrt2) < 1e-6f, "the mono pan law's -3 dB is taken back off");
+    expect (std::abs (mono.audio.getMagnitude (0, 0, 48000) - 0.25f) < 0.005f, "the file is the clip at its clip gain: 0.5 at -6 dB = 0.25 ("
+            + juce::String (mono.audio.getMagnitude (0, 0, 48000), 4) + ")");
+    render::apply (*rig.doc, onePlan (rig, ar, render::Scope::clipOnly), mono.rendered);
+    Clip c (rig.doc->getSong().findById (clip));
+    expect (std::abs (c.getGainDb()) < 1e-9 && rig.doc->getSong().findAudioFile (c.getSource()).getFile() == mono.rendered.file.file, "the clip now plays the render at 0 dB");
+
+    section ("Render in place: Cancel leaves no files");
+    const auto before = audioDir.findChildFiles (juce::File::findFiles, false).size();
+    auto cancelled = runRender (rig, L, onePlan (rig, req, render::Scope::withInserts), true);
+    expect (cancelled.result.failed() && audioDir.findChildFiles (juce::File::findFiles, false).size() == before, "cancelled, nothing left in Audio/");
+}
+
 void testCrashMarker()
 {
     section ("Crash marker: names the plug-in that was running (Spec 11)");
@@ -563,6 +691,7 @@ int main()
         testInsert (L);
         testSong (L);
         testExport (L);
+        testRender (L);
     }
     testCrashMarker();
     std::printf ("\n%d checks, %d failed\n", checks, failures);

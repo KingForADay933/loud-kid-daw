@@ -84,6 +84,8 @@ namespace P
     CAMPUS_P (fader) CAMPUS_P (pan) CAMPUS_P (inserts) CAMPUS_P (sends) CAMPUS_P (slot) CAMPUS_P (bypass)
     CAMPUS_P (stateVersion) CAMPUS_P (params) CAMPUS_P (extra) CAMPUS_P (classId) CAMPUS_P (vendor)
     CAMPUS_P (version) CAMPUS_P (stateFile) CAMPUS_P (level) CAMPUS_P (preFader) CAMPUS_P (sidechainOnly)
+    // render in place (Spec 21): an optional key on a render's track, for Unrender
+    CAMPUS_P (renderedFrom)
 #undef CAMPUS_P
 
     /** Song: the export panel's last settings (Spec 12). "export" is a C++ keyword, hence the name. */

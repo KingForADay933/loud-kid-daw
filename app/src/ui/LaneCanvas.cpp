@@ -1438,6 +1438,24 @@ void LaneCanvas::showClipMenu (const juce::String& clipId)
                    std::abs (c.getGainDb()) >= 0.05 || c.hasGainLine() || state.selectedClips.size() > 1);
         m.addItem (11, "Show clip gain line", true, state.showGainLine);
     }
+    // Spec 21
+    m.addSeparator();
+    {
+        const auto req = state.renderRequest();
+        juce::PopupMenu::Item r ("Render in place...");
+        r.itemID = 40;
+        r.isEnabled = req.trackId.isNotEmpty();
+        r.shortcutKeyDescription = "Ctrl+Alt+B";
+        m.addItem (r);
+        if (audio)
+        {
+            juce::PopupMenu::Item c ("Consolidate");
+            c.itemID = 41;
+            c.isEnabled = render::canConsolidate (state.getDocument().getSong(), req);
+            c.shortcutKeyDescription = "Alt+Shift+3";
+            m.addItem (c);
+        }
+    }
     const auto at = getMouseXYRelative().toFloat();
     m.showMenuAsync (juce::PopupMenu::Options(), [this, clipId, at, muted = c.isMuted()] (int id)
     {
@@ -1463,6 +1481,7 @@ void LaneCanvas::showClipMenu (const juce::String& clipId)
                 break;
             }
             case 11: state.showGainLine = ! state.showGainLine; break;
+            case 40: case 41: if (state.onRender) state.onRender (state.renderRequest(), id == 41); break;
             case 20: case 21: case 22: edits.setFadeCurve (clipId, true, curves[id - 20]); break;
             case 30: case 31: case 32: edits.setFadeCurve (clipId, false, curves[id - 30]); break;
             default: break;
