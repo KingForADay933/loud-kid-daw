@@ -120,7 +120,10 @@ public:
     juce::String addSend (const juce::String& trackId, const juce::String& targetTrackId, bool sidechainOnly);
     void removeSend (const juce::String& trackId, const juce::String& sendId);
 
-    /** Puts a new insert in a slot (0 to 7), replacing what was there. */
+    // Insert commands take an owner id (Spec 17): a track (its strip, slots 0 to 7), an audio
+    // clip on an Audio track (clip FX, slots 0 to 3) or a Vocal track's comp FX range (0 to 3).
+
+    /** Puts a new insert in a slot, replacing what was there. */
     juce::String setInsert (const juce::String& trackId, int slot, const juce::String& type);
     void removeInsert (const juce::String& trackId, int slot);
     void moveInsert (const juce::String& trackId, int fromSlot, int toSlot);
@@ -215,6 +218,22 @@ public:
         removes them). Merges inside a gesture, so a note drag is one undo step. */
     void setClipPitch (const juce::String& clipId, const juce::var& pitch, const juce::String& what = "Tune");
     void setFade (const juce::String& clipId, bool fadeIn, juce::int64 lengthSamples, double curve, bool manual = true);
+    /** Clip gain line (Spec 17): replaces the clip's points ([file sample, dB(, curve)]; void or
+        empty removes the line). Points are rounded to 0.1 dB and kept in -144 .. +36 dB. Merges
+        inside a gesture. */
+    void setClipGainLine (const juce::String& clipId, const juce::var& points);
+    /** "Clear clip gain": 0 dB and no line on every clip given, one undo step. */
+    void clearClipGain (const juce::StringArray& clipIds);
+    /** "Cut tail at clip end" on a clip or comp FX range (Spec 17). */
+    void setCutTail (const juce::String& ownerId, bool cut);
+    /** A comp FX range on a Vocal track (Spec 17), samples. A range that overlaps an existing one
+        is not made: that one's id is returned instead. Add its FX with setInsert. */
+    juce::String addFxRange (const juce::String& trackId, juce::int64 start, juce::int64 length);
+    /** Refused if it would overlap another range. */
+    void setFxRangeBounds (const juce::String& rangeId, juce::int64 start, juce::int64 length);
+    void removeFxRange (const juce::String& rangeId);
+    /** Every clip FX off the clip. */
+    void removeClipFx (const juce::String& clipId);
     void deleteClip (const juce::String& clipId);
 
     // ---- Audio pool, takes and comps ----------------------------------------------------

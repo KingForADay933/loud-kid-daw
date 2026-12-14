@@ -103,6 +103,7 @@ CompiledGraph::CompiledGraph (GraphInput in, int maxBlock, int numOutputs, uint3
     bufferPool.assign ((size_t) (numBuffers * maxBlock), 0.0f);
     temp.setSize (2, maxBlock);
     temp2.setSize (2, maxBlock);
+    chainBuffer.setSize (2, maxBlock);
     outBuffer.setSize (juce::jmax (2, numOutputs), maxBlock);
     monitorBuffer.setSize (juce::jmax (2, numOutputs), maxBlock);
 
@@ -164,6 +165,32 @@ CompiledGraph::CompiledGraph (GraphInput in, int maxBlock, int numOutputs, uint3
             n.inserts.push_back (ins);
         }
 
+        // Clip FX chains (Spec 17): no delay compensation; each stream reads ahead instead.
+        for (size_t c = 0; c < rt.clipFx.size() && c < rt.info.clipFx.size(); ++c)
+        {
+            auto& rc = rt.clipFx[c];
+            Chain ch;
+            ch.info = &rt.info.clipFx[c];
+            ch.stream = rc.stream.get();
+            ch.state = rc.state.get();
+            for (size_t s = 0; s < rc.inserts.size(); ++s)
+            {
+                auto& slot = rc.inserts[s];
+                if (slot == nullptr) continue;
+                Ins ins;
+                ins.processor = slot->processor.get();
+                ins.bypass = &slot->bypass;
+                ins.latency = ins.processor != nullptr ? juce::jmax (0, ins.processor->latencySamples()) : 0;
+                if (ins.latency > 0)
+                    ins.bypassDelay = delayFor (*rt.state, "byp:" + ch.info->inserts[s].id, ins.latency).get();
+                ch.latency += ins.latency;
+                ch.inserts.push_back (ins);
+            }
+            ch.tailEnd = ch.info->end + (ch.info->cutTail ? 0 : (juce::int64) (ClipFxInfo::maxTailSeconds * snap.sampleRate));
+            if (ch.stream != nullptr && ch.state != nullptr)
+                n.chains.push_back (ch);
+        }
+
         // Main output
         Edge main;
         if (rt.info.output.track >= 0 && position[(size_t) rt.info.output.track] > k)
@@ -211,9 +238,121 @@ bool CompiledGraph::isPrimedAt (juce::int64 pos) noexcept
 {
     bool all = true;
     for (auto& n : nodes)
-        if (n.stream != nullptr && ! n.removing)
+    {
+        if (n.removing) continue;
+        if (n.stream != nullptr)
             all = n.stream->isPrimedAt (pos) && all;
+        for (auto& c : n.chains)
+            all = c.stream->isPrimedAt (chainReadPos (c, pos)) && all;
+    }
     return all;
+}
+
+juce::int64 CompiledGraph::chainReadPos (const Chain& c, juce::int64 pos) const noexcept
+{
+    auto read = pos + c.latency;
+    const auto& snap = *input.snapshot;
+    if (snap.loopEnabled && snap.loopEnd > snap.loopStart && pos < snap.loopEnd && read >= snap.loopEnd)
+        read = snap.loopStart + (read - snap.loopEnd) % (snap.loopEnd - snap.loopStart);
+    return read;
+}
+
+void CompiledGraph::runInserts (std::vector<Ins>& inserts, float* const* work, int n, const ProcessContext& ctx, bool liveIn) noexcept
+{
+    for (auto& ins : inserts)
+    {
+        if (liveIn && ins.latency > monitorLatencyLimit)
+            continue; // the low-latency monitor path skips slow inserts (Spec 3)
+        if (ins.bypass->load (std::memory_order_relaxed))
+        {
+            if (! liveIn && ins.bypassDelay != nullptr)
+                ins.bypassDelay->process (work, 2, n, ins.latency); // bypass keeps latency (Spec 10)
+            continue;
+        }
+        if (ins.bypassDelay != nullptr && ! liveIn)
+        {
+            // Keep the bypass line fed with the dry signal, so bypassing later is seamless.
+            float* dry[2] { temp2.getWritePointer (0), temp2.getWritePointer (1) };
+            juce::FloatVectorOperations::copy (dry[0], work[0], n);
+            juce::FloatVectorOperations::copy (dry[1], work[1], n);
+            ins.bypassDelay->process (dry, 2, n, ins.latency);
+        }
+        if (ins.processor != nullptr)
+            ins.processor->process (work, 2, n, ctx);
+    }
+}
+
+void CompiledGraph::renderChains (Node& node, const BlockInfo& b, EngineStats& stats) noexcept
+{
+    // Spec 17: gain (already in the stream), then the clip's slots 1 to 4, mixed into the track
+    // before its inserts. A chain runs only while its clip or its tail plays.
+    const int n = b.numSamples;
+    const auto& snap = *input.snapshot;
+    const bool loopOn = snap.loopEnabled && snap.loopEnd > snap.loopStart;
+    const float quiet = 3.1623e-5f; // -90 dB
+    const int quietHold = (int) (0.05 * snap.sampleRate);
+    float* fx[2] { chainBuffer.getWritePointer (0), chainBuffer.getWritePointer (1) };
+    for (auto& c : node.chains)
+    {
+        auto& st = *c.state;
+        const auto read = chainReadPos (c, b.pos);
+        if (! b.playing)
+        {
+            c.stream->isPrimedAt (read); // cue it where play will start
+            st.running = false;
+            continue;
+        }
+        // The stream is read every block, so it never has to seek when its clip comes up.
+        const int missing = c.stream->render (fx, n, read, loopOn, snap.loopStart, snap.loopEnd);
+        if (missing > 0)
+        {
+            stats.underrunEvents.fetch_add (1, std::memory_order_relaxed);
+            stats.underrunFrames.fetch_add ((uint64_t) missing, std::memory_order_relaxed);
+        }
+        const auto blockEnd = b.pos + n;
+        const bool inClip = blockEnd + c.latency > c.info->start && b.pos < c.info->end;
+        if (b.discontinuity && st.running)
+        {
+            st.running = false; // a locate or loop wrap: the old tail is not this place's sound
+            for (auto& ins : c.inserts)
+                if (ins.processor != nullptr) ins.processor->allNotesOff();
+        }
+        if (inClip)
+        {
+            if (! st.running)
+                for (auto& ins : c.inserts)
+                    if (ins.processor != nullptr) ins.processor->allNotesOff();
+            st.running = true;
+            st.quietSamples = 0;
+        }
+        else if (st.running && (b.pos >= c.tailEnd || b.pos < c.info->start))
+            st.running = false;
+        if (! st.running) continue;
+
+        ProcessContext ctx;
+        ctx.playing = true;
+        ctx.position = read;
+        ctx.bpm = snap.bpm;
+        ctx.beatsPerBar = snap.beatsPerBar;
+        ctx.sampleRate = snap.sampleRate;
+        runInserts (c.inserts, fx, n, ctx, false);
+
+        float peak = 0.0f;
+        for (int i = 0; i < n; ++i)
+        {
+            const auto t = b.pos + i;
+            if (t >= c.tailEnd) { fx[0][i] = fx[1][i] = 0.0f; continue; } // "Cut tail" or the 5 s limit
+            node.in[0][i] += fx[0][i];
+            node.in[1][i] += fx[1][i];
+            if (t >= c.info->end) peak = juce::jmax (peak, std::abs (fx[0][i]), std::abs (fx[1][i]));
+        }
+        if (! inClip)
+        {
+            st.quietSamples = peak < quiet ? st.quietSamples + n : 0;
+            if (st.quietSamples >= quietHold)
+                st.running = false; // the tail has died away
+        }
+    }
 }
 
 void CompiledGraph::scheduleNotes (Node& node, const BlockInfo& b) noexcept
@@ -325,6 +464,8 @@ void CompiledGraph::renderSource (Node& node, const BlockInfo& b, EngineStats& s
             st.streamFade = 0;
         }
     }
+    if (! liveInput && ! node.chains.empty())
+        renderChains (node, b, stats);
 
     if (node.instrument != nullptr || ! node.info->notes.empty() || st.numActive > 0)
     {
@@ -465,27 +606,7 @@ void CompiledGraph::process (const BlockInfo& b, float* const* outputs, int numO
         ctx.beatsPerBar = snapshot().beatsPerBar;
         ctx.sampleRate = snapshot().sampleRate;
         ctx.sidechain = node.side[0] != nullptr ? node.side : nullptr;
-        for (auto& ins : node.inserts)
-        {
-            if (liveIn && ins.latency > monitorLatencyLimit)
-                continue; // the low-latency monitor path skips slow inserts (Spec 3)
-            if (ins.bypass->load (std::memory_order_relaxed))
-            {
-                if (! liveIn && ins.bypassDelay != nullptr)
-                    ins.bypassDelay->process (work, 2, n, ins.latency); // bypass keeps latency (Spec 10)
-                continue;
-            }
-            if (ins.bypassDelay != nullptr && ! liveIn)
-            {
-                // Keep the bypass line fed with the dry signal, so bypassing later is seamless.
-                float* dry[2] { temp2.getWritePointer (0), temp2.getWritePointer (1) };
-                juce::FloatVectorOperations::copy (dry[0], work[0], n);
-                juce::FloatVectorOperations::copy (dry[1], work[1], n);
-                ins.bypassDelay->process (dry, 2, n, ins.latency);
-            }
-            if (ins.processor != nullptr)
-                ins.processor->process (work, 2, n, ctx);
-        }
+        runInserts (node.inserts, work, n, ctx, liveIn);
 
         // Appear / disappear fade (Spec 3: 5 ms), applied to everything the track sends on.
         const float fadeTarget = node.removing ? 0.0f : 1.0f;

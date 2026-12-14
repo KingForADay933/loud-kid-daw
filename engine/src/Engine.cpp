@@ -572,7 +572,7 @@ GraphInput Engine::resolve (std::shared_ptr<const SessionSnapshot> snap)
     loop.end.store (snap->loopEnd);
     loop.enabled.store (snap->loopEnabled && snap->loopEnd > snap->loopStart);
 
-    std::set<juce::String> trackIds, insertIds, sendIds;
+    std::set<juce::String> trackIds, insertIds, sendIds, chainKeys;
     for (auto& info : snap->tracks)
     {
         ResolvedTrack rt;
@@ -633,6 +633,33 @@ GraphInput Engine::resolve (std::shared_ptr<const SessionSnapshot> snap)
                 streams[info.id] = s;
             }
         }
+        // Clip FX chains (Spec 17): their own stream and inserts each.
+        for (auto& fx : info.clipFx)
+        {
+            ResolvedClipFx rc;
+            const auto key = info.id + "/" + fx.id;
+            chainKeys.insert (key);
+            for (auto& ins : fx.inserts)
+            {
+                rc.inserts.push_back (slotFor (ins));
+                insertIds.insert (ins.id);
+            }
+            auto& state = chainStates[key];
+            if (state == nullptr) state = std::make_shared<ClipFxState>();
+            rc.state = state;
+            auto& existing = chainStreams[key];
+            if (existing != nullptr && existing->sameContent (fx.regions, *files))
+                rc.stream = existing;
+            else
+            {
+                auto s = std::make_shared<TrackStream> (fx.regions, files, rate);
+                s->setInitialPosition (in.positionHint);
+                disk.add (s);
+                existing = s;
+                rc.stream = s;
+            }
+            rt.clipFx.push_back (std::move (rc));
+        }
         in.tracks.push_back (std::move (rt));
     }
 
@@ -671,6 +698,10 @@ GraphInput Engine::resolve (std::shared_ptr<const SessionSnapshot> snap)
         it = sendIds.count (it->first) ? std::next (it) : sendLevels.erase (it);
     for (auto it = streams.begin(); it != streams.end();)
         it = snap->indexOf (it->first) >= 0 ? std::next (it) : streams.erase (it);
+    for (auto it = chainStreams.begin(); it != chainStreams.end();)
+        it = chainKeys.count (it->first) ? std::next (it) : chainStreams.erase (it);
+    for (auto it = chainStates.begin(); it != chainStates.end();)
+        it = chainKeys.count (it->first) ? std::next (it) : chainStates.erase (it);
     for (auto it = soloFlags.begin(); it != soloFlags.end();)
         it = snap->indexOf (it->first) >= 0 ? std::next (it) : soloFlags.erase (it);
 

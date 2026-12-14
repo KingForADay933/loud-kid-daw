@@ -146,6 +146,58 @@ Insert Strip::getInsertInSlot (int slot) const
     return {};
 }
 
+std::vector<FxRange> Track::getFxRanges() const
+{
+    auto r = wrap<FxRange> (state, P::clipFx);
+    std::stable_sort (r.begin(), r.end(), [] (const FxRange& a, const FxRange& b) { return a.getStart() < b.getStart(); });
+    return r;
+}
+
+bool isInsertOwner (const juce::ValueTree& owner)
+{
+    return owner.hasType (NodeType::Track) || owner.hasType (NodeType::Clip) || owner.hasType (NodeType::FxRange);
+}
+
+juce::ValueTree insertListOf (const juce::ValueTree& owner)
+{
+    if (owner.hasType (NodeType::Track)) return owner.getChildWithName (NodeType::Strip).getChildWithName (P::inserts);
+    if (owner.hasType (NodeType::Clip)) return owner.getChildWithName (P::clipFx);
+    if (owner.hasType (NodeType::FxRange)) return owner.getChildWithName (P::inserts);
+    return {};
+}
+
+int insertSlotsOf (const juce::ValueTree& owner)
+{
+    if (owner.hasType (NodeType::Track)) return insertSlotsPerStrip;
+    if (owner.hasType (NodeType::Clip) || owner.hasType (NodeType::FxRange)) return clipFxSlots;
+    return 0;
+}
+
+std::vector<Insert> insertsOf (const juce::ValueTree& owner)
+{
+    std::vector<Insert> out;
+    for (auto c : insertListOf (owner))
+        out.emplace_back (c);
+    return out;
+}
+
+Insert insertInSlot (const juce::ValueTree& owner, int slot)
+{
+    for (auto& i : insertsOf (owner))
+        if (i.getSlot() == slot)
+            return i;
+    return {};
+}
+
+juce::ValueTree ownerOfInsert (const juce::ValueTree& insert)
+{
+    if (! insert.hasType (NodeType::Insert)) return {};
+    for (auto p = insert.getParent(); p.isValid(); p = p.getParent())
+        if (isInsertOwner (p))
+            return p;
+    return {};
+}
+
 std::vector<Row> Track::getRows() const   { return wrap<Row> (state, P::rows); }
 std::vector<Lane> Track::getLanes() const { return wrap<Lane> (state, P::lanes); }
 std::vector<Take> Track::getTakes() const { return wrap<Take> (state, P::takes); }

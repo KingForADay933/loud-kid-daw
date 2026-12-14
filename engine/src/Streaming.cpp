@@ -1,5 +1,6 @@
 // LKA Campus engine: disk streaming. AGPLv3.
 #include "Streaming.h"
+#include <cmath>
 
 namespace campus::engine
 {
@@ -145,13 +146,14 @@ void TrackStream::renderRange (AudioFileCache& cache, juce::int64 start, int n) 
     {
         const auto& r = regions[ri];
         if (r.start >= end) break; // sorted by start
-        if (r.end() <= start || r.file < 0) continue;
+        if (r.soundEnd() <= start || r.soundStart() >= end || r.file < 0) continue;
         const auto& ref = (*files)[(size_t) r.file];
         if (ref.missing) continue;
 
-        const auto from = juce::jmax (start, r.start);
-        const auto to = juce::jmin (end, r.end());
+        const auto from = juce::jmax (start, r.soundStart());
+        const auto to = juce::jmin (end, r.soundEnd());
         const int count = (int) (to - from);
+        if (count <= 0) continue;
         const int dstOffset = (int) (from - start);
 
         bool flat = true;
@@ -168,6 +170,13 @@ void TrackStream::renderRange (AudioFileCache& cache, juce::int64 start, int n) 
             if (r.fadeOut.length > 0 && fromEnd <= r.fadeOut.length)
             {
                 g *= fadeGain ((float) (fromEnd - 1) / (float) r.fadeOut.length, r.fadeOut.curve);
+                flat = false;
+            }
+            if (r.gainLine != nullptr)
+            {
+                // Clip gain line (Spec 17): by file sample, after pitch, before clip FX.
+                const double db = gain::valueAt (*r.gainLine, (double) (r.fileOffset + t));
+                g *= db <= gain::minDb ? 0.0f : (float) std::pow (10.0, db / 20.0);
                 flat = false;
             }
             gainCurve[(size_t) i] = g;

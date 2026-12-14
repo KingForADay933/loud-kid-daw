@@ -111,7 +111,12 @@ std::map<juce::String, Processor*> made; // insert id -> processor, for the test
 std::shared_ptr<Processor> testFactory (const InsertInfo& info)
 {
     std::shared_ptr<Processor> p;
-    if (info.type.startsWith ("test.delay:"))
+    if (info.type.startsWith ("test.echo:"))
+    {
+        // Delays its input but reports no latency: a tail, like a reverb or delay throw.
+        p = std::make_shared<DelayProc> (info.type.fromFirstOccurrenceOf (":", false, false).getIntValue());
+    }
+    else if (info.type.startsWith ("test.delay:"))
     {
         auto d = std::make_shared<DelayProc> (info.type.fromFirstOccurrenceOf (":", false, false).getIntValue());
         d->reported.store (d->amount);
@@ -936,6 +941,100 @@ void testMetronome()
     expect (std::abs (rig.left[1]) > std::abs (rig.left[beat1 + 1]) * 0.5f, "an accent exists on the bar");
 }
 
+void testClipGainAndFx()
+{
+    section ("Clip gain line (Spec 17): by file sample, on top of the clip gain");
+    {
+        Rig rig ("gainline");
+        const auto audio = rig.addNoiseFile ("a.wav", 2, 20000, 0);
+        const auto trk = rig.ed->addTrack (TrackType::audio, "T");
+        const auto clip = rig.ed->addAudioClip (rig.laneOf (trk), audio, 0, LockMode::time);
+        rig.ed->setClipBounds (clip, 1000, 15000, 2000); // the line is in file samples: 2000 plays at 1000
+        rig.ed->setClipGainLine (clip, juce::JSON::parse ("[[2000, 0], [12000, -12]]"));
+        rig.ed->setClipGain (clip, -6.0);
+        rig.rebuild();
+        rt::resetCounters();
+        rig.engine.play();
+        rig.run (150);
+        expect (rt::allocationsOnAudioThread() == 0, "no allocations on the audio thread");
+        auto want = [] (int fileFrame, double lineDb) { return noise (fileFrame, 0) * (float) juce::Decibels::decibelsToGain (-6.0 + lineDb); };
+        expect (std::abs (rig.left[1000] - want (2000, 0.0)) < 1e-6f, "line start: clip gain only");
+        expect (std::abs (rig.left[6000] - want (7000, -6.0)) < 1e-6f, "half way along the line: -6 dB more");
+        expect (std::abs (rig.left[14000] - want (15000, -12.0)) < 1e-6f, "after the last point: its level");
+    }
+
+    section ("Clip FX on an audio clip: read ahead by the chain's latency, no delay compensation");
+    {
+        Rig rig ("clipfx");
+        const auto audio = rig.addNoiseFile ("a.wav", 2, 24000, 0);
+        const auto a = rig.ed->addTrack (TrackType::audio, "With clip FX");
+        const auto b = rig.ed->addTrack (TrackType::audio, "Inverted");
+        const auto clipA = rig.ed->addAudioClip (rig.laneOf (a), audio, 4000, LockMode::time);
+        rig.ed->addAudioClip (rig.laneOf (b), audio, 4000, LockMode::time);
+        rig.ed->setInsert (clipA, 0, "test.delay:700");
+        rig.ed->setInsert (clipA, 1, "test.gain:0.5");
+        rig.ed->setInsert (b, 0, "test.gain:-0.5");
+        rig.rebuild();
+        const auto snap = rig.engine.currentSnapshot();
+        const auto& ta = snap->tracks[(size_t) snap->indexOf (a)];
+        expect (ta.regions.empty() && ta.clipFx.size() == 1 && ta.clipFx[0].inserts.size() == 2, "the clip plays through its own chain");
+        rt::resetCounters();
+        rig.engine.play();
+        rig.run (250);
+        expect (rt::allocationsOnAudioThread() == 0, "no allocations on the audio thread");
+        expect (rig.engine.getMixLatency() == 0, "clip FX add nothing to the mix latency");
+        expect (maxAbs (rig.left) < 1e-6f && maxAbs (rig.right) < 1e-6f, "the clip is not shifted: it nulls against a plain copy");
+        expect (rig.engine.core().stats.underrunEvents.load() == 0, "no disk under-runs");
+    }
+
+    section ("Clip FX tails ring past the clip end; Cut tail stops them there");
+    {
+        Rig rig ("clipfxtail");
+        const auto audio = rig.addNoiseFile ("a.wav", 2, 10000, 0);
+        const auto trk = rig.ed->addTrack (TrackType::audio, "T");
+        const auto clip = rig.ed->addAudioClip (rig.laneOf (trk), audio, 0, LockMode::time);
+        rig.ed->setInsert (clip, 0, "test.echo:2000");
+        rig.rebuild();
+        rig.engine.play();
+        rig.run (120);
+        expect (std::abs (rig.left[11000] - noise (9000, 0)) < 1e-6f, "the echo keeps sounding after the clip ends");
+        expect (maxAbs (rig.left, 12100) == 0.0f, "then the chain goes quiet");
+        rig.ed->setCutTail (clip, true);
+        rig.engine.stop();
+        rig.run (1, false);
+        rig.engine.locate (0);
+        rig.rebuild();
+        rig.left.clear();
+        rig.engine.play();
+        rig.run (120);
+        expect (maxAbs (rig.left, 10000) == 0.0f && std::abs (rig.left[9999] - noise (7999, 0)) < 1e-6f,
+                "Cut tail at clip end: silence from the clip's last sample on");
+    }
+
+    section ("Comp FX range (Spec 17): the comp's audio inside the range goes through the range's chain");
+    {
+        Rig rig ("compfx");
+        const auto vox = rig.ed->addVocalBooth ("Vox", "in1", false, false);
+        rig.ed->setArmed (vox, false);
+        const auto f1 = rig.addNoiseFile ("t1.wav", 1, 60000, 0);
+        auto af1 = rig.doc->getSong().findAudioFile (f1);
+        rig.ed->recordPass (vox, { af1.getFile(), af1.getHash(), 1, 60000 }, { { 10000, 5000, 40000 } }, rig.ed->allocatePass());
+        const auto range = rig.ed->addFxRange (vox, 20000, 10000);
+        rig.ed->setInsert (range, 0, "test.gain:0");
+        rig.ed->setCutTail (range, true);
+        rig.rebuild();
+        rig.engine.play();
+        rig.run (450);
+        const float g = std::cos (juce::MathConstants<float>::pi * 0.25f);
+        auto takeAt = [&] (int t) { return noise (5000 + (t - 10000), 0) * g; };
+        expect (rig.left[19999] == takeAt (19999) && rig.left[30000] == takeAt (30000), "outside the range: untouched, sample for sample");
+        expect (maxAbs (rig.left, 20000, 30000) == 0.0f, "inside the range: through its chain (here a mute)");
+        // A different take swiped in keeps the FX: they belong to the timeline.
+        expect (rig.engine.currentSnapshot()->tracks[(size_t) rig.engine.currentSnapshot()->indexOf (vox)].clipFx.size() == 1,
+                "one chain for the range");
+    }
+}
+
 void testCountIn()
 {
     section ("Count-in: one bar of click, the position holding still (Spec 16)");
@@ -1034,6 +1133,7 @@ int main (int argc, char** argv)
     testMixerTaps();
     testMetronome();
     testCountIn();
+    testClipGainAndFx();
     testSnapshotRouting();
     testThreaded();
     std::printf ("\n%d checks, %d failed\n", checks, failures);

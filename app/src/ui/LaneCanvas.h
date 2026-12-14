@@ -3,6 +3,7 @@
 #include "CampusLook.h"
 #include "TimelineState.h"
 #include "WaveformCache.h"
+#include <GainLine.h>
 
 namespace campus
 {
@@ -22,6 +23,9 @@ public:
     /** Alt+double-click on a vocal track's comp (Spec 14): opens the pitch editor on it, or on the
         take whose lane was clicked (takeId), or on an audio clip elsewhere (clipId). */
     std::function<void (const juce::String& trackId, const juce::String& takeId, const juce::String& clipId)> onOpenPitch;
+    /** Spec 17: open the clip FX strip for an audio clip or a comp FX range, pointing at an area
+        of the screen. */
+    std::function<void (const juce::String& ownerId, juce::Rectangle<int> screenArea)> onOpenClipFx;
 
     void paint (juce::Graphics&) override;
     void mouseMove (const juce::MouseEvent&) override;
@@ -45,7 +49,8 @@ public:
 private:
     enum class Drag { none, move, copy, trimStart, trimEnd, fadeIn, fadeOut, fadeCurveIn, fadeCurveOut,
                       range, box, slice, slip, paint, muteSweep, eraseSweep, audition, pan, zoomBox,
-                      compSwipe, compBoundary, compFade, compSilence };
+                      compSwipe, compBoundary, compFade, compSilence,
+                      gainPoint, gainCurve, gainRange, gainReadout };
 
     struct Hit
     {
@@ -105,7 +110,8 @@ private:
     // Take lanes and swipe comping (Spec 8): LaneCanvasComp.cpp
     void drawTakeLanes (juce::Graphics&, const TimelineRow&);
     void drawSwipePreview (juce::Graphics&, const TimelineRow&);
-    void drawAudioWaveform (juce::Graphics&, const juce::String& audioId, juce::Rectangle<float>, juce::int64 fileStartOnTimeline, juce::Colour);
+    void drawAudioWaveform (juce::Graphics&, const juce::String& audioId, juce::Rectangle<float>, juce::int64 fileStartOnTimeline, juce::Colour,
+                            const Clip* withGain = nullptr);
     juce::Rectangle<float> takeLaneRect (const TakeLaneRow&, juce::int64 startSample, juce::int64 endSample) const;
     juce::int64 sampleAt (float x, bool noSnap) const;
     int compBoundaryAt (const TimelineRow&, juce::Point<float>, bool& onFadeHandle) const;
@@ -117,6 +123,45 @@ private:
     int compIndex = -1;
     juce::int64 compA = 0, compB = 0, compDownExact = 0;
     std::pair<juce::String, int> hoverBoundary;
+
+    // Clip gain line and clip FX marks (Spec 17): LaneCanvasGain.cpp
+    struct GainTarget
+    {
+        juce::String clipId;
+        juce::Rectangle<float> area;        // where the line is drawn (its height maps the levels)
+        juce::int64 startSamples = 0;       // the clip's start on the timeline
+        juce::int64 offset = 0, length = 0; // the clip's file range
+        bool isValid() const { return clipId.isNotEmpty(); }
+    };
+    GainTarget gainTargetFor (const Clip&, juce::Rectangle<float> area) const;
+    /** The clip whose line a click edits (line shown, Draw or Smart, upper half), or none. */
+    GainTarget gainTargetAt (juce::Point<float>) const;
+    /** The comp lane: the take clip playing under x (Spec 17: editing there edits that take). */
+    GainTarget compGainTargetAt (const TimelineRow&, juce::Point<float>) const;
+    float gainX (const GainTarget&, juce::int64 fileSample) const;
+    juce::int64 gainFileAt (const GainTarget&, float x) const;
+    float gainY (const GainTarget&, double db) const;
+    double gainDbAt (const GainTarget&, float y) const;
+    void drawGainLine (juce::Graphics&, const Clip&, const GainTarget&);
+    void drawGainReadout (juce::Graphics&, const Clip&, juce::Rectangle<float> clipRect, bool take);
+    juce::Rectangle<float> readoutRect (juce::Rectangle<float> clipRect, bool take) const;
+    void drawFxBadge (juce::Graphics&, juce::Rectangle<float> clipRect);
+    void drawCompGainAndFx (juce::Graphics&, const Track&, const TimelineRow&);
+    juce::String fxRangeAt (const TimelineRow&, juce::Point<float>) const;
+    bool readoutHit (juce::Point<float>, juce::String& clipId) const;
+    bool gainHover (juce::Point<float>, const juce::ModifierKeys&, juce::MouseCursor&, juce::String& help);
+    bool gainMouseDown (const juce::MouseEvent&);
+    bool gainMouseDrag (const juce::MouseEvent&);
+    bool gainMouseUp (const juce::MouseEvent&);
+    bool gainDoubleClick (const juce::MouseEvent&);
+    void showCompMenu (const TimelineRow&, juce::Point<float>);
+    void openClipFx (const juce::String& ownerId, juce::Point<float> at);
+    GainTarget gainEdit;
+    int gainIndex = -1;
+    gain::Line gainLineAtDown;
+    double gainDbAtDown = 0.0;
+    juce::String gainRangeTrack;
+    std::map<juce::String, gain::Line> rangeOriginals; // clip id -> its line when a range drag began
 
     TimelineState& state;
     WaveformCache& waveforms;

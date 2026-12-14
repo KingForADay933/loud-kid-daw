@@ -57,6 +57,22 @@ struct TrackState
     static inline std::atomic<int> live { 0 };
 };
 
+/** A clip FX chain's playing state (Spec 17). Outlives graphs so a tail keeps ringing across a
+    rebuild. Audio thread only. */
+struct ClipFxState
+{
+    bool running = false;     // the chain is processing (its clip or its tail is playing)
+    int quietSamples = 0;     // how long the tail has stayed below -90 dB
+};
+
+/** One clip FX chain, resolved: its own stream (read ahead by the chain's latency) and inserts. */
+struct ResolvedClipFx
+{
+    std::shared_ptr<TrackStream> stream;
+    std::vector<std::shared_ptr<InsertSlot>> inserts; // in ClipFxInfo::inserts order
+    std::shared_ptr<ClipFxState> state;
+};
+
 /** One track, resolved for the graph builder: the snapshot's description plus the shared objects
     it plays through. Made on the message thread. */
 struct ResolvedTrack
@@ -68,6 +84,7 @@ struct ResolvedTrack
     std::shared_ptr<InsertSlot> instrument;
     std::vector<std::shared_ptr<InsertSlot>> inserts; // in info.inserts order
     std::vector<std::shared_ptr<std::atomic<float>>> sendLevels; // in info.sends order, linear
+    std::vector<ResolvedClipFx> clipFx;           // in info.clipFx order (Spec 17)
     bool removing = false;                        // a deleted track fading out (Spec 3)
 };
 
@@ -140,6 +157,16 @@ private:
         DelayLine* bypassDelay = nullptr;
         int latency = 0;
     };
+    /** Spec 17: a clip FX chain inside a track node. */
+    struct Chain
+    {
+        const ClipFxInfo* info = nullptr;
+        TrackStream* stream = nullptr;
+        ClipFxState* state = nullptr;
+        std::vector<Ins> inserts;
+        int latency = 0;               // the chain's total; its stream reads this far ahead
+        juce::int64 tailEnd = 0;       // the latest the tail may ring to
+    };
     struct Node
     {
         TrackState* state = nullptr;
@@ -148,6 +175,7 @@ private:
         TrackStream* previousStream = nullptr;
         Processor* instrument = nullptr;
         std::vector<Ins> inserts;
+        std::vector<Chain> chains;
         std::vector<Edge> edges;
         float* in[2] {};              // input / work buffer (buses accumulate here)
         float* side[2] {};            // sidechain input, or nullptr
@@ -159,6 +187,10 @@ private:
     };
 
     void renderSource (Node&, const BlockInfo&, EngineStats&, bool live) noexcept;
+    void renderChains (Node&, const BlockInfo&, EngineStats&) noexcept;
+    void runInserts (std::vector<Ins>&, float* const* work, int n, const ProcessContext&, bool liveIn) noexcept;
+    /** Where a chain's stream reads for timeline pos: pos + latency, wrapped into the loop. */
+    juce::int64 chainReadPos (const Chain&, juce::int64 pos) const noexcept;
     void scheduleNotes (Node&, const BlockInfo&) noexcept;
     void addMetronome (const BlockInfo&, float* const* outs, int numOuts) noexcept;
     void addCountIn (const BlockInfo&, float* const* outs, int numOuts) noexcept;
@@ -166,7 +198,7 @@ private:
     GraphInput input;                  // keeps every shared object alive while this graph exists
     std::vector<Node> nodes;           // processing order
     std::vector<float> bufferPool;
-    juce::AudioBuffer<float> temp, temp2, outBuffer, monitorBuffer;
+    juce::AudioBuffer<float> temp, temp2, outBuffer, monitorBuffer, chainBuffer;
     int physLatency = 0;
     int masterPhysFirst = 0, cuePhysFirst = -1;
     float fadeStep = 0.0f;

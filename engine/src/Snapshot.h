@@ -6,6 +6,7 @@
 // notes are converted through the song's tempo map when the snapshot is taken.
 #pragma once
 #include <Model.h>
+#include <GainLine.h>
 #include "ClipProcessor.h"
 #include <functional>
 #include <map>
@@ -43,11 +44,22 @@ struct Region
     FadeShape fadeIn, fadeOut;
     /** Inline tuning (Spec 14): plays the file through this instead of copying it. Null = plain. */
     std::shared_ptr<const ClipProcessor> processor;
+    /** Clip gain line (Spec 17), by file sample, on top of `gain`. Null = flat. */
+    std::shared_ptr<const gain::Line> gainLine;
+    /** Only [playFrom, playTo) of the region sounds (timeline samples). Clip FX on a comp range
+        (Spec 17) cut a region into the parts outside and inside the range this way, so gains,
+        fades and pitch voices still run exactly as they would on the whole region. */
+    juce::int64 playFrom = std::numeric_limits<juce::int64>::min();
+    juce::int64 playTo = std::numeric_limits<juce::int64>::max();
 
     juce::int64 end() const { return start + length; }
+    juce::int64 soundStart() const { return juce::jmax (start, playFrom); }
+    juce::int64 soundEnd() const { return juce::jmin (end(), playTo); }
     bool operator== (const Region& o) const
     {
         return file == o.file && start == o.start && length == o.length && fileOffset == o.fileOffset
+               && playFrom == o.playFrom && playTo == o.playTo
+               && (gainLine == nullptr ? o.gainLine == nullptr : (o.gainLine != nullptr && *gainLine == *o.gainLine))
                && juce::exactlyEqual (gain, o.gain) && fadeIn == o.fadeIn && fadeOut == o.fadeOut
                && (processor == nullptr) == (o.processor == nullptr)
                && (processor == nullptr || processor == o.processor || processor->contentKey() == o.processor->contentKey());
@@ -97,6 +109,20 @@ struct OutputInfo
     int numChannels = 2;
 };
 
+/** Clip FX (Spec 17): audio that plays through its own short insert chain before the track's
+    inserts. An audio clip with FX (Audio tracks) or a comp FX range (Vocal tracks). */
+struct ClipFxInfo
+{
+    juce::String id;                // the clip's or the FX range's id
+    juce::int64 start = 0, end = 0; // timeline samples where its audio plays
+    bool cutTail = false;           // "Cut tail at clip end"
+    std::vector<InsertInfo> inserts; // slot order
+    std::vector<Region> regions;    // sorted by start; these are not in TrackInfo::regions
+
+    /** Tails ring up to this long past the end (Spec 17: 5 s, or until below -90 dB). */
+    static constexpr double maxTailSeconds = 5.0;
+};
+
 struct TrackInfo
 {
     juce::String id, name;
@@ -114,6 +140,7 @@ struct TrackInfo
     std::optional<InsertInfo> instrument;
     std::vector<InsertInfo> inserts; // slot order
     std::vector<SendInfo> sends;
+    std::vector<ClipFxInfo> clipFx; // Spec 17, sorted by start
 
     bool armed = false;
     Monitor monitor = Monitor::autoMode;

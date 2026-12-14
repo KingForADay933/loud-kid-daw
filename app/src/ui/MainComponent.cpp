@@ -1,5 +1,7 @@
 // LKA Campus main component. AGPLv3.
 #include "MainComponent.h"
+#include "ClipFxStrip.h"
+#include "ClipGain.h"
 #include "ExportPanel.h"
 #include "AudioImport.h"
 #include "PluginsWindow.h"
@@ -125,6 +127,7 @@ MainComponent::MainComponent (std::unique_ptr<Transport> t)
     canvas.onFilesDropped = [this] (const juce::StringArray& files, juce::String lane, juce::int64 tick) { importFiles (files, lane, tick); };
     canvas.onOpenPattern = [this] (const juce::String& patternId) { openPattern (patternId); };
     canvas.onOpenPitch = [this] (const juce::String& track, const juce::String& take, const juce::String& clip) { openPitch (track, take, clip); };
+    canvas.onOpenClipFx = [this] (const juce::String& ownerId, juce::Rectangle<int> area) { ClipFxStrip::show (mixer, ownerId, area); };
     timeline.getHeaders().onTune = [this] (const juce::String& track) { openPitch (track, {}, {}); };
     browser.onImportAudio = [this] { importWithChooser(); };
     topBar.onAddVocalBooth = [this] { showBoothPanel(); };
@@ -996,6 +999,25 @@ void MainComponent::perform (Command c)
         case Command::showStepGrid: bottom.showTab (0); grid.grabKeyboardFocus(); break;
         case Command::showPianoRoll: bottom.showTab (1); piano.frameNotes(); piano.grabKeyboardFocus(); break;
         case Command::maximisePanel: bottom.setMaximised (! bottom.isMaximised()); break;
+        case Command::toggleGainLine:
+            state.showGainLine = ! state.showGainLine;
+            say (state.showGainLine ? "Clip gain line on: the upper half of an audio clip edits it (Draw and Smart tools)."
+                                    : "Clip gain line off.");
+            break;
+        case Command::clipGainUp:
+        case Command::clipGainDown:
+        {
+            const double d = c == Command::clipGainUp ? 1.0 : -1.0;
+            int n = 0;
+            if (! state.range.isEmpty())
+                n = clipgain::nudgeRange (doc, state.range, d, (juce::int64) (0.01 * doc.getSong().getSampleRate()));
+            else
+                n = clipgain::nudgeClips (doc, sel, d);
+            if (n == 0) say ("Select audio clips, or Ctrl-drag a range, then Ctrl+Shift+Up / Down changes their gain.");
+            else if (state.range.isEmpty() && n == 1)
+                say ("Clip gain " + clipgain::readout (Clip (doc.getSong().findById (sel[0])).getGainDb()));
+            break;
+        }
         case Command::showPitch:
             // Ctrl+Shift+T again closes it (back to the grid or piano roll).
             if (bottom.getCurrentTab() == pitchTab) { bottom.showTab (lastPatternTab); grabKeyboardFocus(); break; }
@@ -1201,7 +1223,8 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
             item (Command::cut, hasClips || hasRange); item (Command::copy, hasClips || hasRange); item (Command::paste, ! clipboard.isEmpty());
             item (Command::duplicate, hasClips || hasRange); item (Command::deleteSelection, hasClips || hasRange); m.addSeparator();
             item (Command::split); item (Command::heal, hasClips || hasRange); item (Command::crossfade, hasRange);
-            item (Command::muteClips, hasClips); item (Command::nudgeLeft, hasClips); item (Command::nudgeRight, hasClips); m.addSeparator();
+            item (Command::muteClips, hasClips); item (Command::nudgeLeft, hasClips); item (Command::nudgeRight, hasClips);
+            item (Command::clipGainUp, hasClips || hasRange); item (Command::clipGainDown, hasClips || hasRange); m.addSeparator();
             item (Command::insertTime); item (Command::deleteTime, hasRange); m.addSeparator();
             item (Command::addMarker); item (Command::loopSelection, hasClips || hasRange); item (Command::selectAll);
             break;
@@ -1212,6 +1235,7 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
             m.addItem (followSmooth, "Follow: Smooth", true, state.follow == FollowMode::smooth);
             item (Command::stayWhereStopped, true, state.stayWhereStopped); m.addSeparator();
             item (Command::toggleSnap, true, state.snap.enabled);
+            item (Command::toggleGainLine, true, state.showGainLine);
             item (Command::toggleBrowser, true, browserOpen);
             item (Command::showStepGrid, true, bottom.getCurrentTab() == 0);
             item (Command::showPianoRoll, true, bottom.getCurrentTab() == 1);

@@ -135,6 +135,9 @@ public:
 
     // ---- Help strip ---------------------------------------------------------------------
     bool helpStripOn = true;
+    /** View > Clip gain line (Ctrl+Shift+Minus, Spec 17): the line shows on audio clips, and their
+        upper half edits it in the Draw and Smart tools. */
+    bool showGainLine = false;
     juce::String transientMessage; // shown in the help strip until the mouse moves on
     std::function<void()> onChanged; // repaint everything that shows this state
     void changed() { if (onChanged) onChanged(); }

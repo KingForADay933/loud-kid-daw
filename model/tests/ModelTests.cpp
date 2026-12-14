@@ -2,6 +2,7 @@
 // Headless; run in CI and on any PC.  CampusModelTests --write-fixtures <dir> regenerates the
 // format fixtures (only ever for a NEW format version: old fixtures are kept forever).
 #include "Editor.h"
+#include "GainLine.h"
 #include "Ids.h"
 #include "NewSong.h"
 #include "SessionJson.h"
@@ -125,11 +126,38 @@ std::unique_ptr<SongDocument> fixtureSong()
 
     // Format 4 (Spec 14): inline tuning edits on the hook take's clip.
     ed.setClipPitch (s.findTrack (vox).getTakes().back().getClips().front().getId(), fixturePitch());
+
+    // Format 5 (Spec 17): a gain line on the hook take's clip, clip FX on the guitar clip (with
+    // the tail cut) and a comp FX range on the vocal.
+    ed.setClipGainLine (s.findTrack (vox).getTakes().back().getClips().front().getId(),
+                        juce::JSON::parse ("[[96000, 0], [144000, -6.5, 0.5], [192000, -2]]"));
+    ed.setInsert (clip, 0, InsertType::vstrip);
+    ed.setCutTail (clip, true);
+    const auto range = ed.addFxRange (vox, 960000, 96000);
+    ed.setInsert (range, 0, InsertType::vst3);
+    ed.setInsertParam (clip, 0, "deess_amount", 0.5);
+    return doc;
+}
+std::unique_ptr<SongDocument> fixtureSongWithoutClipFx()
+{
+    auto doc = fixtureSong();
+    auto s = doc->getSong();
+    for (auto& t : trackNamed (s, "Lead Vox").getTakes())
+        for (auto& c : t.getClips())
+            c.state.removeProperty (P::gainLine, nullptr);
+    auto vox = trackNamed (s, "Lead Vox").state;
+    vox.removeChild (vox.getChildWithName (P::clipFx), nullptr);
+    for (auto& lane : trackNamed (s, "Guitar").getLanes())
+        for (auto& c : lane.getClips())
+        {
+            c.state.removeChild (c.state.getChildWithName (P::clipFx), nullptr);
+            c.state.removeProperty (P::cutTail, nullptr);
+        }
     return doc;
 }
 std::unique_ptr<SongDocument> fixtureSongWithoutPitch()
 {
-    auto doc = fixtureSong();
+    auto doc = fixtureSongWithoutClipFx();
     for (auto& t : trackNamed (doc->getSong(), "Lead Vox").getTakes())
         for (auto& c : t.getClips())
             c.state.removeProperty (P::pitch, nullptr);
@@ -190,7 +218,7 @@ static void testFileFormat()
     const auto text = save (*doc);
     expect (text == save (*doc), "two saves are byte-identical");
     expect (! text.containsChar ('\r'), "Unix line endings");
-    expect (text.startsWith ("{\n  \"format\": \"campus-song\",\n  \"formatVersion\": 4,"), "header first");
+    expect (text.startsWith ("{\n  \"format\": \"campus-song\",\n  \"formatVersion\": 5,"), "header first");
     expect (text.contains ("\"pitch\": {") && text.contains ("\"targetNote\": 67") && text.contains ("\"voiceRange\": \"mid\"")
                 && text.contains ("\"split\": true") && text.indexOf ("\"fadeOut\"") < text.indexOf ("\"pitch\""),
             "format 4: a clip's pitch edits, after its fades");
@@ -258,8 +286,8 @@ static void testFileFormat()
         const auto ft = fixture3.loadFileAsString();
         auto f = SessionJson::read (ft);
         expect (f.result.wasOk() && f.fileVersion == 3, "fixture v3 loads");
-        expect (SessionJson::write (f.song, f.savedBy) == ft.replace ("\"formatVersion\": 3", "\"formatVersion\": 4"),
-                "fixture v3 re-saves byte for byte (as format 4)");
+        expect (SessionJson::write (f.song, f.savedBy) == ft.replace ("\"formatVersion\": 3", "\"formatVersion\": 5"),
+                "fixture v3 re-saves byte for byte (as format 5)");
         expect (SessionJson::write (f.song, f.savedBy) == SessionJson::write (fixtureSongWithoutPitch()->getTree(), f.savedBy),
                 "fixture v3 matches today's fixture song (no pitch edits yet)");
     }
@@ -270,12 +298,35 @@ static void testFileFormat()
         const auto ft = fixture4.loadFileAsString();
         auto f = SessionJson::read (ft);
         expect (f.result.wasOk() && f.fileVersion == 4, "fixture v4 loads");
-        expect (SessionJson::write (f.song, f.savedBy) == ft, "fixture v4 re-saves byte for byte");
-        expect (SessionJson::write (f.song, f.savedBy) == SessionJson::write (fixtureSong()->getTree(), f.savedBy),
-                "fixture v4 matches today's fixture song");
+        expect (SessionJson::write (f.song, f.savedBy) == ft.replace ("\"formatVersion\": 4", "\"formatVersion\": 5"),
+                "fixture v4 re-saves byte for byte (as format 5)");
+        expect (SessionJson::write (f.song, f.savedBy) == SessionJson::write (fixtureSongWithoutClipFx()->getTree(), f.savedBy),
+                "fixture v4 matches today's fixture song (no clip gain lines or clip FX yet)");
         auto clip = trackNamed (Song (f.song), "Lead Vox").getTakes().back().getClips().front();
         expect (clip.hasPitch() && clip.getPitch()["notes"].size() == 2 && (double) clip.getPitch()["notes"][1]["drift"] == 0.3,
                 "pitch edits read back");
+    }
+    auto fixture5 = juce::File (CAMPUS_MODEL_FIXTURES).getChildFile ("format-v5").getChildFile ("Late Night.campus");
+    expect (fixture5.existsAsFile(), "format-v5 fixture is in the repo");
+    if (fixture5.existsAsFile())
+    {
+        const auto ft = fixture5.loadFileAsString();
+        auto f = SessionJson::read (ft);
+        expect (f.result.wasOk() && f.fileVersion == 5, "fixture v5 loads");
+        expect (SessionJson::write (f.song, f.savedBy) == ft, "fixture v5 re-saves byte for byte");
+        expect (SessionJson::write (f.song, f.savedBy) == SessionJson::write (fixtureSong()->getTree(), f.savedBy),
+                "fixture v5 matches today's fixture song");
+        auto song = Song (f.song);
+        auto clip = trackNamed (song, "Lead Vox").getTakes().back().getClips().front();
+        const auto line = gain::fromVar (clip.getGainLine());
+        expect (line.size() == 3 && line[1].pos == 144000 && juce::approximatelyEqual (line[1].db, -6.5)
+                    && juce::approximatelyEqual (line[1].curve, 0.5), "gain line points read back");
+        auto guitarClip = trackNamed (song, "Guitar").getLanes().front().getClips().front();
+        expect (guitarClip.hasClipFx() && guitarClip.cutsTail() && insertsOf (guitarClip.state).front().getType() == InsertType::vstrip,
+                "clip FX and cut tail read back");
+        auto ranges = trackNamed (song, "Lead Vox").getFxRanges();
+        expect (ranges.size() == 1 && ranges[0].getStart() == 960000 && ranges[0].getLength() == 96000
+                    && insertsOf (ranges[0].state).front().getType() == InsertType::vst3, "comp FX range reads back");
     }
 
     expect (SessionJson::formatDecimal (-0.001, 2) == "0.0", "no -0.0");
@@ -299,7 +350,7 @@ static void testUnknownAndNewer()
             "unknown keys written back on save");
     expect (SessionJson::write (SessionJson::read (resaved).song, "Campus test") == resaved, "stable after a second round trip");
 
-    auto newer = text.replaceFirstOccurrenceOf ("\"formatVersion\": 4", "\"formatVersion\": 7");
+    auto newer = text.replaceFirstOccurrenceOf ("\"formatVersion\": 5", "\"formatVersion\": 7");
     auto n = SessionJson::read (newer);
     expect (n.result.wasOk() && n.newerThanApp && n.fileVersion == 7, "newer file opens, flagged newer");
 
@@ -322,9 +373,9 @@ static void testMigrations()
     expect (r.wasOk() && (int) root["b"] == 2 && (int) root["formatVersion"] == 3, "1 -> 2 -> 3 in order");
     juce::var root2 (new juce::DynamicObject());
     expect (migrate (root2, 1, 4, steps).failed(), "a missing step fails instead of guessing");
-    expect (shippedMigrations().size() == 3 && shippedMigrations()[0].fromVersion == 1 && shippedMigrations()[1].fromVersion == 2
-                && shippedMigrations()[2].fromVersion == 3,
-            "three steps shipped: 1 -> 2, 2 -> 3, 3 -> 4");
+    expect (shippedMigrations().size() == 4 && shippedMigrations()[0].fromVersion == 1 && shippedMigrations()[1].fromVersion == 2
+                && shippedMigrations()[2].fromVersion == 3 && shippedMigrations()[3].fromVersion == 4,
+            "four steps shipped: 1 -> 2, 2 -> 3, 3 -> 4, 4 -> 5");
 }
 
 static void testClipPitch()
@@ -363,6 +414,119 @@ static void testClipPitch()
     const auto pattern = trackNamed (doc->getSong(), "Kit").getLanes().front().getClips().front().getId();
     ed.setClipPitch (pattern, fixturePitch());
     expect (! clipOf (pattern).hasPitch(), "pattern clips can't be tuned");
+}
+
+static void testClipGainAndFx()
+{
+    section ("Clip gain line and clip FX (Spec 17)");
+    // The line itself.
+    {
+        gain::Line line;
+        expect (same (gain::valueAt (line, 1000), 0.0), "no line = 0 dB");
+        gain::addPoint (line, 1000, -6.04);
+        gain::addPoint (line, 3000, 2.0);
+        expect (line.size() == 2 && same (line[0].db, -6.0), "points round to 0.1 dB");
+        expect (same (gain::valueAt (line, 0), -6.0) && same (gain::valueAt (line, 9000), 2.0), "flat before the first and after the last point");
+        expect (same (gain::valueAt (line, 2000), -2.0), "straight between points");
+        line[0].curve = 1.0;
+        expect (gain::valueAt (line, 2000) > -2.0, "a bent segment changes early (curve +1)");
+        line[0].curve = -1.0;
+        expect (gain::valueAt (line, 2000) < -2.0, "and late (curve -1)");
+        expect (same (gain::clampDb (-500), gain::minDb) && same (gain::clampDb (99), gain::maxDb), "-144 .. +36 dB");
+        const int mid = gain::addPoint (line, 2000);
+        expect (mid == 1 && line.size() == 3 && same (line[1].curve, -1.0), "a point added inside a bent segment keeps the bend");
+
+        gain::Line flat;
+        gain::raiseRange (flat, 10000, 20000, -3.0, 480);
+        expect (same (gain::valueAt (flat, 5000), 0.0) && same (gain::valueAt (flat, 15000), -3.0) && same (gain::valueAt (flat, 30000), 0.0),
+                "range drag moves only the range, with points at its edges");
+        expect (flat.size() == 4, "two edge points and two ramp points");
+        auto v = gain::toVar (flat);
+        expect (gain::fromVar (v) == flat, "points round-trip through the saved form");
+        expect (gain::toVar ({}).isVoid(), "an empty line saves nothing");
+    }
+
+    auto doc = fixtureSong();
+    SongEditor ed (*doc);
+    auto s = doc->getSong();
+    auto clipOf = [&] (const juce::String& id) { return Clip (s.findById (id)); };
+    auto vox = trackNamed (s, "Lead Vox");
+    const auto take = vox.getTakes().front().getClips().front().getId();
+
+    // Gain line commands.
+    ed.setClipGainLine (take, juce::JSON::parse ("[[48000, -3], [1000, 1]]"));
+    auto line = gain::fromVar (clipOf (take).getGainLine());
+    expect (line.size() == 2 && line[0].pos == 1000, "points are kept sorted");
+    expect (doc->getUndoManager().getUndoDescription() == "Clip gain", "one undo step");
+    doc->beginGesture ("Clip gain");
+    ed.setClipGainLine (take, juce::JSON::parse ("[[1000, 2]]"));
+    ed.setClipGainLine (take, juce::JSON::parse ("[[1000, 4]]"));
+    doc->endGesture();
+    doc->undoLast();
+    expect (gain::fromVar (clipOf (take).getGainLine()).size() == 2, "a drag is one undo step");
+    ed.setClipGain (take, -4.0);
+    ed.clearClipGain ({ take });
+    expect (same (clipOf (take).getGainDb(), 0.0) && ! clipOf (take).hasGainLine(), "Clear clip gain: 0 dB, no line");
+    doc->undoLast();
+    expect (clipOf (take).hasGainLine() && same (clipOf (take).getGainDb(), -4.0), "one undo brings both back");
+    ed.setClipGainLine (take, {});
+    expect (! clipOf (take).hasGainLine() && ! clipOf (take).state.hasProperty (P::gainLine), "an empty line removes the key");
+
+    // Clip FX on audio clips of Audio tracks only.
+    auto guitarClip = trackNamed (s, "Guitar").getLanes().front().getClips().front().getId();
+    const auto pattern = trackNamed (s, "Kit").getLanes().front().getClips().front().getId();
+    expect (ed.setInsert (pattern, 0, InsertType::vstrip).isEmpty(), "no clip FX on pattern clips (Phase 2)");
+    expect (ed.setInsert (take, 0, InsertType::vstrip).isEmpty(), "Vocal take clips use comp FX ranges instead");
+    expect (ed.setInsert (guitarClip, 4, InsertType::vstrip).isEmpty(), "4 slots per clip");
+    const auto second = ed.setInsert (guitarClip, 3, InsertType::assembly);
+    expect (second.isNotEmpty() && insertsOf (s.findById (guitarClip)).size() == 2, "a second clip FX in slot 4");
+    ed.moveInsert (guitarClip, 3, 1);
+    expect (insertInSlot (s.findById (guitarClip), 1).getId() == second, "clip FX move between slots");
+    ed.setInsertBypass (guitarClip, 1, true);
+    expect (insertInSlot (s.findById (guitarClip), 1).isBypassed(), "bypass by owner and slot");
+    expect (ownerOfInsert (s.findById (second))[P::id].toString() == guitarClip, "an insert knows its owner");
+
+    // A split gives both halves a copy, with their own VST3 state files.
+    ed.setInsertPlugin (guitarClip, 2, { "ABCD", "Space", "Example", "1.0" });
+    auto copy = copyWithNewIds (s.findById (guitarClip));
+    auto copied = insertInSlot (copy, 2);
+    expect (copied.getId() != insertInSlot (s.findById (guitarClip), 2).getId()
+                && copied.state[P::stateFile].toString() == "Plugins/" + copied.getId() + ".vst3state",
+            "a copied clip's VST3 clip FX save to their own side file");
+
+    ed.removeInsert (guitarClip, 0);
+    ed.removeInsert (guitarClip, 1);
+    ed.removeInsert (guitarClip, 2);
+    expect (! clipOf (guitarClip).hasClipFx() && ! clipOf (guitarClip).state.getChildWithName (P::clipFx).isValid(),
+            "no clip FX left = no clipFx list");
+    ed.setCutTail (guitarClip, false);
+    expect (! clipOf (guitarClip).state.hasProperty (P::cutTail), "tail switch off saves nothing on a clip");
+
+    // Comp FX ranges.
+    const auto range = vox.getFxRanges().front().getId();
+    expect (ed.addFxRange (vox.getId(), 1000000, 10000) == range, "an overlapping range gives the existing one");
+    expect (ed.addFxRange (trackNamed (s, "Guitar").getId(), 0, 1000).isEmpty(), "ranges only on Vocal tracks");
+    const auto later = ed.addFxRange (vox.getId(), 1200000, 48000);
+    expect (vox.getFxRanges().size() == 2 && vox.getFxRanges()[1].getId() == later, "ranges kept in time order");
+    ed.setFxRangeBounds (later, 1000000, 48000);
+    expect (FxRange (s.findById (later)).getStart() == 1200000, "a range cannot be moved over another");
+    ed.setInsert (later, 0, InsertType::vstrip);
+    ed.removeInsert (later, 0);
+    expect (! s.findById (later).isValid(), "a range with no FX left goes away");
+
+    // The whole vocal moved together: its comp FX ranges move with it.
+    std::vector<SongEditor::ClipPlace> moves;
+    for (auto& t : vox.getTakes())
+        for (auto& c : t.getClips())
+            moves.push_back ({ c.getId(), c.getStart() + 48000, {} });
+    ed.moveClips (moves);
+    expect (FxRange (s.findById (range)).getStart() == 1008000, "comp FX ranges follow the whole vocal");
+    doc->undoLast();
+    expect (FxRange (s.findById (range)).getStart() == 960000, "undo puts them back");
+    ed.moveClips ({ moves.front() });
+    expect (FxRange (s.findById (range)).getStart() == 960000, "moving one clip leaves the ranges where they are");
+
+    expect (checkIntegrity (s).isEmpty(), "integrity clean: " + checkIntegrity (s).joinIntoString ("; "));
 }
 
 static void testUndo()
@@ -896,7 +1060,7 @@ static void testSongFolder()
     expect (folder.getFolder() == newFolder && loaded.doc->getSong().getName() == "Late Night v2", "document now belongs to the new folder");
 
     // A file from a newer Campus opens read-only and is never saved over.
-    auto newerText = session.loadFileAsString().replace ("\"formatVersion\": 4", "\"formatVersion\": 5");
+    auto newerText = session.loadFileAsString().replace ("\"formatVersion\": 5", "\"formatVersion\": 6");
     writeFileAtomically (session, newerText);
     auto newer = SongFolder (folderFile).load();
     expect (newer.result.wasOk() && newer.readOnly && newer.doc->isReadOnly(), "newer file opens read-only");
@@ -1005,6 +1169,7 @@ int main (int argc, char** argv)
     testMigrations();
     testUndo();
     testClipPitch();
+    testClipGainAndFx();
     testPatterns();
     testPatternEditing();
     testComp();

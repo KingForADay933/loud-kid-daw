@@ -1,5 +1,6 @@
 // LKA Campus timeline edits. AGPLv3.
 #include "TimelineEdits.h"
+#include "ClipGain.h"
 #include <algorithm>
 #include <set>
 
@@ -546,6 +547,8 @@ void TimelineEditor::insertTime (juce::int64 at, juce::int64 length)
         if (t.getType() == TrackType::vocal && ! t.getComp().empty())
             editor.setComp (t.getId(), Comp::insertTime (t.getComp(), m.ticksToSamples (at),
                                                          m.ticksToSamples (at + length) - m.ticksToSamples (at)));
+    for (auto& t : timelineTracks()) // Spec 17: comp FX ranges move with the comp
+        clipgain::insertTimeInFxRanges (t, m.ticksToSamples (at), m.ticksToSamples (at + length) - m.ticksToSamples (at), cmd.um());
     for (auto mk : doc.getTree().getChildWithName (P::markers))
         if ((juce::int64) mk[P::tick] >= at)
             mk.setProperty (P::tick, (juce::int64) mk[P::tick] + length, cmd.um());
@@ -569,6 +572,8 @@ void TimelineEditor::deleteTime (juce::int64 start, juce::int64 end)
     for (auto& t : timelineTracks())
         if (t.getType() == TrackType::vocal && ! t.getComp().empty())
             editor.setComp (t.getId(), Comp::deleteTime (t.getComp(), m.ticksToSamples (start), m.ticksToSamples (end)));
+    for (auto& t : timelineTracks())
+        clipgain::deleteTimeInFxRanges (t, m.ticksToSamples (start), m.ticksToSamples (end), cmd.um());
 
     auto markers = doc.getTree().getChildWithName (P::markers);
     for (int i = markers.getNumChildren(); --i >= 0;)

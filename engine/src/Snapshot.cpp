@@ -217,9 +217,10 @@ void finishNotes (std::vector<NoteEvent>& notes)
 /** One lane's audio clips -> regions. Clips overlapping on the same lane crossfade, equal power,
     as long as the overlap, unless a manual fade is drawn there (Spec 9, X2). */
 std::vector<Region> laneRegions (const std::vector<Clip>& clips, SessionSnapshot& snap, std::map<juce::String, int>& files,
-                                 const Song& song, const juce::File& folder, const TempoMap& map, const SnapshotOptions& options)
+                                 const Song& song, const juce::File& folder, const TempoMap& map, const SnapshotOptions& options,
+                                 std::vector<Clip>* sources = nullptr)
 {
-    struct Placed { Region r; bool manualIn, manualOut; };
+    struct Placed { Region r; bool manualIn, manualOut; Clip clip; };
     std::vector<Placed> placed;
     for (auto& clip : clips)
     {
@@ -241,6 +242,10 @@ std::vector<Region> laneRegions (const std::vector<Clip>& clips, SessionSnapshot
         p.manualOut = fo.isValid() && fo.isManual() && fo.getLength() > 0;
         if (options.clipProcessor && clip.hasPitch() && ! snap.files[(size_t) fi].missing)
             p.r.processor = options.clipProcessor (clip, song.findAudioFile (clip.getSource()), snap.files[(size_t) fi]);
+        if (clip.hasGainLine())
+            if (auto line = gain::fromVar (clip.getGainLine()); ! line.empty())
+                p.r.gainLine = std::make_shared<const gain::Line> (std::move (line));
+        p.clip = clip;
         if (p.r.length > 0)
             placed.push_back (p);
     }
@@ -256,8 +261,51 @@ std::vector<Region> laneRegions (const std::vector<Clip>& clips, SessionSnapshot
     }
     std::vector<Region> out;
     for (auto& p : placed)
+    {
         out.push_back (p.r);
+        if (sources != nullptr) sources->push_back (p.clip);
+    }
     return out;
+}
+
+std::vector<InsertInfo> insertInfos (const std::vector<Insert>& inserts)
+{
+    std::vector<InsertInfo> out;
+    for (auto& in : inserts)
+        out.push_back (insertInfo (in));
+    std::sort (out.begin(), out.end(), [] (auto& a, auto& b) { return a.slot < b.slot; });
+    return out;
+}
+
+/** Spec 17, Vocal tracks: the comp's audio inside each FX range goes through that range's chain.
+    Regions crossing a range edge are cut there with their play window, so they sound the same. */
+void splitForFxRanges (TrackInfo& info, const Track& track)
+{
+    for (auto& range : track.getFxRanges())
+    {
+        if (range.getLength() <= 0 || insertsOf (range.state).empty()) continue;
+        ClipFxInfo fx;
+        fx.id = range.getId();
+        fx.start = range.getStart();
+        fx.end = range.getEnd();
+        fx.cutTail = range.cutsTail();
+        fx.inserts = insertInfos (insertsOf (range.state));
+        std::vector<Region> rest;
+        for (auto& r : info.regions)
+        {
+            const auto a = r.soundStart(), b = r.soundEnd();
+            if (b <= fx.start || a >= fx.end) { rest.push_back (r); continue; }
+            if (a < fx.start) { auto before = r; before.playTo = fx.start; rest.push_back (before); }
+            auto inside = r;
+            inside.playFrom = juce::jmax (a, fx.start);
+            inside.playTo = juce::jmin (b, fx.end);
+            fx.regions.push_back (inside);
+            if (b > fx.end) { auto after = r; after.playFrom = fx.end; rest.push_back (after); }
+        }
+        info.regions = std::move (rest);
+        if (! fx.regions.empty())
+            info.clipFx.push_back (std::move (fx));
+    }
 }
 
 /** Comp segments -> regions (Spec 8; format 3). Each segment plays whatever clips its take lane
@@ -342,6 +390,34 @@ void clipRegions (std::vector<Region>& out, const Track& track, SessionSnapshot&
     {
         auto r = laneRegions (lane.getClips(), snap, files, song, folder, map, options);
         out.insert (out.end(), r.begin(), r.end());
+    }
+}
+
+/** Audio tracks (Spec 17): a clip with clip FX plays through its own chain. */
+void audioClipRegions (TrackInfo& info, const Track& track, SessionSnapshot& snap, std::map<juce::String, int>& files,
+                       const Song& song, const juce::File& folder, const TempoMap& map, const SnapshotOptions& options)
+{
+    for (auto& lane : track.getLanes())
+    {
+        std::vector<Clip> sources;
+        auto regions = laneRegions (lane.getClips(), snap, files, song, folder, map, options, &sources);
+        for (size_t i = 0; i < regions.size(); ++i)
+        {
+            const auto& clip = sources[i];
+            if (! clip.hasClipFx())
+            {
+                info.regions.push_back (regions[i]);
+                continue;
+            }
+            ClipFxInfo fx;
+            fx.id = clip.getId();
+            fx.start = regions[i].start;
+            fx.end = regions[i].end();
+            fx.cutTail = clip.cutsTail();
+            fx.inserts = insertInfos (insertsOf (clip.state));
+            fx.regions.push_back (regions[i]);
+            info.clipFx.push_back (std::move (fx));
+        }
     }
 }
 } // namespace
@@ -435,9 +511,14 @@ SessionSnapshot makeSnapshot (const Song& song, const juce::File& folder, const 
             compRegions (info.regions, t, snap, files, song, folder, xfade,
                          listen != options.listenTakes.end() ? listen->second : juce::String(), snap.tempo, options);
         }
-        if (info.type == TrackType::audio || info.type == TrackType::vocal)
+        if (info.type == TrackType::vocal)
             clipRegions (info.regions, t, snap, files, song, folder, snap.tempo, options);
+        if (info.type == TrackType::audio)
+            audioClipRegions (info, t, snap, files, song, folder, snap.tempo, options);
         std::sort (info.regions.begin(), info.regions.end(), [] (auto& a, auto& b) { return a.start < b.start; });
+        if (info.type == TrackType::vocal && options.listenTakes.count (t.getId()) == 0)
+            splitForFxRanges (info, t);
+        std::sort (info.clipFx.begin(), info.clipFx.end(), [] (auto& a, auto& b) { return a.start < b.start; });
 
         if (info.type == TrackType::instrument)
         {
@@ -485,16 +566,21 @@ SessionSnapshot makeSnapshot (const Song& song, const juce::File& folder, const 
 
         // Pan law (Spec 10): constant power for mono tracks, balance for stereo.
         bool mono = info.inputFirst >= 0 && info.inputChannels == 1;
-        if (! info.regions.empty())
+        if (! info.regions.empty() || ! info.clipFx.empty())
         {
             mono = true;
             for (auto& r : info.regions)
                 mono = mono && snap.files[(size_t) r.file].channels == 1;
+            for (auto& fx : info.clipFx)
+                for (auto& r : fx.regions)
+                    mono = mono && snap.files[(size_t) r.file].channels == 1;
         }
         info.monoPanLaw = ! info.isBus() && info.type != TrackType::instrument && mono;
 
         for (auto& r : info.regions)
             snap.contentEnd = juce::jmax (snap.contentEnd, r.end());
+        for (auto& fx : info.clipFx)
+            snap.contentEnd = juce::jmax (snap.contentEnd, fx.end);
         for (auto& n : info.notes)
             snap.contentEnd = juce::jmax (snap.contentEnd, n.time + n.length);
     }
@@ -520,7 +606,10 @@ SessionSnapshot makeSnapshot (const Song& song, const juce::File& folder, const 
                 n.length = juce::jmax<juce::int64> (1, juce::jmin (n.length, snap.patternLoopLength - n.time));
         }
         for (auto& info : snap.tracks) // Pattern mode plays patterns only, never the timeline's audio
+        {
             info.regions.clear();
+            info.clipFx.clear();
+        }
         snap.contentEnd = snap.patternLoopLength;
         snap.loopEnabled = true;
         snap.loopStart = 0;

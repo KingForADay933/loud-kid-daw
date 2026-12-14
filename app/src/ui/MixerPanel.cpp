@@ -1097,12 +1097,15 @@ void MixerPanel::arrowClicked (const Arrow& a, const juce::MouseEvent& e)
 
 // ---- menus --------------------------------------------------------------------------------------
 
-void MixerPanel::showInsertMenu (const juce::String& trackId, int slot)
+void MixerPanel::showInsertMenu (const juce::String& trackId, int slot, juce::Component* anchor)
 {
-    auto t = doc().getSong().findTrack (trackId);
-    auto ins = t.getStrip().getInsertInSlot (slot);
+    // trackId may also be a clip or comp FX range with clip FX (Spec 17): same picker, 4 slots.
+    auto owner = doc().getSong().findById (trackId);
+    const bool clipFx = ! owner.hasType (NodeType::Track);
+    auto ins = insertInSlot (owner, slot);
     juce::PopupMenu m, replace;
-    const auto types = builtinInsertTypes();
+    auto types = builtinInsertTypes();
+    if (clipFx) types.removeString (InsertType::duck); // Duck needs a strip's sidechain
     enum { searchEmpty = 2999, vstEmpty = 3000, searchReplace = 3999, vstReplace = 4000 };
     std::vector<PluginRef> vst3;
     auto addTypes = [&] (juce::PopupMenu& menu, int base, int vstBase, int searchId)
@@ -1117,7 +1120,7 @@ void MixerPanel::showInsertMenu (const juce::String& trackId, int slot)
     auto vstProc = ins.isValid() && audio != nullptr ? std::dynamic_pointer_cast<plugins::Vst3Insert> (audio->findProcessor (ins.getId())) : nullptr;
     if (! ins.isValid())
     {
-        m.addSectionHeader ("Insert " + juce::String (slot + 1));
+        m.addSectionHeader ((clipFx ? "Clip FX " : "Insert ") + juce::String (slot + 1));
         addTypes (m, 100, vstEmpty, searchEmpty);
     }
     else
@@ -1129,7 +1132,7 @@ void MixerPanel::showInsertMenu (const juce::String& trackId, int slot)
             m.addItem (4, "Turn back on (it was bypassed for bad output)");
         addTypes (replace, 200, vstReplace, searchReplace);
         m.addSubMenu ("Replace with", replace);
-        if (ins.getType() == InsertType::duck)
+        if (ins.getType() == InsertType::duck && ! clipFx)
         {
             juce::PopupMenu sc;
             auto song = doc().getSong();
@@ -1148,7 +1151,8 @@ void MixerPanel::showInsertMenu (const juce::String& trackId, int slot)
         m.addItem (3, "Remove");
     }
     auto sp = juce::Component::SafePointer<MixerPanel> (this);
-    m.showMenuAsync (juce::PopupMenu::Options(), [this, sp, trackId, slot, types, vst3, vstProc] (int r)
+    auto anchorSp = juce::Component::SafePointer<juce::Component> (anchor != nullptr ? anchor : this);
+    m.showMenuAsync (juce::PopupMenu::Options(), [this, sp, anchorSp, trackId, slot, types, vst3, vstProc] (int r)
     {
         if (sp == nullptr) return;
         SongEditor ed (doc());
@@ -1160,7 +1164,7 @@ void MixerPanel::showInsertMenu (const juce::String& trackId, int slot)
         if (r == 1) openInsert (trackId, slot);
         else if (r == 2)
         {
-            auto now = doc().getSong().findTrack (trackId).getStrip().getInsertInSlot (slot);
+            auto now = insertInSlot (doc().getSong().findById (trackId), slot);
             ed.setInsertBypass (trackId, slot, ! now.isBypassed());
         }
         else if (r == 3) ed.removeInsert (trackId, slot);
@@ -1173,7 +1177,8 @@ void MixerPanel::showInsertMenu (const juce::String& trackId, int slot)
         {
             std::vector<std::pair<juce::String, juce::String>> builtins;
             for (auto& ty : types) builtins.push_back ({ ty, builtinName (ty) });
-            PluginPicker::show (*this, getLocalBounds().withSizeKeepingCentre (10, 10), builtins, false,
+            auto* at = anchorSp != nullptr ? anchorSp.getComponent() : static_cast<juce::Component*> (this);
+            PluginPicker::show (*at, at->getLocalBounds().withSizeKeepingCentre (10, 10), builtins, false,
                                 [this, trackId, slot] (const PluginChoice& c)
             {
                 SongEditor e2 (doc());
@@ -1327,9 +1332,9 @@ void MixerPanel::showStripMenu (const juce::String& trackId)
 void MixerPanel::openInsert (const juce::String& trackId, int slot)
 {
     auto song = doc().getSong();
-    auto t = song.findTrack (trackId);
-    auto ins = t.getStrip().getInsertInSlot (slot);
+    auto ins = insertInSlot (song.findById (trackId), slot); // a track, or a clip FX owner (Spec 17)
     if (! ins.isValid()) return;
+    const auto ownerName = insertOwnerName (song, trackId);
     const auto insertId = ins.getId();
     if (clickAway.swallowReopen (insertId)) return;   // this click closed it: a click on the slot toggles
     if (auto it = windows.find (insertId); it != windows.end())
@@ -1337,7 +1342,7 @@ void MixerPanel::openInsert (const juce::String& trackId, int slot)
         if (it->second->isVisible()) { it->second->toFront (true); return; }
         windows.erase (it);   // closed a moment ago, not deleted yet
     }
-    if (openVst3Window (insertId, t.getName() + ": " + insertLabel (ins, nullptr), ins)) return;
+    if (openVst3Window (insertId, ownerName + ": " + insertLabel (ins, nullptr), ins)) return;
     auto proc = audio != nullptr ? audio->findProcessor (insertId) : nullptr;
     if (proc == nullptr && ins.getType() == InsertType::duck)
     {
@@ -1375,7 +1380,7 @@ void MixerPanel::openInsert (const juce::String& trackId, int slot)
         editor = new DuckEditor (*this, duck, insertId);
     if (editor == nullptr) return;
 
-    openWindow (insertId, t.getName() + ": " + builtinName (ins.getType()), proc, editor, resizable);
+    openWindow (insertId, ownerName + ": " + builtinName (ins.getType()), proc, editor, resizable);
 }
 
 void MixerPanel::openWindow (const juce::String& insertId, const juce::String& title, std::shared_ptr<engine::Processor> proc,
