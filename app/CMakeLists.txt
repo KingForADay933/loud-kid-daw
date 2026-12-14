@@ -36,6 +36,19 @@ target_include_directories(CampusTimeline INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/src/transport)
 target_link_libraries(CampusTimeline INTERFACE CampusModel juce::juce_audio_basics juce::juce_graphics juce::juce_gui_basics)   # gui_basics: KeyPress (plug-in window keys)
 
+# The sound browser's library (Spec 20): name tags, sound measurement and fingerprints, the
+# SQLite index, the background scanner and grid sound swapping. Headless, so CampusLibraryTests
+# can test it without the window.
+add_library(CampusLibrary INTERFACE)
+target_sources(CampusLibrary INTERFACE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/library/NameTags.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/library/SoundAnalysis.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/library/LibraryIndex.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/library/LibraryScanner.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/library/SoundSwap.cpp)
+target_include_directories(CampusLibrary INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/src/library)
+target_link_libraries(CampusLibrary INTERFACE CampusSqlite juce::juce_audio_basics juce::juce_audio_formats juce::juce_dsp)
+
 set(CAMPUS_APP_DEFS
     JUCE_WEB_BROWSER=0
     JUCE_USE_CURL=0
@@ -58,6 +71,19 @@ if(CAMPUS_APP_TESTS)
             juce::juce_recommended_config_flags
             juce::juce_recommended_warning_flags)
     add_test(NAME CampusTimelineTests COMMAND CampusTimelineTests)
+
+    juce_add_console_app(CampusLibraryTests PRODUCT_NAME "Campus Library Tests")
+    target_sources(CampusLibraryTests PRIVATE tests/LibraryTests.cpp)
+    target_compile_definitions(CampusLibraryTests PRIVATE ${CAMPUS_APP_DEFS}
+        CAMPUS_STARTER_KIT_SOURCE="${CMAKE_CURRENT_SOURCE_DIR}/resources/starter-kit"
+        CAMPUS_APP_TEST_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
+    target_link_libraries(CampusLibraryTests
+        PRIVATE
+            CampusLibrary
+        PUBLIC
+            juce::juce_recommended_config_flags
+            juce::juce_recommended_warning_flags)
+    add_test(NAME CampusLibraryTests COMMAND CampusLibraryTests)
 endif()
 
 if(CAMPUS_APP)
@@ -231,6 +257,7 @@ if(CAMPUS_APP)
     target_link_libraries(Campus
         PRIVATE
             CampusTimeline
+            CampusLibrary
             CampusPitch
             CampusEngineDevice
             LoudKidCore

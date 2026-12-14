@@ -13,6 +13,7 @@ target_sources(CampusEngine INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/src/Graph.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/Recorder.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/Capture.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/Preview.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/Takes.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/Engine.cpp)
 target_include_directories(CampusEngine INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/src)

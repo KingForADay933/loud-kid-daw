@@ -27,6 +27,7 @@ FetchContent_Declare(JUCE
 FetchContent_MakeAvailable(JUCE)
 
 enable_testing()
+add_subdirectory(third_party/sqlite)
 add_subdirectory(model)
 add_subdirectory(engine)
 add_subdirectory(spike)

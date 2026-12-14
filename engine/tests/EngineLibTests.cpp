@@ -1390,6 +1390,39 @@ void testCapture()
     expect (! quiet.songDir.getChildFile ("Cache").getChildFile ("Capture").getChildFile ("In 1.f32").exists(), "closing the song deletes the rolling files");
 }
 
+
+void testPreview()
+{
+    section ("Preview bus: after the master, at its own level, loops wait for the bar (Spec 20)");
+    Rig rig ("preview");
+    auto sound = std::make_shared<juce::AudioBuffer<float>> (1, 1000);
+    for (int i = 0; i < 1000; ++i) sound->setSample (0, i, 1.0f);
+    rig.engine.preview (sound, 0.5f);
+    rig.run (10);
+    expect (std::abs (rig.left[5] - 0.5f) < 1.0e-6f && std::abs (rig.right[5] - 0.5f) < 1.0e-6f, "mono sound plays on both sides at -6 dB while stopped");
+    expect (rig.left[1100] == 0.0f, "and stops when it ends");
+    expect (! rig.engine.isPreviewing(), "isPreviewing goes false at the end");
+
+    rig.left.clear(); rig.right.clear();
+    rig.engine.preview (sound, 0.5f);
+    rig.run (2);
+    rig.engine.stopPreview();
+    rig.run (2);
+    expect (rig.left[block * 2 + 70] == 0.0f, "stop fades out within 64 samples");
+    rig.engine.service();
+
+    rig.left.clear(); rig.right.clear();
+    rig.engine.play();
+    rig.run (4);
+    const auto at = rig.engine.getPosition() + 300;
+    rig.engine.preview (sound, 0.5f, at);
+    const auto before = (juce::int64) rig.left.size();
+    const auto posBefore = rig.engine.getPosition();
+    rig.run (10);
+    const auto first = (size_t) (before + (at - posBefore));
+    expect (rig.left[first - 1] == 0.0f && std::abs (rig.left[first] - 0.5f) < 1.0e-6f, "a loop starts on the sample asked for while playing");
+}
+
 int main (int argc, char** argv)
 {
     juce::ignoreUnused (argc, argv);
@@ -1418,6 +1451,7 @@ int main (int argc, char** argv)
     testSnapshotRouting();
     testCaptureBuffer();
     testCapture();
+    testPreview();
     testThreaded();
     std::printf ("\n%d checks, %d failed\n", checks, failures);
     return failures == 0 ? 0 : 1;

@@ -6,6 +6,7 @@
 // ring or atomic.
 #pragma once
 #include "Graph.h"
+#include "Preview.h"
 #include "Recorder.h"
 #include "Takes.h"
 
@@ -82,6 +83,8 @@ public:
     /** Spec 19: the last minutes of every armed input, on disk. */
     CaptureBuffer& captureBuffer() noexcept { return capture; }
     const CaptureBuffer& captureBuffer() const noexcept { return capture; }
+    /** Spec 20: the sound browser's preview, mixed after the master (skips its inserts). */
+    PreviewPlayer& previewPlayer() noexcept { return preview; }
     /** The loop the disk reader follows. The message thread sets it before a graph's streams fill. */
     LoopState& diskLoop() noexcept { return loopState; }
     /** Message thread, after the device stopped or was lost: ends the transport and any pass,
@@ -126,6 +129,7 @@ private:
 
     Recorder rec;
     CaptureBuffer capture;
+    PreviewPlayer preview;
 };
 
 /** Graph builder thread (Spec 3 step 2). Batches edits that arrive within 20 ms. */
@@ -266,6 +270,16 @@ public:
     /** Called when something stops the transport or a pass that the user did not (disk full,
         device lost); the text is for the user. */
     std::function<void (const juce::String&)> onProblem;
+
+    // ---- Sound browser preview (Spec 20) ---------------------------------------------------
+    /** Plays a sound (decoded at the device's rate) on the preview bus: after the master, so the
+        master's inserts never limit it. startAt >= 0: starts when playback reaches that sample. */
+    void preview (std::shared_ptr<const juce::AudioBuffer<float>> sound, float gain, juce::int64 startAt = -1)
+    {
+        engineCore.previewPlayer().play (std::move (sound), gain, startAt);
+    }
+    void stopPreview() { engineCore.previewPlayer().stop(); }
+    bool isPreviewing() const noexcept { return const_cast<EngineCore&> (engineCore).previewPlayer().isPlaying(); }
 
     // ---- Capture (Spec 19) ----------------------------------------------------------------
     /** Preferences (per user, not song data): "Keep a capture buffer while armed" and its length. */
