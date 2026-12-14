@@ -90,6 +90,8 @@ public:
 
     /** Documents/Loud Kid Audio/Campus/Library (CAMPUS_LIBRARY_DIR overrides, for tests). */
     static juce::File defaultFolder();
+    /** Screenshots and tests: use this folder instead (empty = back to normal). */
+    static void setFolderOverride (const juce::File&);
     /** Opens (making if needed) the database file and loads every row into memory. */
     juce::Result open (const juce::File& databaseFile);
     bool isOpen() const;

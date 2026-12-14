@@ -44,8 +44,26 @@ juce::File folder()
     return {};
 }
 
+namespace
+{
+juce::CriticalSection songFolderLock;
+juce::File& songFolderRef() { static juce::File f; return f; }
+}
+
+void setSongFolder (const juce::File& f)
+{
+    const juce::ScopedLock sl (songFolderLock);
+    songFolderRef() = f;
+}
+
 juce::File resolve (const juce::String& fileRef)
 {
+    if (fileRef.startsWith ("song:"))
+    {
+        const juce::ScopedLock sl (songFolderLock);
+        const auto dir = songFolderRef();
+        return dir == juce::File() ? juce::File() : dir.getChildFile (fileRef.fromFirstOccurrenceOf ("song:", false, false));
+    }
     if (fileRef.startsWith ("starter:"))
     {
         const auto dir = folder();
@@ -79,25 +97,44 @@ std::vector<KitSound> sounds()
     return out;
 }
 
+namespace
+{
+int freeChannel (const juce::var& existingPads)
+{
+    std::set<int> used;
+    if (auto* pads = existingPads.getDynamicObject())
+        for (auto& p : pads->getProperties())
+            used.insert ((int) p.value.getProperty ("midiChannel", 0));
+    int ch = 2;
+    while (ch < 16 && used.count (ch) > 0) ++ch;
+    return ch;
+}
+} // namespace
+
 juce::var padEntryFor (const juce::String& file, const juce::var& existingPads)
 {
-    auto* o = new juce::DynamicObject();
-    o->setProperty ("file", file.startsWith ("starter:") || juce::File::isAbsolutePath (file) ? file : "starter:" + file);
-    o->setProperty ("gainDb", padGainDb);
     const auto bare = file.fromLastOccurrenceOf (":", false, false).fromLastOccurrenceOf ("/", false, false);
     const bool is808 = bare.startsWith ("808"), isKeys = bare.startsWith ("keys");
-    if (is808 || isKeys)
+    PadHints h;
+    h.chromatic = is808 || isKeys;
+    h.root = is808 ? 36 : 60;
+    h.poly = isKeys;
+    const auto ref = file.startsWith ("starter:") || file.startsWith ("song:") || juce::File::isAbsolutePath (file) ? file : "starter:" + file;
+    return padEntryFor (ref, existingPads, h);
+}
+
+juce::var padEntryFor (const juce::String& fileRef, const juce::var& existingPads, const PadHints& h)
+{
+    auto* o = new juce::DynamicObject();
+    o->setProperty ("file", fileRef);
+    o->setProperty ("gainDb", padGainDb);
+    if (h.source.isNotEmpty()) o->setProperty ("source", h.source);
+    if (h.chromatic)
     {
-        std::set<int> used;
-        if (auto* pads = existingPads.getDynamicObject())
-            for (auto& p : pads->getProperties())
-                used.insert ((int) p.value.getProperty ("midiChannel", 0));
-        int ch = 2;
-        while (ch < 16 && used.count (ch) > 0) ++ch;
         o->setProperty ("chromatic", true);
-        o->setProperty ("root", is808 ? 36 : 60);
-        o->setProperty ("midiChannel", ch);
-        o->setProperty ("voices", isKeys ? "poly" : "mono");
+        o->setProperty ("root", juce::jlimit (0, 127, h.root));
+        o->setProperty ("midiChannel", freeChannel (existingPads));
+        o->setProperty ("voices", h.poly ? "poly" : "mono");
     }
     return juce::var (o);
 }

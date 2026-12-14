@@ -77,7 +77,7 @@ void PreviewPlayer::mix (float* const* outs, int numOuts, int len, juce::int64 p
     if (fading != nullptr)
     {
         const auto& b = *fading->sound;
-        const int n = (int) juce::jmin<juce::int64> ({ (juce::int64) len, (juce::int64) fadeLeft, b.getNumSamples() - fadePos });
+        const int n = (int) juce::jmin<juce::int64> ((juce::int64) len, (juce::int64) fadeLeft, b.getNumSamples() - fadePos);
         const float g0 = fading->gain * (float) fadeLeft / fadeSamples;
         const float g1 = fading->gain * (float) (fadeLeft - n) / fadeSamples;
         if (n > 0) add (b, fadePos, 0, n, g0, g1);

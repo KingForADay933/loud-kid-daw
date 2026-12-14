@@ -60,6 +60,7 @@ void EngineTransport::setSong (SongDocument* s)
     if (s == nullptr) { engine.detach(); return; }
     kit::fillEmptyKits (*s);
     currentPatterns.clear();
+    kit::setSongFolder (songFolder ? songFolder() : juce::File());   // pads' "song:" files (Spec 20)
     engine.attach (*s, songFolder ? songFolder() : juce::File());
     engine.locate (0);
 }
@@ -69,6 +70,7 @@ void EngineTransport::songFolderChanged()
     if (song == nullptr) return;
     const auto pos = engine.getPosition();
     const auto patterns = currentPatterns;
+    kit::setSongFolder (songFolder ? songFolder() : juce::File());
     engine.attach (*song, songFolder ? songFolder() : juce::File());
     for (auto& [track, pattern] : patterns)
         setCurrentPattern (track, pattern);
@@ -158,6 +160,48 @@ void EngineTransport::setCurrentPattern (const juce::String& trackId, const juce
     if (current == patternId) return;
     current = patternId;
     engine.setCurrentPattern (trackId, patternId);
+}
+
+bool EngineTransport::previewSound (const juce::File& file, bool startOnBar, double semitones, double gainDb)
+{
+    // Decoded here, at the device's rate (the engine never resamples), up to a minute.
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (file));
+    if (reader == nullptr || reader->sampleRate <= 0) return false;
+    const double outRate = getSampleRate();
+    const double speed = reader->sampleRate / outRate * std::pow (2.0, semitones / 12.0);
+    const int inLen = (int) std::min<juce::int64> (reader->lengthInSamples, (juce::int64) (reader->sampleRate * 60.0));
+    const int chans = (int) juce::jlimit (1u, 2u, reader->numChannels);
+    juce::AudioBuffer<float> in (chans, juce::jmax (1, inLen));
+    in.clear();
+    reader->read (&in, 0, inLen, 0, true, chans > 1);
+    auto out = std::make_shared<juce::AudioBuffer<float>>();
+    if (std::abs (speed - 1.0) < 1.0e-9)
+        *out = std::move (in);
+    else
+    {
+        const int outLen = juce::jmax (1, (int) (inLen / speed));
+        out->setSize (chans, outLen);
+        for (int c = 0; c < chans; ++c)
+        {
+            juce::WindowedSincInterpolator interp;
+            interp.process (speed, in.getReadPointer (c), out->getWritePointer (c), outLen, inLen, 0);
+        }
+    }
+    juce::int64 startAt = -1;
+    if (startOnBar && engine.isPlaying() && song != nullptr)
+    {
+        // The next bar line at or after where the transport is now.
+        const auto& map = song->getSong().getTempoMap();
+        const auto bar = juce::jmax<juce::int64> (1, map.ticksPerBar());
+        const auto now = engine.getPosition();
+        const auto tick = map.samplesToTicks (now);
+        startAt = map.ticksToSamples ((tick / bar + 1) * bar);
+        if (startAt - now <= 0) startAt = -1;
+    }
+    engine.preview (std::move (out), juce::Decibels::decibelsToGain ((float) gainDb), startAt);
+    return true;
 }
 
 void EngineTransport::previewNote (const juce::String& trackId, const juce::String& rowId, int note, int velocity)

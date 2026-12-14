@@ -85,6 +85,15 @@ public:
         `note` is the pitch for note rows and ignored for hit rows. */
     virtual void previewNote (const juce::String& /*trackId*/, const juce::String& /*rowId*/, int /*note*/, int /*velocity*/) {}
 
+    // ---- Sound browser preview (Spec 20) -------------------------------------------------------
+    /** Plays a sound file on the preview bus: -6 dB (gainDb), straight to the main outputs after
+        the master, so the master's Honor Roll never limits it. A loop asked for while the
+        transport plays starts on the next bar (startOnBar). `semitones` repitches it by
+        playback speed ("Preview at row note"). Returns false if the file can't be read. */
+    virtual bool previewSound (const juce::File& /*file*/, bool /*startOnBar*/, double /*semitones*/ = 0.0, double /*gainDb*/ = -6.0) { return false; }
+    virtual void stopPreview() {}
+    virtual bool isPreviewing() const { return false; }
+
     // ---- MIDI keyboard (Spec 16) ------------------------------------------------------------
     /** Where the MIDI keyboard plays: an instrument track (empty = nowhere). noteChannel 1-16
         rewrites every note's channel (a Talent Show chromatic pad listens on its own); 0 keeps

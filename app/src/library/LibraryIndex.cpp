@@ -90,8 +90,13 @@ LibraryIndex::~LibraryIndex()
     if (db != nullptr) sqlite3_close (db);
 }
 
+namespace { juce::File& folderOverride() { static juce::File f; return f; } }
+
+void LibraryIndex::setFolderOverride (const juce::File& f) { folderOverride() = f; }
+
 juce::File LibraryIndex::defaultFolder()
 {
+    if (folderOverride() != juce::File()) return folderOverride();
     const auto env = juce::SystemStats::getEnvironmentVariable ("CAMPUS_LIBRARY_DIR", {});
     if (env.isNotEmpty()) return juce::File (env);
     return juce::File::getSpecialLocation (juce::File::userDocumentsDirectory)

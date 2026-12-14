@@ -86,6 +86,9 @@ std::vector<KeyBinding> makeKeymap()
         // Spec 19
         { Command::capture,          "Capture",                  "Ctrl+Shift+C",     "Ableton Live", { key ('C', ctrl | shift) } },
         { Command::toggleCaptureBuffer, "Keep a capture buffer while armed", "",     "Campus", {} },
+        { Command::findSound,        "Search sounds",            "Ctrl+F",           "Campus", { key ('F', ctrl) } },
+        { Command::soundAlikeNext,   "Row sound: next sound-alike", "Alt+Down",      "Campus", { key (K::downKey, alt) } },
+        { Command::soundAlikePrevious, "Row sound: previous sound-alike", "Alt+Up",  "Campus", { key (K::upKey, alt) } },
     };
 }
 

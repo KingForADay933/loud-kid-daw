@@ -56,6 +56,11 @@ public:
     }
     void releaseAutomationOverrides() override { engine.releaseAllAutomationOverrides(); }
 
+    // Sound browser preview (Spec 20)
+    bool previewSound (const juce::File&, bool startOnBar, double semitones, double gainDb) override;
+    void stopPreview() override { engine.stopPreview(); }
+    bool isPreviewing() const override { return engine.isPreviewing(); }
+
     // Capture (Spec 19)
     CaptureOutcome captureAudio (const juce::File& capturesFolder) override;
     bool isCaptureOn() const override { return engine.isCaptureOn(); }

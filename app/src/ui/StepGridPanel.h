@@ -47,6 +47,12 @@ public:
     /** Clone (Ctrl+D) and Double (Ctrl+Shift+D) on the selected track's pattern. */
     void clonePattern();
     void doublePattern();
+    /** Alt + Down / Up (Spec 20): the selected row's next or previous sound-alike. */
+    void swapRowSound (int dir);
+    /** The note of the selected note row ("Preview at row note" in the browser), or -1. */
+    int selectedRowNote() const;
+    /** Puts the keyboard cursor on a row's name (screenshots; clicking a row name does this). */
+    void selectRow (const juce::String& rowId);
 
     ~StepGridPanel() override;
     static constexpr int headerHeight = 40;

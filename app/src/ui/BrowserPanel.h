@@ -1,49 +1,119 @@
-// LKA Campus sound browser, Phase 1 (Spec 9 layout; the full browser is Spec 20). AGPLv3.
+// LKA Campus sound browser (Spec 20; layout from Spec 9). AGPLv3.
 //
-// Lists the starter kit, this song's patterns and audio, and the built-in plug-ins. Drag a
-// pattern or audio onto the timeline, or click it to make it the clip the Draw and Paint tools
-// lay down. Drag a starter kit sound onto a step grid row to change its sound, or below the
-// rows to add a row with it (Spec 6).
+//   [ search: dark 808          x ]
+//   [Type: 808] [Key: Fits C minor] [BPM: any]
+//   [One-shots | Loops | All]
+//   PLACES: Everywhere, Favourites, Starter kit, My folders (+ Add folder...), This song,
+//           Captures, Patterns, Plug-ins
+//   SOUNDS: name, type (grey = guessed), key, length, star
+//   [Play] [Similar] [Auto-play]                      scan status
+//
+// Clicking a sound plays it (Auto-play); Up / Down move through the sounds and play each.
+// Right-click: Find similar, Preview at row note, favourite, tags, type. Sounds drag onto the
+// timeline (copied into the song as WAV, Spec 2) or onto a step grid row (Spec 6). The library
+// lives in Documents/Loud Kid Audio/Campus/Library and is shared by all songs; the browser's
+// filters are per-user preferences kept there too, never in the song.
 #pragma once
 #include "CampusLook.h"
 #include "TimelineState.h"
+#include "LibraryIndex.h"
+#include "LibraryScanner.h"
 #include <set>
 
 namespace campus
 {
-class BrowserPanel final : public juce::Component
+class BrowserPanel final : public juce::Component, private juce::TextEditor::Listener, private juce::Timer
 {
 public:
     explicit BrowserPanel (TimelineState&);
-    void refresh() { rebuild(); repaint(); }
+    ~BrowserPanel() override;
+    /** The sound library (null: the browser shows the starter kit and the song only). */
+    void setLibrary (library::LibraryIndex*, library::LibraryScanner*);
+    /** Song changed (patterns, audio, key): rebuilds the lists. */
+    void refresh();
+    /** The library changed (a scan wrote rows, or tags changed): searches again. */
+    void libraryChanged();
+    /** Ctrl+F: focus the search box. */
+    void focusSearch();
 
     void paint (juce::Graphics&) override;
+    void resized() override;
     void mouseMove (const juce::MouseEvent&) override;
     void mouseExit (const juce::MouseEvent&) override;
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
+    void mouseDoubleClick (const juce::MouseEvent&) override;
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
+    bool keyPressed (const juce::KeyPress&) override;
 
     std::function<void()> onImportAudio;
+    /** The note of the step grid's selected note row, or -1 ("Preview at row note"). */
+    std::function<int()> selectedRowNote;
     /** Documents/Loud Kid Audio/Campus/Captures: what Capture keeps while stopped (Spec 19). */
     static juce::File capturesFolder();
+
+    /** Place ids besides a folder's path. */
+    static inline const juce::String everywhere = "", thisSong = "*song", patternsPlace = "*patterns", pluginsPlace = "*plugins";
+
+    // For screenshots and tests.
+    void selectPlace (const juce::String& id);
+    void setSearchText (const juce::String&);
+    void showSimilarTo (const juce::String& path);
+    int numSounds() const { return (int) sounds.size(); }
 
 private:
     struct Item
     {
-        enum Kind { heading, pattern, audio, plugin, note, action, kitGroup, kitSound, capture } kind;
+        enum Kind { heading, place, addFolder, sound, pattern, audio, plugin, note, action, capture } kind;
         juce::String text, detail, id, trackId;
         juce::Colour colour;
+        int indent = 0;
+        int soundIndex = -1;   // into `sounds`
     };
+    struct Chip { juce::String id, label; juce::Rectangle<int> area; bool on = false; };
+
     void rebuild();
+    void runQuery();
+    void layoutChips();
     int itemAt (int y) const;
-    static constexpr int itemHeight = 24, headingHeight = 26, top = 46;
+    int contentHeight() const;
+    int itemHeight (const Item&) const;
+    juce::Rectangle<int> listArea() const;
+    void scrollToItem (int index);
+    void selectSound (int soundIndex, bool play);
+    void play (int soundIndex, double semitones = 0.0);
+    void moveSelection (int delta);
+    void showChipMenu (const Chip&);
+    void showSoundMenu (int soundIndex);
+    void showPlaceMenu (const Item&);
+    void addFolder();
+    void savePrefs();
+    void loadPrefs();
+    void say (const juce::String& text);
+    bool isLibraryPlace (const juce::String& id) const;
+    juce::String placeLabel (const juce::String& id) const;
+    void textEditorTextChanged (juce::TextEditor&) override;
+    void textEditorReturnKeyPressed (juce::TextEditor&) override;
+    void textEditorEscapeKeyPressed (juce::TextEditor&) override;
+    void timerCallback() override;
 
     TimelineState& state;
+    library::LibraryIndex* index = nullptr;
+    library::LibraryScanner* scanner = nullptr;
+    juce::TextEditor search;
+    std::vector<Chip> chips;
+    library::Query query;
+    juce::String place;                 // everywhere, favourites, a folder path, or a * place
+    bool autoPlay = true, similarAnyType = false, placesOpen = true;
+    juce::String similarPath;           // "Similar" mode: sounds like this one
+    std::vector<library::Sound> sounds; // the current results
+    std::vector<float> distances;       // Similar mode
+    int selected = -1;                  // into `sounds`
     std::vector<Item> items;
     int hover = -1, scroll = 0;
-    std::set<juce::String> openGroups;
-    int contentHeight() const;
     bool dragStarted = false;
+    juce::String scanStatus;
+    std::unique_ptr<juce::FileChooser> chooser;
+    static constexpr int rowHeight = 22, headingHeight = 24, searchHeight = 28, chipHeight = 22, footerHeight = 52;
 };
 } // namespace campus

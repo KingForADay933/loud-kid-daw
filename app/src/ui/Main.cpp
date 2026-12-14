@@ -10,7 +10,9 @@
 //                                  15 Pitch tab (inline VPitch), 16 piano roll chord stamp and
 //                                  ghosts, 17 piano roll vocal ghosts folded to Used,
 //                                  18 clip gain line and clip FX marks, 19 clip FX strip,
-//                                  22 pass colours across two vocal tracks + Capture light
+//                                  22 pass colours across two vocal tracks + Capture light,
+//                                  23 sound browser: Similar to a kick, its row swapped (Alt+Down),
+//                                  24 sound browser: search across the library with filters
 //                                  opens the demo, saves a picture of the window, then quits
 //   Campus --no-audio              runs without the audio engine (silent; the playhead still moves)
 //   Campus --bounce out.wav [--seconds N] [--pattern] [song.campus]
@@ -81,6 +83,13 @@ public:
         for (auto& a : args) a = a.unquoted();
 
         const int shotIndex = args.indexOf ("--screenshot");
+        if (shotIndex >= 0)
+        {
+            // Screenshots never touch the user's own sound library (Spec 20).
+            auto lib = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("CampusScreenshotLibrary");
+            lib.deleteRecursively();
+            library::LibraryIndex::setFolderOverride (lib);
+        }
         pluginHost = std::make_unique<plugins::PluginHost>();   // VST3 hosting (Spec 11)
 
         if (const int exportIndex = args.indexOf ("--export"); exportIndex >= 0)
@@ -699,6 +708,32 @@ private:
                     main.getPianoRoll().refresh();
                     main.settlePitchAnalyses();
                 }
+            }
+        }
+        else if (scene == 23 || scene == 24)
+        {
+            // Spec 20. The library is a fresh one in a temp folder (set before the window opened),
+            // holding the starter kit, so the picture is the same on every PC.
+            auto& doc = s.getDocument();
+            kit::fillEmptyKits (doc);   // the engine does this when a song opens; --no-audio has none
+            auto song = doc.getSong();
+            auto kitTrack = song.getTracks().front();
+            main.waitForLibrary (20000);
+            auto& b = main.getBrowser();
+            Pattern beat2;
+            for (auto& p : song.getPatterns()) if (p.getName() == "Beat 2") beat2 = p;
+            if (beat2.isValid()) main.openPattern (beat2.getId());
+            if (scene == 23)
+            {
+                b.showSimilarTo (kit::folder().getChildFile ("kick-1-trap-punch.wav").getFullPathName());
+                main.getGrid().refresh();
+                main.getGrid().selectRow (kitTrack.getRows()[0].getId());
+                main.getGrid().swapRowSound (1);
+            }
+            else
+            {
+                b.selectPlace (BrowserPanel::everywhere);
+                b.setSearchText ("trap");
             }
         }
         else if (scene >= 5 && scene <= 7)
