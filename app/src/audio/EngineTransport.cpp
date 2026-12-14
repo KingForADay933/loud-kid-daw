@@ -26,12 +26,15 @@ EngineTransport::EngineTransport (engine::ProcessorFactory factory)
     {
         if (onRecordingFinished) onRecordingFinished();
     };
+    openMidiInputs();
+    device.manager().addMidiInputDeviceCallback ({}, this);
     startTimerHz (60);
 }
 
 EngineTransport::~EngineTransport()
 {
     stopTimer();
+    device.manager().removeMidiInputDeviceCallback ({}, this);
     saveDeviceSettings();
     engine.stop();
     engine.detach();
@@ -218,9 +221,71 @@ juce::String EngineTransport::getStatusText() const
     return cachedStatus;
 }
 
+void EngineTransport::openMidiInputs()
+{
+    // Spec 16: Campus listens to every MIDI keyboard connected; nothing to set up.
+    juce::StringArray names;
+    for (auto& d : juce::MidiInput::getAvailableDevices())
+    {
+        if (! device.manager().isMidiInputDeviceEnabled (d.identifier))
+            device.manager().setMidiInputDeviceEnabled (d.identifier, true);
+        names.add (d.name);
+    }
+    midiInputNames = names;
+}
+
+juce::StringArray EngineTransport::getMidiInputNames() const { return midiInputNames; }
+
+void EngineTransport::setLiveMidiTarget (const juce::String& trackId, int noteChannel)
+{
+    liveChannel.store (noteChannel);
+    if (trackId == liveTrack) return;
+    // Notes still sounding on the old track would hang: all notes off there first.
+    if (liveTrack.isNotEmpty())
+        for (int ch = 1; ch <= 16; ++ch)
+            engine.sendLiveMidi (liveTrack, juce::MidiMessage::allNotesOff (ch));
+    liveTrack = trackId;
+    engine.setLiveInputTrack (trackId);
+}
+
+void EngineTransport::setMidiCapture (bool on)
+{
+    const juce::ScopedLock sl (captureLock);
+    captured.clear();
+    capturing.store (on);
+}
+
+std::vector<Transport::TimedMidi> EngineTransport::takeCapturedMidi()
+{
+    const juce::ScopedLock sl (captureLock);
+    std::vector<TimedMidi> out;
+    out.swap (captured);
+    return out;
+}
+
+void EngineTransport::handleIncomingMidiMessage (juce::MidiInput*, const juce::MidiMessage& in)
+{
+    // The MIDI driver's thread. Plays the instrument at once, and keeps the message (with where
+    // the player heard the music) while recording.
+    if (in.isActiveSense() || in.isMidiClock() || in.isSysEx()) return;
+    auto m = in;
+    const int ch = liveChannel.load();
+    if (ch >= 1 && ch <= 16 && m.getChannel() > 0) m.setChannel (ch);
+    engine.sendLiveInput (m);
+    if (! capturing.load()) return;
+    const auto heard = engine.getAudiblePosition() - engine.core().getCountInLeft();
+    const juce::ScopedLock sl (captureLock);
+    if (captured.size() < 100000) captured.push_back ({ m, heard });
+}
+
 void EngineTransport::timerCallback()
 {
     engine.service();
+    if (const auto now = juce::Time::getMillisecondCounter(); now - midiCheckedAt > 2000)
+    {
+        midiCheckedAt = now;
+        if (juce::MidiInput::getAvailableDevices().size() != midiInputNames.size()) openMidiInputs();
+    }
     followSongRate();
     const auto now = juce::Time::getMillisecondCounter();
     for (auto it = held.begin(); it != held.end();)

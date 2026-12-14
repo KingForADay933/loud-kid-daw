@@ -6,6 +6,7 @@
 #include "StepGridPanel.h"
 #include "MixerPanel.h"
 #include "Keymap.h"
+#include "MidiRecord.h"
 #include "SongSession.h"
 #include "StubTransport.h"
 #include "TimelinePanel.h"
@@ -101,6 +102,16 @@ private:
     void zoomTo (juce::int64 start, juce::int64 end);
     juce::String helpText() const;
     void startRecording();
+    // MIDI keyboard (Spec 16)
+    std::unique_ptr<patterns::MidiRecordSession> midiSession;
+    juce::int64 midiStopAtTick = -1, midiLastTick = 0;
+    /** Starts a MIDI pass on an armed instrument track. Returns false when it could not. */
+    bool startMidiRecording (const Track&, bool audioToo);
+    /** Timer: feeds the pass what was played, commits loop cycles, ends it when the transport stops. */
+    void midiTick();
+    void finishMidiRecording();
+    /** Where the keyboard plays: the armed instrument track, else the grid's track. */
+    void updateMidiTarget();
     void stepCompTake (int dir);
 
     SongSession session;

@@ -10,6 +10,7 @@
 using namespace campus;
 
 int runPatternTests (int& checks, int& failures); // PatternTests.cpp
+int runMidiRecordTests (int& checks, int& failures); // MidiRecordTests.cpp (Spec 16)
 int runVocalTests (int& checks, int& failures);   // VocalTests.cpp
 void testMixer (int& checks, int& failures);   // MixerTests.cpp (Spec 10)
 
@@ -499,6 +500,7 @@ int main()
     testClipboard();
     testTransport();
     runPatternTests (checks, failures);
+    runMidiRecordTests (checks, failures);
     testMixer (checks, failures);
     runExportTests (checks, failures);
     runVocalTests (checks, failures);

@@ -84,6 +84,8 @@ void EngineCore::collectGarbage()
 
 void EngineCore::stopNow (juce::int64 pos, bool discard) noexcept
 {
+    countInLeft.store (0);
+    countInPending = 0;
     if (punchedIn.load())
     {
         rec.mark (PassMark::Kind::punchOut, pos);
@@ -164,6 +166,9 @@ void EngineCore::applyCommand (const TransportCommand& c, juce::int64& pos, bool
                 punchedIn.store (false);
             }
             break;
+        case TransportCommand::Type::countIn:
+            countInPending = juce::jmax<juce::int64> (0, c.a);
+            break;
         case TransportCommand::Type::schedule:
             punchInAt = c.a;
             punchOutAt = c.b;
@@ -226,6 +231,9 @@ void EngineCore::process (const float* const* in, int numIn, float* const* out, 
             playing.store (true);
             play = true;
             disc = true;
+            countInTotal = countInPending;
+            countInLeft.store (countInPending);
+            countInPending = 0;
             startPendingPass (pos);
         }
         else
@@ -267,7 +275,11 @@ void EngineCore::process (const float* const* in, int numIn, float* const* out, 
                 disc = true;
             }
         }
-        if (play)
+        // Count-in (Spec 16): clicks only, the position holds still.
+        const auto countLeft = play ? countInLeft.load() : 0;
+        const bool counting = countLeft > 0;
+        if (counting) len = (int) juce::jmin<juce::int64> (len, countLeft);
+        if (play && ! counting)
         {
             auto limit = [&] (juce::int64 at) { if (at > pos && at - pos < len) len = (int) (at - pos); };
             limit (punchInAt);
@@ -286,7 +298,7 @@ void EngineCore::process (const float* const* in, int numIn, float* const* out, 
             outSub[(size_t) c] = out[c] != nullptr ? out[c] + done : nullptr;
 
         rec.capture (inSub.data(), numInSub, len);
-        if (play && rec.isWriting())
+        if (play && ! counting && rec.isWriting())
             rec.write (inSub.data(), numInSub, len);
 
         if (current != nullptr)
@@ -294,7 +306,9 @@ void EngineCore::process (const float* const* in, int numIn, float* const* out, 
             BlockInfo b;
             b.pos = pos;
             b.numSamples = len;
-            b.playing = play;
+            b.playing = play && ! counting;
+            b.countIn = counting;
+            b.countInPos = countInTotal - countLeft;
             b.punchedIn = punchedIn.load();
             b.discontinuity = disc;
             b.metronome = metronome.load();
@@ -311,7 +325,12 @@ void EngineCore::process (const float* const* in, int numIn, float* const* out, 
         }
         disc = false;
 
-        if (play)
+        if (counting)
+        {
+            countInLeft.store (countLeft - len);
+            if (countLeft - len <= 0) disc = true;
+        }
+        else if (play)
         {
             pos += len;
             if (loopOn && pos == loopEnd)
@@ -644,6 +663,8 @@ GraphInput Engine::resolve (std::shared_ptr<const SessionSnapshot> snap)
     // Forget what nothing uses any more (the graphs that still use them keep them alive).
     for (auto it = trackStates.begin(); it != trackStates.end();)
         it = trackIds.count (it->first) ? std::next (it) : trackStates.erase (it);
+    // The MIDI keyboard's track may have been added (or removed) by this change.
+    if (liveInputTrack.isNotEmpty()) setLiveInputTrack (liveInputTrack);
     for (auto it = slots.begin(); it != slots.end();)
         it = insertIds.count (it->first) ? std::next (it) : slots.erase (it);
     for (auto it = sendLevels.begin(); it != sendLevels.end();)
@@ -968,15 +989,47 @@ double Engine::recordMinutesLeft() const
     return (double) folder->getFolder().getBytesFreeOnVolume() / bytesPerSecond / 60.0;
 }
 
-void Engine::sendLiveMidi (const juce::String& trackId, const juce::MidiMessage& m)
+namespace
 {
-    auto it = trackStates.find (trackId);
-    if (it == trackStates.end() || m.getRawDataSize() > 3) return;
+juce::uint32 packMidi (const juce::MidiMessage& m) noexcept
+{
     const auto* d = m.getRawData();
     juce::uint32 packed = d[0];
     if (m.getRawDataSize() > 1) packed |= (juce::uint32) d[1] << 8;
     if (m.getRawDataSize() > 2) packed |= (juce::uint32) d[2] << 16;
-    it->second->liveMidi.push (packed);
+    return packed;
+}
+} // namespace
+
+void Engine::sendLiveMidi (const juce::String& trackId, const juce::MidiMessage& m)
+{
+    auto it = trackStates.find (trackId);
+    if (it == trackStates.end() || m.getRawDataSize() > 3 || m.getRawDataSize() < 1) return;
+    const juce::SpinLock::ScopedLockType sl (liveLock);
+    it->second->liveMidi.push (packMidi (m));
+}
+
+void Engine::setLiveInputTrack (const juce::String& trackId)
+{
+    auto it = trackStates.find (trackId);
+    auto target = it != trackStates.end() ? it->second : nullptr;
+    liveInputTrack = trackId;
+    const juce::SpinLock::ScopedLockType sl (liveLock);
+    liveInput.swap (target);   // the old target is released below, outside the lock
+}
+
+void Engine::sendLiveInput (const juce::MidiMessage& m) noexcept
+{
+    if (m.getRawDataSize() > 3 || m.getRawDataSize() < 1 || m.isSysEx()) return;
+    const juce::SpinLock::ScopedLockType sl (liveLock);
+    if (liveInput != nullptr) liveInput->liveMidi.push (packMidi (m));
+}
+
+void Engine::playWithCountIn (juce::int64 samples)
+{
+    if (isPlaying()) return;
+    engineCore.post ({ TransportCommand::Type::countIn, samples });
+    play();
 }
 
 Engine::Meter Engine::readMeter (const juce::String& trackId)

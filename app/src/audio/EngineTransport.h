@@ -9,7 +9,7 @@
 
 namespace campus
 {
-class EngineTransport final : public Transport, public MixerAudio, private juce::Timer
+class EngineTransport final : public Transport, public MixerAudio, private juce::Timer, private juce::MidiInputCallback
 {
 public:
     explicit EngineTransport (engine::ProcessorFactory factory);
@@ -49,6 +49,14 @@ public:
 
     juce::String getStatusText() const override;
 
+    // MIDI keyboard (Spec 16)
+    void setLiveMidiTarget (const juce::String& trackId, int noteChannel) override;
+    void setMidiCapture (bool on) override;
+    std::vector<TimedMidi> takeCapturedMidi() override;
+    juce::StringArray getMidiInputNames() const override;
+    void playWithCountIn (juce::int64 samples) override { engine.playWithCountIn (samples); }
+    bool isCountingIn() const override { return engine.core().getCountInLeft() > 0; }
+
     // MixerAudio
     Meter readMeter (const juce::String& trackId) override
     {
@@ -72,6 +80,9 @@ public:
 
 private:
     void timerCallback() override;
+    void handleIncomingMidiMessage (juce::MidiInput*, const juce::MidiMessage&) override;
+    /** Listens to every MIDI input, including ones plugged in later (checked every 2 s). */
+    void openMidiInputs();
     void followSongRate();
     static std::unique_ptr<juce::PropertiesFile> openSettings();
 
@@ -86,5 +97,14 @@ private:
     juce::String rateTriedFor;   // "<device>@<rate>" we last tried to switch, so a refusal is said once
     mutable juce::String cachedStatus;
     mutable juce::uint32 statusAt = 0;
+
+    // MIDI keyboard: the MIDI thread reads these.
+    std::atomic<int> liveChannel { 0 };
+    std::atomic<bool> capturing { false };
+    juce::CriticalSection captureLock;
+    std::vector<TimedMidi> captured;
+    juce::String liveTrack;
+    juce::uint32 midiCheckedAt = 0;
+    juce::StringArray midiInputNames;
 };
 } // namespace campus
