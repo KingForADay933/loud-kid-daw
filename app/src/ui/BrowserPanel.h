@@ -109,6 +109,8 @@ private:
     void addTreeChildren (const juce::String& placePath, const juce::String& folder, int indent);
     void toggleExpanded (const juce::String& id);
     void goUp();
+    void showResultsTop();
+    void clampScroll();
     int expanderRight (const Item&) const;
     void textEditorTextChanged (juce::TextEditor&) override;
     void textEditorReturnKeyPressed (juce::TextEditor&) override;
