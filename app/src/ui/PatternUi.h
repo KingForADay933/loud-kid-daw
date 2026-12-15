@@ -55,6 +55,8 @@ struct PatternUi
 
     std::function<void()> onOpenPianoRoll;   // the bottom panel switches tabs
     std::function<void()> onOpenGrid;
+    /** Opens the mixer with this strip selected (a kit sound's own channel, or the kit's). */
+    std::function<void (const juce::String& trackId)> onShowInMixer;
 
     Song song() const { return state.getDocument().getSong(); }
 

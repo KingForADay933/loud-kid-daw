@@ -123,6 +123,9 @@ struct Row : Node
     RowKind getKind() const { return rowKindFrom (state[P::kind]); }
     juce::String getTarget() const { return state[P::target]; }      // Talent Show pad name, e.g. "A1"
     int getRoot() const { return state[P::root]; }                   // MIDI note
+    /** Format 9: the mixer channel (a bus or group track's id) this row's sound plays through
+        instead of its track's own strip. Empty = the track's strip (the kit's channel). */
+    juce::String getOutput() const { return state[P::output].toString(); }
 };
 
 struct Fade : Node

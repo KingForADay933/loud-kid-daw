@@ -160,6 +160,9 @@ private:
     juce::WaitableEvent wake;
 };
 
+/** A kit sound on its own mixer channel, for live notes (format 9): which notes its voice takes. */
+struct LiveVoice { int channel = 1, note = -1; std::shared_ptr<TrackState> state; };
+
 /** Everything the app (the window, the booth, the mixer) calls. Message thread only.
 
     Typical use:
@@ -361,6 +364,10 @@ private:
     juce::SpinLock liveLock;                    // two senders (message thread, MIDI thread) share each queue
     juce::String liveInputTrack;
     std::shared_ptr<TrackState> liveInput;
+    /** Kit sounds on their own mixer channels (format 9): a key or pad played live goes to the
+        voice that plays that sound, so it sounds (and meters) where the pattern's notes do. */
+    std::map<juce::String, std::vector<LiveVoice>> liveVoices;   // kit track id -> its voices (message thread)
+    std::vector<LiveVoice> liveInputVoices;                      // the MIDI keyboard track's, under liveLock
     std::map<juce::String, std::shared_ptr<InsertSlot>> slots;
     std::map<juce::String, std::shared_ptr<std::atomic<float>>> sendLevels;
     std::map<juce::String, std::shared_ptr<TrackStream>> streams;

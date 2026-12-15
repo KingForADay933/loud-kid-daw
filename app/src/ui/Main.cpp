@@ -16,6 +16,8 @@
 //                                  26 step grid: hat rolls on the Kit, a sliding 808 under it,
 //                                  27 the 808's panel (26 and 27 also save the song, for --bounce)
 //                                  28 sound browser: an added sample folder keeps its subfolders
+//                                  29 step grid: every kit sound on its own mixer channel (row chips),
+//                                  30 the mixer with those channels
 //                                  opens the demo, saves a picture of the window, then quits
 //   Campus --no-audio              runs without the audio engine (silent; the playhead still moves)
 //   Campus --bounce out.wav [--seconds N] [--pattern] [song.campus]
@@ -826,6 +828,29 @@ private:
             auto& b = main.getBrowser();
             b.setExpanded (samples.getChildFile ("Melodic").getFullPathName(), true);
             b.selectPlace (samples.getChildFile ("Drums").getFullPathName());
+        }
+        else if (scene == 29 || scene == 30)
+        {
+            // Kit sounds on their own mixer channels (format 9): the demo kit split, Snare left on
+            // the kit. 29: the step grid's channel chips. 30: the mixer, the kick's channel picked.
+            auto& doc = s.getDocument();
+            SongEditor ed (doc);
+            auto kit = doc.getSong().getTracks().front();
+            ed.splitKitToChannels (kit.getId());
+            kit = doc.getSong().findTrack (kit.getId());
+            juce::String kickBus;
+            for (auto& r : kit.getRows())
+            {
+                if (r.getName().containsIgnoreCase ("snare")) ed.setRowOutput (kit.getId(), r.getId(), {});
+                if (kickBus.isEmpty() && r.getName().containsIgnoreCase ("kick")) kickBus = r.getOutput();
+            }
+            if (auto p = doc.getSong().getPatterns(); ! p.empty()) main.openPattern (p.front().getId());
+            if (scene == 30)
+            {
+                main.getMixer().setDemoMeters (true);
+                main.setMixerOpen (true, true);
+                main.getMixer().selectStrip (kickBus);
+            }
         }
         else if (scene == 23 || scene == 24)
         {

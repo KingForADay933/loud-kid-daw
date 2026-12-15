@@ -252,6 +252,20 @@ public:
     void setRowKind (const juce::String& trackId, const juce::String& rowId, RowKind);
     /** Points a row at another Talent Show pad (a sound dropped on it, Spec 6). */
     void setRowTarget (const juce::String& trackId, const juce::String& rowId, const juce::String& pad, int rootNote);
+    /** Format 9: plays a row's sound through its own mixer channel (a bus or group track) instead
+        of the kit's strip; an empty target sends it back to the kit's strip. Refuses anything that
+        is not a bus or group (master, the mix bus, a cue bus, an ordinary track). */
+    juce::Result setRowOutput (const juce::String& trackId, const juce::String& rowId, const juce::String& busId);
+    /** "Give every sound its own mixer channel" (FL's split-to-mixer): one plain bus per row that
+        plays a Talent Show pad and has no channel yet, named after the row, placed right after the
+        kit in track order and feeding wherever the kit feeds. One undo step. Returns how many
+        channels were made (0 = nothing to split). With a row id: a new channel for that row
+        only, even if it already has one ("New channel for this sound"). */
+    int splitKitToChannels (const juce::String& trackId, const juce::String& rowId = {});
+    /** Sends every row of the track back to the kit's own strip. The buses stay. One undo step. */
+    void clearRowOutputs (const juce::String& trackId);
+    /** True for a track a row may play through: a plain or FX bus, or a group. */
+    static bool canTakeRowOutput (const Track&);
     /** One pad of a track's Talent Show (its `extra.pads` entry, Spec 7); a void var clears it. */
     void setInstrumentPad (const juce::String& trackId, const juce::String& pad, const juce::var& padEntry);
 

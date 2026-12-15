@@ -164,7 +164,19 @@ struct TrackInfo
     Monitor monitor = Monitor::autoMode;
     int inputFirst = -1, inputChannels = 0; // physical input (0 = In 1), 1 or 2 channels
 
+    /** A kit sound on its own mixer channel (row "output", format 9) plays through a "voice": an
+        extra track the snapshot adds after the song's own, with its own copy of the kit's
+        instrument (only that pad), only that row's notes, a unity strip and the row's bus as its
+        output. voiceOf is the kit track's index; -1 on every ordinary track. Its id is
+        "<kit track id>/<row id>", its instrument's "<instrument id>/<row id>". */
+    int voiceOf = -1;
+    juce::String voiceRow;
+    /** Voices only: which of the kit's notes it takes. channel 1 = a hit row's pad note; channel
+        2 to 16 = a chromatic pad, every note on that channel. */
+    int voiceChannel = 0, voiceNote = -1;
+
     bool isBus() const { return type == TrackType::bus || type == TrackType::group || type == TrackType::master; }
+    bool isVoice() const { return voiceOf >= 0; }
 };
 
 struct SessionSnapshot
