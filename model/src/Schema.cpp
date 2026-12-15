@@ -109,6 +109,7 @@ std::map<juce::String, std::vector<Field>> buildTable()
     t[N::Row.toString()] = {
         { P::id, K::string }, { P::name, K::string }, { P::kind, K::string }, { P::target, K::string },
         { P::root, K::integer }, { P::color, K::string }, { P::mute, K::boolean }, { P::solo, K::boolean },
+        { P::output, K::string }, // format 9: the row's own mixer channel (a bus id); only when set
     };
     t[N::Lane.toString()] = { { P::id, K::string }, { P::clips, K::list, N::Clip } };
     t[N::Clip.toString()] = {

@@ -128,6 +128,9 @@ const std::vector<MigrationStep>& shippedMigrations()
         // 7 -> 8 (step-grid rolls): adds optional note keys only ("rollTicks", "rollVelocity",
         // "rollPitch"). Nothing to change.
         { 7, [] (juce::var&) { return juce::Result::ok(); } },
+        // 8 -> 9 (kit sounds on their own mixer channels): adds the optional row key "output"
+        // only. Nothing to change.
+        { 8, [] (juce::var&) { return juce::Result::ok(); } },
     };
     return steps;
 }

@@ -1,5 +1,6 @@
 // LKA Campus mixer panel. AGPLv3.
 #include "MixerPanel.h"
+#include "NameBox.h"
 #include "BuiltinInserts.h"
 #include "Ducker.h"
 #include "Bass808.h"
@@ -887,10 +888,34 @@ public:
         drag = Drag::none;
     }
 
+    /** Rename in place: the box covers the strip's name, focused with the name selected. Enter or
+        clicking away keeps it, Esc cancels. The master strip keeps its name. */
+    void rename()
+    {
+        auto t = track();
+        if (! t.isValid() || isMaster()) return;
+        auto r = layout().title;
+        r.removeFromLeft (16);
+        nameEditor = std::make_unique<juce::TextEditor>();
+        nameEditor->setFont (font (13.0f, true));
+        nameEditor->setText (t.getName(), false);
+        nameEditor->setBounds (r.withSizeKeepingCentre (r.getWidth(), 20));
+        addAndMakeVisible (*nameEditor);
+        namebox::focusAndSelectAll (*nameEditor);
+        namebox::wireCommitCancel (*nameEditor, [this] (bool commit)
+        {
+            if (nameEditor == nullptr) return;
+            const auto text = nameEditor->getText().trim();
+            if (commit && text.isNotEmpty() && text != track().getName()) SongEditor (panel.doc()).renameTrack (trackId, text);
+            juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<Strip> (this)] { if (sp) sp->nameEditor.reset(); });
+        });
+    }
+
     void mouseDoubleClick (const juce::MouseEvent& e) override
     {
         const auto l = layout();
         SongEditor ed (panel.doc());
+        if (l.title.contains (e.getPosition())) { rename(); return; }
         if (l.fader.expanded (6, 0).contains (e.getPosition()))   // Spec 10: 0 dB
         {
             if (! aw().set (ref (autom::ParamId::fader), 0.0)) ed.setFader (trackId, 0.0);
@@ -950,7 +975,7 @@ public:
                     tip = ins.isValid() ? panel.insertLabel (ins, nullptr) + ": click to open, dot to bypass, drag to reorder, right-click for more"
                                         : juce::String ("Click to add a plug-in");
                 }
-            if (l.title.contains (e.getPosition())) tip = t.getName() + ": click to show its routing";
+            if (l.title.contains (e.getPosition())) tip = t.getName() + (isMaster() ? juce::String (": click to show its routing") : juce::String (": click to show its routing, double-click to rename"));
             if (l.instrument.contains (e.getPosition()) && t.getType() == TrackType::instrument)
                 tip = "Instrument: click to open it, click the arrow (or right-click) to change it: Talent Show, 808 or a VST3 instrument";
             if (l.fader.expanded (6, 0).contains (e.getPosition())) tip = "Fader: double-click for 0 dB, Ctrl-drag for fine moves, right-click for automation";
@@ -1003,6 +1028,7 @@ private:
     ParamRef held;
     Drag drag = Drag::none;
     int dragSlot = -1, sendScroll = 0;
+    std::unique_ptr<juce::TextEditor> nameEditor;   // open while renaming
     juce::String dragSendId;
     double startPos = 0.0;
     GestureScope gesture;
@@ -1143,7 +1169,7 @@ void MixerPanel::paint (juce::Graphics& g)
     g.drawText ("Mixer", header.reduced (10, 0), juce::Justification::centredLeft);
     g.setColour (Pal::muted());
     g.setFont (font (11.0f));
-    g.drawText (selected.isEmpty() ? "Click a strip's name to see and change its routing"
+    g.drawText (selected.isEmpty() ? "Click a strip's name to see and change its routing, double-click it to rename"
                                    : "Arrow: click = send at 0 dB, Ctrl-click = output, right-click = sidechain",
                 header.reduced (64, 0).withTrimmedRight (260), juce::Justification::centredLeft, true);
 
@@ -1594,6 +1620,7 @@ void MixerPanel::showStripMenu (const juce::String& trackId)
     auto t = doc().getSong().findTrack (trackId);
     juce::PopupMenu m;
     m.addSectionHeader (t.getName());
+    m.addItem (6, "Rename", t.getType() != TrackType::master);
     m.addItem (1, "Show routing", true, selected == trackId);
     m.addItem (2, "Reset fader to 0 dB");
     m.addItem (3, "Delete " + juce::String (t.getType() == TrackType::group ? "group" : "bus"), isDeletable (t) && t.isBus());
@@ -1602,10 +1629,29 @@ void MixerPanel::showStripMenu (const juce::String& trackId)
     for (int i = 0; i < 5; ++i) modes.addItem (40 + i, autom::modeName ((autom::Mode) i));
     m.addSubMenu ("Automation mode", modes, ! t.getAutomation().empty());
     m.addItem (5, "Show automation lanes");
+    // Kit sounds on their own channels (format 9), as in the step grid's "Mixer channels".
+    if (t.getType() == TrackType::instrument && t.getInstrument().getType() == InsertType::talentShow)
+    {
+        bool anyRouted = false;
+        for (auto& r : t.getRows()) anyRouted = anyRouted || SongEditor::canTakeRowOutput (doc().getSong().findTrack (r.getOutput()));
+        m.addSeparator();
+        m.addItem (8, "Give every sound its own mixer channel");
+        m.addItem (9, "Send every sound back to this channel", anyRouted);
+    }
     m.showMenuAsync (juce::PopupMenu::Options(), [this, trackId] (int r)
     {
+        if (r == 8)
+        {
+            const int made = SongEditor (doc()).splitKitToChannels (trackId);
+            say (made == 0 ? juce::String ("Every sound in this kit already has its own channel.")
+                           : juce::String (made) + " mixer channel" + (made == 1 ? "" : "s") + " made, one per sound. Ctrl+Z undoes it.");
+        }
+        if (r == 9) SongEditor (doc()).clearRowOutputs (trackId);
         if (r >= 40 && r < 45) SongEditor (doc()).setTrackAutoMode (trackId, (autom::Mode) (r - 40));
         if (r == 5) state.showAutomationFor ({ trackId, autom::ParamId::fader, {} });
+        if (r == 6) for (auto& list : { &strips, &pinned })
+                        for (auto& st : *list)
+                            if (st->trackId == trackId) { st->rename(); return; }
         if (r == 1) selectStrip (selected == trackId ? juce::String() : trackId);
         if (r == 2) SongEditor (doc()).setFader (trackId, 0.0);
         if (r == 3) SongEditor (doc()).deleteTrack (trackId);

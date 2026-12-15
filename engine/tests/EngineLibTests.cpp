@@ -1304,6 +1304,71 @@ void testSnapshotRouting()
     const auto& master = snap->tracks[(size_t) snap->indexOf (rig.doc->getSong().getMaster().getId())];
     expect (master.output.firstChannel == 0 && master.output.numChannels == 2 && master.soloSafe, "master to Out 1+2, solo-safe");
 }
+
+void testKitChannels()
+{
+    section ("Kit sounds on their own mixer channels (format 9): voices, notes, live keys");
+    Rig rig ("kitchannels", true);
+    auto& ed = *rig.ed;
+    const auto kit = ed.addTrack (TrackType::instrument, "Drums");
+    const auto kick = ed.addRow (kit, "Kick", RowKind::hit, "A1", 60);
+    const auto snare = ed.addRow (kit, "Snare", RowKind::hit, "A2", 60);
+    const auto keys = ed.addRow (kit, "Keys", RowKind::note, "A5", 60);
+    auto pad = [] (const char* file) { auto* o = new juce::DynamicObject(); o->setProperty ("file", file); return juce::var (o); };
+    ed.setInstrumentPad (kit, "A1", pad ("starter:kick.wav"));
+    ed.setInstrumentPad (kit, "A2", pad ("starter:snare.wav"));
+    const auto p = ed.addPattern (kit, "Beat");
+    ed.setStep (p, kick, 0, true);
+    ed.setStep (p, kick, 8, true);
+    ed.setStep (p, snare, 4, true);
+    ed.setStep (p, keys, 2, true);
+    const int split = ed.splitKitToChannels (kit);
+    // Keys has its own channel too; leave Snare on the kit to check both paths.
+    ed.setRowOutput (kit, snare, {});
+    expect (split == 3, "three rows, three channels");
+    rig.rebuild();
+
+    const auto snap = rig.engine.currentSnapshot();
+    const auto song = rig.doc->getSong();
+    const auto kickBus = song.findTrack (kit).getRows()[0].getOutput();
+    const int ki = snap->indexOf (kit), vi = snap->indexOf (kit + "/" + kick), keysVi = snap->indexOf (kit + "/" + keys);
+    expect (ki >= 0 && vi > ki && keysVi > ki && snap->indexOf (kit + "/" + snare) < 0, "a voice per routed row, after the song's tracks");
+    if (ki < 0 || vi < 0 || keysVi < 0) return;
+    const auto& kt = snap->tracks[(size_t) ki];
+    const auto& v = snap->tracks[(size_t) vi];
+    expect (v.isVoice() && v.voiceOf == ki && v.output.track == snap->indexOf (kickBus), "the kick's voice feeds the kick's bus");
+    expect (std::all_of (kt.notes.begin(), kt.notes.end(), [] (auto& n) { return n.channel == 1 && n.note == 37; }) && ! kt.notes.empty(),
+            "the kit keeps only the snare's notes");
+    expect (v.notes.size() == 2 && std::all_of (v.notes.begin(), v.notes.end(), [] (auto& n) { return n.note == 36; }), "the voice plays the kick's two hits");
+    const auto& kv = snap->tracks[(size_t) keysVi];
+    expect (kv.notes.size() == 1 && kv.notes[0].channel >= 2, "the chromatic row's voice takes its channel");
+    const auto pads = v.instrument->extra.getProperty ("pads", {});
+    expect (pads.hasProperty ("A1") && ! pads.hasProperty ("A2") && v.instrument->id == kt.instrument->id + "/" + kick,
+            "the voice's own Talent Show has only the kick's pad");
+
+    auto* kitLog = dynamic_cast<MidiLog*> (made[kt.instrument->id]);
+    auto* kickLog = dynamic_cast<MidiLog*> (made[v.instrument->id]);
+    expect (kitLog != nullptr && kickLog != nullptr, "each has its own processor");
+    if (kitLog == nullptr || kickLog == nullptr) return;
+    const auto bar = song.getTempoMap().ticksToSamples (3840);
+    kitLog->events.clear(); kickLog->events.clear();
+    rig.engine.play();
+    rig.run ((int) (bar / block) - 1);
+    rig.engine.stop();
+    rig.run (2);
+    auto ons = [] (MidiLog* l, int note) { int c = 0; for (auto& e : l->events) if (e.on && e.note == note) ++c; return c; };
+    expect (ons (kickLog, 36) == 2 && ons (kitLog, 36) == 0 && ons (kitLog, 37) == 1, "kick plays on its channel, snare on the kit");
+
+    kitLog->events.clear(); kickLog->events.clear();
+    rig.engine.sendLiveMidi (kit, juce::MidiMessage::noteOn (1, 36, (juce::uint8) 100));
+    rig.engine.sendLiveMidi (kit, juce::MidiMessage::noteOn (1, 37, (juce::uint8) 100));
+    rig.run (1);
+    expect (ons (kickLog, 36) == 1 && ons (kitLog, 36) == 0 && ons (kitLog, 37) == 1, "a live kick key plays on the kick's channel");
+
+    ed.clearRowOutputs (kit);
+    rig.rebuild();
+    expect (rig.engine.currentSnapshot()->indexOf (kit + "/" + kick) < 0, "sent back: no voices");
+}
 } // namespace
 
 // ---- Capture buffer (Spec 19) ------------------------------------------------------------------
@@ -1530,6 +1595,7 @@ int main (int argc, char** argv)
     testCountIn();
     testClipGainAndFx();
     testSnapshotRouting();
+    testKitChannels();
     testCaptureBuffer();
     testCapture();
     testPreview();

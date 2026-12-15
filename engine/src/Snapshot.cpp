@@ -2,6 +2,7 @@
 #include "Snapshot.h"
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <algorithm>
+#include <set>
 #include <cmath>
 
 namespace campus::engine
@@ -448,6 +449,70 @@ void audioClipRegions (TrackInfo& info, const Track& track, SessionSnapshot& sna
         }
     }
 }
+/** Kit sounds on their own mixer channels (format 9): moves each routed row's notes off its kit
+    track onto a voice track of its own (see TrackInfo::voiceOf). Talent Show kits only. */
+void addVoices (SessionSnapshot& snap, const std::vector<Track>& tracks)
+{
+    const size_t songTracks = snap.tracks.size();
+    snap.tracks.reserve (songTracks * 2);
+    for (size_t ti = 0; ti < songTracks && ti < tracks.size(); ++ti)
+    {
+        const auto& t = tracks[ti];
+        if (snap.tracks[ti].type != TrackType::instrument || ! snap.tracks[ti].instrument.has_value()
+            || snap.tracks[ti].instrument->type != InsertType::talentShow)
+            continue;
+        std::set<std::pair<int, int>> taken; // two rows on one pad: the first one's channel wins
+        for (auto& row : t.getRows())
+        {
+            const int target = snap.indexOf (row.getOutput());
+            if (target < 0 || target == (int) ti || ! snap.tracks[(size_t) target].isBus()
+                || snap.tracks[(size_t) target].type == TrackType::master)
+                continue;
+            const auto& kit = snap.tracks[ti];
+            int channel = 1, note = -1;
+            if (row.getKind() == RowKind::hit)
+            {
+                note = padNote (row.getTarget());
+                if (note < 0) continue;
+            }
+            else
+            {
+                if (row.getTarget().isEmpty()) continue;
+                channel = chromaticChannel (kit.instrument, row.getTarget());
+            }
+            if (! taken.insert ({ channel, note }).second) continue;
+
+            TrackInfo v;
+            v.id = kit.id + "/" + row.getId();
+            v.name = kit.name + " " + row.getName();
+            v.type = TrackType::instrument;
+            v.output.track = target;
+            v.mute = kit.mute;
+            v.voiceOf = (int) ti;
+            v.voiceRow = row.getId();
+            v.voiceChannel = channel;
+            v.voiceNote = note;
+            // Its own Talent Show with just this pad: a new sample on another pad leaves it alone.
+            auto inst = *kit.instrument;
+            inst.id = kit.instrument->id + "/" + row.getId();
+            auto* pads = new juce::DynamicObject();
+            const auto pad = kit.instrument->extra.getProperty ("pads", {}).getProperty (row.getTarget(), {});
+            if (! pad.isVoid()) pads->setProperty (row.getTarget(), pad);
+            auto extra = kit.instrument->extra.clone();
+            if (extra.getDynamicObject() == nullptr) extra = juce::var (new juce::DynamicObject());
+            extra.getDynamicObject()->setProperty ("pads", juce::var (pads));
+            inst.extra = extra;
+            v.instrument = inst;
+
+            auto& kitNotes = snap.tracks[ti].notes;
+            auto mine = [&] (const NoteEvent& n) { return n.channel == channel && (note < 0 || n.note == note); };
+            for (auto& n : kitNotes)
+                if (mine (n)) v.notes.push_back (n);
+            kitNotes.erase (std::remove_if (kitNotes.begin(), kitNotes.end(), mine), kitNotes.end());
+            snap.tracks.push_back (std::move (v));
+        }
+    }
+}
 } // namespace
 
 SessionSnapshot makeSnapshot (const Song& song, const juce::File& folder, const SnapshotOptions& options)
@@ -682,6 +747,7 @@ SessionSnapshot makeSnapshot (const Song& song, const juce::File& folder, const 
         snap.loopStart = 0;
         snap.loopEnd = snap.patternLoopLength;
     }
+    addVoices (snap, tracks);
     return snap;
 }
 } // namespace campus::engine

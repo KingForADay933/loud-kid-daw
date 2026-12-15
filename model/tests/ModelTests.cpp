@@ -242,7 +242,7 @@ static void testFileFormat()
     const auto text = save (*doc);
     expect (text == save (*doc), "two saves are byte-identical");
     expect (! text.containsChar ('\r'), "Unix line endings");
-    expect (text.startsWith ("{\n  \"format\": \"campus-song\",\n  \"formatVersion\": 8,"), "header first");
+    expect (text.startsWith ("{\n  \"format\": \"campus-song\",\n  \"formatVersion\": 9,"), "header first");
     expect (text.contains ("\"pitch\": {") && text.contains ("\"targetNote\": 67") && text.contains ("\"voiceRange\": \"mid\"")
                 && text.contains ("\"split\": true") && text.indexOf ("\"fadeOut\"") < text.indexOf ("\"pitch\""),
             "format 4: a clip's pitch edits, after its fades");
@@ -395,7 +395,35 @@ static void testFileFormat()
         const auto ft = fixture8.loadFileAsString();
         auto f = SessionJson::read (ft);
         expect (f.result.wasOk() && f.fileVersion == 8, "fixture v8 loads");
-        expect (SessionJson::write (f.song, f.savedBy) == ft, "fixture v8 re-saves byte for byte");
+        expect (SessionJson::write (f.song, f.savedBy) == SessionJson::write (fixtureSong()->getTree(), f.savedBy),
+                "fixture v8 matches today's fixture song");
+    }
+
+    auto fixture9 = juce::File (CAMPUS_MODEL_FIXTURES).getChildFile ("format-v9").getChildFile ("Late Night.campus");
+    expect (fixture9.existsAsFile(), "format-v9 fixture is in the repo");
+    if (fixture9.existsAsFile())
+    {
+        const auto ft = fixture9.loadFileAsString();
+        auto f = SessionJson::read (ft);
+        expect (f.result.wasOk() && f.fileVersion == 9, "fixture v9 loads");
+        expect (SessionJson::write (f.song, f.savedBy) == ft, "fixture v9 re-saves byte for byte");
+    }
+
+    // Kit sounds on their own channels (format 9): only a routed row carries "output".
+    {
+        auto doc = createNewSong();
+        SongEditor ed (*doc);
+        auto song = doc->getSong();
+        auto kit = trackNamed (song, "Kit");
+        const auto kick = kit.getRows()[0].getId();
+        const auto bus = ed.addTrack (TrackType::bus, "Kick Bus", BusKind::plain);
+        expect (ed.setRowOutput (kit.getId(), kick, bus).wasOk(), "a row can play through a bus");
+        const auto text = SessionJson::write (doc->getTree(), "Campus test");
+        expect (text.contains ("\"output\": \"" + bus + "\"") , "the row saves its channel");
+        auto back = SessionJson::read (text);
+        auto rows = Song (back.song).findTrack (kit.getId()).getRows();
+        expect (back.result.wasOk() && rows[0].getOutput() == bus && rows[1].getOutput().isEmpty() && ! rows[1].state.hasProperty (P::output),
+                "it reads back; other rows stay plain");
     }
 
     // Rolls (format 8): only rolled notes carry the keys, and they read back.
@@ -441,9 +469,9 @@ static void testUnknownAndNewer()
             "unknown keys written back on save");
     expect (SessionJson::write (SessionJson::read (resaved).song, "Campus test") == resaved, "stable after a second round trip");
 
-    auto newer = text.replaceFirstOccurrenceOf ("\"formatVersion\": 8", "\"formatVersion\": 9");
+    auto newer = text.replaceFirstOccurrenceOf ("\"formatVersion\": 9", "\"formatVersion\": 10");
     auto n = SessionJson::read (newer);
-    expect (n.result.wasOk() && n.newerThanApp && n.fileVersion == 9, "newer file opens, flagged newer");
+    expect (n.result.wasOk() && n.newerThanApp && n.fileVersion == 10, "newer file opens, flagged newer");
 
     auto broken = text.replaceFirstOccurrenceOf ("\"bpm\": 140.0", "\"bpm\": \"fast\"");
     auto b = SessionJson::read (broken);
@@ -464,10 +492,10 @@ static void testMigrations()
     expect (r.wasOk() && (int) root["b"] == 2 && (int) root["formatVersion"] == 3, "1 -> 2 -> 3 in order");
     juce::var root2 (new juce::DynamicObject());
     expect (migrate (root2, 1, 4, steps).failed(), "a missing step fails instead of guessing");
-    expect (shippedMigrations().size() == 7 && shippedMigrations()[0].fromVersion == 1 && shippedMigrations()[1].fromVersion == 2
+    expect (shippedMigrations().size() == 8 && shippedMigrations()[7].fromVersion == 8 && shippedMigrations()[0].fromVersion == 1 && shippedMigrations()[1].fromVersion == 2
                 && shippedMigrations()[2].fromVersion == 3 && shippedMigrations()[3].fromVersion == 4 && shippedMigrations()[4].fromVersion == 5
                 && shippedMigrations()[5].fromVersion == 6 && shippedMigrations()[6].fromVersion == 7,
-            "seven steps shipped: 1 -> 2 up to 7 -> 8");
+            "eight steps shipped: 1 -> 2 up to 8 -> 9");
 }
 
 static void testClipPitch()
@@ -1357,7 +1385,7 @@ static void testSongFolder()
     expect (folder.getFolder() == newFolder && loaded.doc->getSong().getName() == "Late Night v2", "document now belongs to the new folder");
 
     // A file from a newer Campus opens read-only and is never saved over.
-    auto newerText = session.loadFileAsString().replace ("\"formatVersion\": 8", "\"formatVersion\": 9");
+    auto newerText = session.loadFileAsString().replace ("\"formatVersion\": 9", "\"formatVersion\": 10");
     writeFileAtomically (session, newerText);
     auto newer = SongFolder (folderFile).load();
     expect (newer.result.wasOk() && newer.readOnly && newer.doc->isReadOnly(), "newer file opens read-only");
@@ -1373,6 +1401,71 @@ static int writeFixtures (const juce::File& dir)
     auto r = writeFileAtomically (v1.getChildFile ("Late Night.campus"), SessionJson::write (doc->getTree(), "Campus 0.0.1"));
     std::printf ("%s\n", r.wasOk() ? "fixtures written" : r.getErrorMessage().toRawUTF8());
     return r.wasOk() ? 0 : 1;
+}
+
+static void testKitChannels()
+{
+    section ("Kit sounds on their own mixer channels (format 9)");
+    auto doc = createNewSong();
+    SongEditor ed (*doc);
+    auto s = doc->getSong();
+    auto kit = trackNamed (s, "Kit");
+    const auto kitId = kit.getId();
+    const auto rows = kit.getRows();
+    const int before = (int) s.getTracks().size();
+    const int kitIndex = [&] { auto t = s.getTracks(); for (size_t i = 0; i < t.size(); ++i) if (t[i].getId() == kitId) return (int) i; return -1; }();
+
+    // Only buses and groups take a sound.
+    expect (ed.setRowOutput (kitId, rows[0].getId(), s.getMaster().getId()).failed(), "not the master");
+    expect (ed.setRowOutput (kitId, rows[0].getId(), s.getMixBus().getId()).failed(), "not the mix bus");
+    expect (ed.setRowOutput (kitId, rows[0].getId(), kitId).failed(), "not an ordinary track");
+
+    const int made = ed.splitKitToChannels (kitId);
+    int padRows = 0;
+    for (auto& r : rows) if (r.getTarget().isNotEmpty()) ++padRows;
+    expect (made == padRows && made > 0 && (int) s.getTracks().size() == before + made, "one channel per pad row");
+    auto tracks = s.getTracks();
+    bool inOrder = true, named = true, feeds = true;
+    for (int i = 0; i < made; ++i)
+    {
+        auto bus = tracks[(size_t) (kitIndex + 1 + i)];
+        auto row = s.findTrack (kitId).getRows()[(size_t) i];
+        inOrder = inOrder && row.getOutput() == bus.getId() && bus.getBusKind() == BusKind::plain;
+        named = named && bus.getName() == row.getName();
+        feeds = feeds && bus.getOutput() == kit.getOutput();
+    }
+    expect (inOrder, "each row's channel sits right after the kit, in row order");
+    expect (named, "named after its row");
+    expect (feeds, "and feeds where the kit feeds");
+    expect (ed.splitKitToChannels (kitId) == 0, "splitting again makes nothing");
+
+    // One row, a fresh channel; then back to the kit.
+    const auto firstBus = s.findTrack (kitId).getRows()[0].getOutput();
+    expect (ed.splitKitToChannels (kitId, rows[0].getId()) == 1 && s.findTrack (kitId).getRows()[0].getOutput() != firstBus,
+            "New channel for this sound: a new one even when it had one");
+    expect (ed.setRowOutput (kitId, rows[0].getId(), {}).wasOk() && s.findTrack (kitId).getRows()[0].getOutput().isEmpty(),
+            "back to the kit's channel");
+
+    // Deleting a sound's channel sends it back to the kit.
+    const auto secondBus = s.findTrack (kitId).getRows()[1].getOutput();
+    ed.deleteTrack (secondBus);
+    expect (! s.findTrack (kitId).getRows()[1].state.hasProperty (P::output), "a deleted channel's sound goes back to the kit");
+
+    ed.clearRowOutputs (kitId);
+    bool none = true;
+    for (auto& r : s.findTrack (kitId).getRows()) none = none && ! r.state.hasProperty (P::output);
+    expect (none, "Send every sound back clears every row");
+
+    // The whole split is one undo step.
+    auto doc2 = createNewSong();
+    SongEditor ed2 (*doc2);
+    const auto k2 = trackNamed (doc2->getSong(), "Kit").getId();
+    const int n2 = (int) doc2->getSong().getTracks().size();
+    ed2.splitKitToChannels (k2);
+    doc2->undoLast();
+    bool cleared = true;
+    for (auto& r : doc2->getSong().findTrack (k2).getRows()) cleared = cleared && r.getOutput().isEmpty();
+    expect ((int) doc2->getSong().getTracks().size() == n2 && cleared, "one Ctrl+Z undoes the whole split");
 }
 
 static void testPatternEditing()
@@ -1475,6 +1568,7 @@ int main (int argc, char** argv)
     testFreeTakes();
     testTimeAndClips();
     testMixerAndTracks();
+    testKitChannels();
     testSongFolder();
 
     std::printf ("\n%d checks, %d failed\n", checks, failures);
