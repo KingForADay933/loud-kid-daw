@@ -1,5 +1,6 @@
 // LKA Campus timeline panel. AGPLv3.
 #include "TimelinePanel.h"
+#include "NameBox.h"
 #include "MixerLogic.h"
 #include "Processor.h"
 
@@ -487,8 +488,7 @@ void TrackHeaders::renameTake (const juce::String& trackId, const juce::String& 
     nameEditor->setText (vocal::takeName (track, take), false);
     nameEditor->setBounds (28, y + 8, 110, 22);
     addAndMakeVisible (*nameEditor);
-    nameEditor->selectAll();
-    nameEditor->grabKeyboardFocus();
+    namebox::focusAndSelectAll (*nameEditor);
     auto finish = [this, takeId] (bool commit)
     {
         if (nameEditor == nullptr) return;
@@ -496,9 +496,7 @@ void TrackHeaders::renameTake (const juce::String& trackId, const juce::String& 
         if (commit) SongEditor (state.getDocument()).renameTake (takeId, text);
         juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<TrackHeaders> (this)] { if (sp) sp->nameEditor.reset(); });
     };
-    nameEditor->onReturnKey = [finish] { finish (true); };
-    nameEditor->onEscapeKey = [finish] { finish (false); };
-    nameEditor->onFocusLost = [finish] { finish (true); };
+    namebox::wireCommitCancel (*nameEditor, finish);
 }
 
 void TrackHeaders::showTakeMenu (const juce::String& trackId, const juce::String& takeId, int y)
@@ -903,8 +901,7 @@ void TrackHeaders::renameTrack (const TimelineRow& r, int y)
     const int x = 24 + r.depth * 12;
     nameEditor->setBounds (x, y + 4, getWidth() - x - 8, 22);
     addAndMakeVisible (*nameEditor);
-    nameEditor->selectAll();
-    nameEditor->grabKeyboardFocus();
+    namebox::focusAndSelectAll (*nameEditor);
     auto finish = [this, id = r.track.getId()] (bool commit)
     {
         if (nameEditor == nullptr) return;
@@ -912,9 +909,7 @@ void TrackHeaders::renameTrack (const TimelineRow& r, int y)
         if (commit && text.isNotEmpty()) SongEditor (state.getDocument()).renameTrack (id, text);
         juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<TrackHeaders> (this)] { if (sp) sp->nameEditor.reset(); });
     };
-    nameEditor->onReturnKey = [finish] { finish (true); };
-    nameEditor->onEscapeKey = [finish] { finish (false); };
-    nameEditor->onFocusLost = [finish] { finish (true); };
+    namebox::wireCommitCancel (*nameEditor, finish);
 }
 
 void TrackHeaders::mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& w)

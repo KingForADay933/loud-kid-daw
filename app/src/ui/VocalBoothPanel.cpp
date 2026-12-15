@@ -1,5 +1,6 @@
 // LKA Campus "Add vocal booth" panel. AGPLv3.
 #include "VocalBoothPanel.h"
+#include "NameBox.h"
 #include "VStrip/Source/FactoryPresets.h"
 
 namespace campus
@@ -48,6 +49,7 @@ VocalBoothPanel::VocalBoothPanel (TimelineState& s) : state (s)
     setLabel (boothNote, {}, true);
 
     name.setFont (lkc::Fonts::body (13.0f));
+    name.setEscapeAndReturnKeysConsumed (false);   // Enter adds the track, Esc closes, as anywhere in the panel
     for (auto* c : { &input, &phones, &preset, &buffer }) addAndMakeVisible (*c);
     addAndMakeVisible (name);
     for (auto* t : { &directMonitor, &armNow, &reuseBooth, &vpitchBox })
@@ -214,6 +216,11 @@ void VocalBoothPanel::create()
     const auto id = SongEditor (state.getDocument()).addVocalBooth (o);
     stopTimer();
     if (onClose) onClose (id);
+}
+
+void VocalBoothPanel::focusName()
+{
+    namebox::focusAndSelectAll (name);
 }
 
 bool VocalBoothPanel::keyPressed (const juce::KeyPress& k)

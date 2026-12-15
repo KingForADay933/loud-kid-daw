@@ -17,6 +17,8 @@ public:
 
     /** Fills the fields from the song and the device; call before showing. */
     void prepare();
+    /** Gives the track-name box the keys with the suggested name selected, so typing renames it. */
+    void focusName();
     void paint (juce::Graphics&) override;
     void resized() override;
     bool keyPressed (const juce::KeyPress&) override;
