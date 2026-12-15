@@ -6,7 +6,7 @@ Status: draft for owner review, 15 Dec 2026. Phase 3 spec; no code until approve
 
 A song made in Campus can leave Campus: as stems for a mix engineer, a collaborator or a sync library, and as an arrangement file another DAW can open with its clips, notes and automation in place. Spec 12 exports the stereo mix only and names stems and interchange as Phase 3 (design plan: "Export: stereo mix, stems, and an open session interchange format").
 
-The owner is asked which arrangement formats to support. This spec writes up the recommended answer, **stems plus DAWproject**; question 98 records the choice. AAF, for Pro Tools sessions, is described at the end as an option.
+The owner chose **stems plus DAWproject** on 15 Dec 2026. AAF, for Pro Tools sessions, is described at the end as a possible 1.x addition.
 
 ## Stems
 
@@ -56,7 +56,7 @@ Pro Tools does not read DAWproject. If the owner wants arrangements to open in P
 
 ## Open questions
 
-- [ ] **98. Arrangement formats.** Default: stems plus DAWproject; AAF after 1.0 (owner asked on a decision card, 15 Dec 2026).
+- [x] **98. Arrangement formats.** Stems plus DAWproject; AAF after 1.0 (owner chose, 15 Dec 2026).
 - [ ] **99. FX in stems.** Default: dry stems plus separate FX-bus stems.
 - [ ] **100. Mix bus and master on stems.** Default: off.
 - [ ] **101. Built-ins in DAWproject.** Default: print tracks whose built-ins don't map, with the dry audio kept as a muted lane.
