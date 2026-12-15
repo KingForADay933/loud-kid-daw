@@ -53,3 +53,34 @@ Phase 2 makes Campus the place a vocal gets finished, not only recorded. Its gat
 Open questions in the Phase 2 specs are numbered 1 to 59 across all eight, so a reply can say "12: change to ...".
 
 Phase 2 code starts after the Phase 1 gate and after the owner approves Specs 14 to 21. Spec 14 needs a small `loud-kid-audio` change first (VPitch's DSP as a source list, offline analysis, a driven PSOLA mode).
+
+## Phase 3 (1.0)
+
+Phase 3 turns the beta into Campus 1.0: a sketch pad for jamming before arranging, audio that follows the song tempo, a full set of built-in effects and instruments, racks, a way to take songs to other DAWs, a second plug-in format and plug-in safety. Campus 1.0 stays Windows only (owner, 15 Dec 2026). These specs build on Specs 1 to 21 and the end-of-Phase 2 work (gliding 808, step-grid rolls, kit channels, VST3 instruments). Each says what it adds to the session file; `formatVersion` goes up once per spec that adds keys.
+
+The owner settled three choices on 15 Dec 2026: the sketch pad is a Scenes tab in the bottom panel (61), songs leave Campus as stems plus DAWproject (98), and 1.0 stays Windows only, with macOS (and Audio Units) after 1.0 (111). Spec 32 is kept as a parked spec for the Mac version and is not part of Phase 3's approval.
+
+Not in Phase 3 on purpose, because the owner has them planned as separate work: the known-gaps cleanup, protecting old songs (undo journal, crash recovery, old-format open tests) and performance testing.
+
+| Spec | Covers |
+| --- | --- |
+| [22. Sketch pad](22-sketch-pad.md) | The Scenes tab, Sketch mode beside Pattern and Song, launching slots and scenes, Commit scene and Record to timeline |
+| [23. Tempo changes and tempo-following audio](23-tempo-following-audio.md) | Many tempo and time-signature points, the warped lock mode, warp markers, stretch modes, in-tempo browser preview |
+| [24. Vocal timing in the pitch editor](24-vocal-timing.md) | Moving and stretching sung notes in time on the take, quantize, align doubles to a guide |
+| [25. Built-in effects](25-built-in-effects.md) | The 22 effects of the stock effects plan as one family, presets, the picker, Reverb and Delay FX buses in new songs |
+| [26. Built-in instruments and note generators](26-built-in-generators.md) | Synth, Keys, Drum Synth and Arp (Talent Show, 808 and Rolls already exist) |
+| [27. Racks, macros and track templates](27-racks-and-macros.md) | Grouping inserts into racks with parallel chains and macros, saved racks, track and song templates |
+| [28. Transform menu](28-transform-menu.md) | Strum, Arpeggiate, Humanize, Chop and Reverse on selected notes (behavior study M3) |
+| [29. Stems and session interchange](29-stems-and-interchange.md) | Stem export with a sum check, DAWproject export and import, AAF as an option |
+| [30. CLAP hosting](30-clap-hosting.md) | Scanning and running CLAP plug-ins beside VST3, what CLAP adds |
+| [31. Plug-in safe mode and Freeze](31-safe-mode-and-freeze.md) | Third-party plug-ins in a helper process that can crash without taking Campus down; freezing heavy tracks |
+| [32. macOS](32-macos.md) (parked, after 1.0) | Apple Silicon build, Core Audio, Audio Units, Cmd keys, songs moving between Windows and Mac, signing and CI |
+| [33. Song folder care](33-song-folder-care.md) | Keeping the replaced version on save, Clean up unused audio, the absolute-path hint (REA findings 14 to 16) |
+
+Open questions in the Phase 3 specs are numbered 61 to 120 (112 to 115 belong to the parked macOS spec), running on from Phase 2, so a reply can say "79: change to ...".
+
+**Suggested build order.** Reverb and Delay first (Spec 25), since they unlock FX buses; then the stretcher (Spec 23), which Spec 24 and the browser preview need; then racks (Spec 27) before the rest of the effects; CLAP (30) before safe mode (31). Specs 22, 26, 28, 29 and 33 can go in any order.
+
+**1.0 gate.** Two testers on Windows each make a full song in Campus: start in the sketch pad, commit it to the timeline, use a warped loop, record and tune a vocal, mix with built-ins only, export the master and stems, and open the DAWproject in another DAW. Neither needs another app, and neither loses work to a plug-in crash.
+
+Phase 3 code starts after the owner approves Specs 22 to 31 and 33. Specs 25 and 26 need `loud-kid-audio` work first (module source lists, the four new effect modules, the Synth, Keys and Drum Synth DSP).
