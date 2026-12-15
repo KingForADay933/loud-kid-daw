@@ -825,7 +825,8 @@ private:
             main.waitForLibrary (20000);
             auto& b = main.getBrowser();
             b.setExpanded (samples.getChildFile ("Melodic").getFullPathName(), true);
-            b.selectPlace (samples.getChildFile ("Drums").getFullPathName());
+            b.setExpanded (samples.getChildFile ("Drums/Hats").getFullPathName(), true);
+            b.selectPlace (samples.getChildFile ("Drums/Kicks").getFullPathName());
         }
         else if (scene == 23 || scene == 24)
         {
