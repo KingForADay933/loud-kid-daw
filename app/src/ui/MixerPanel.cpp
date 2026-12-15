@@ -1577,8 +1577,24 @@ void MixerPanel::showStripMenu (const juce::String& trackId)
     for (int i = 0; i < 5; ++i) modes.addItem (40 + i, autom::modeName ((autom::Mode) i));
     m.addSubMenu ("Automation mode", modes, ! t.getAutomation().empty());
     m.addItem (5, "Show automation lanes");
+    // Kit sounds on their own channels (format 9), as in the step grid's "Mixer channels".
+    if (t.getType() == TrackType::instrument && t.getInstrument().getType() == InsertType::talentShow)
+    {
+        bool anyRouted = false;
+        for (auto& r : t.getRows()) anyRouted = anyRouted || SongEditor::canTakeRowOutput (doc().getSong().findTrack (r.getOutput()));
+        m.addSeparator();
+        m.addItem (6, "Give every sound its own mixer channel");
+        m.addItem (7, "Send every sound back to this channel", anyRouted);
+    }
     m.showMenuAsync (juce::PopupMenu::Options(), [this, trackId] (int r)
     {
+        if (r == 6)
+        {
+            const int made = SongEditor (doc()).splitKitToChannels (trackId);
+            say (made == 0 ? juce::String ("Every sound in this kit already has its own channel.")
+                           : juce::String (made) + " mixer channel" + (made == 1 ? "" : "s") + " made, one per sound. Ctrl+Z undoes it.");
+        }
+        if (r == 7) SongEditor (doc()).clearRowOutputs (trackId);
         if (r >= 40 && r < 45) SongEditor (doc()).setTrackAutoMode (trackId, (autom::Mode) (r - 40));
         if (r == 5) state.showAutomationFor ({ trackId, autom::ParamId::fader, {} });
         if (r == 1) selectStrip (selected == trackId ? juce::String() : trackId);

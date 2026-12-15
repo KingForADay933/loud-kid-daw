@@ -722,6 +722,14 @@ GraphInput Engine::resolve (std::shared_ptr<const SessionSnapshot> snap)
     // Forget what nothing uses any more (the graphs that still use them keep them alive).
     for (auto it = trackStates.begin(); it != trackStates.end();)
         it = trackIds.count (it->first) ? std::next (it) : trackStates.erase (it);
+    {
+        std::map<juce::String, std::vector<LiveVoice>> voices;
+        for (auto& info : snap->tracks)
+            if (info.isVoice() && info.voiceOf < (int) snap->tracks.size())
+                if (auto it = trackStates.find (info.id); it != trackStates.end())
+                    voices[snap->tracks[(size_t) info.voiceOf].id].push_back ({ info.voiceChannel, info.voiceNote, it->second });
+        liveVoices.swap (voices);   // the old ones are released here, on the message thread
+    }
     // The MIDI keyboard's track may have been added (or removed) by this change.
     if (liveInputTrack.isNotEmpty()) setLiveInputTrack (liveInputTrack);
     for (auto it = slots.begin(); it != slots.end();)
@@ -816,7 +824,10 @@ void Engine::updateSoloMutes()
     bool any = false;
     for (int i = 0; i < n; ++i)
     {
-        soloed[(size_t) i] = soloFlags[tracks[(size_t) i].id] && ! tracks[(size_t) i].soloSafe;
+        // A kit sound on its own channel is soloed with its kit (voices come after the song's tracks).
+        const auto& t = tracks[(size_t) i];
+        soloed[(size_t) i] = t.isVoice() && t.voiceOf < i ? soloed[(size_t) t.voiceOf]
+                                                          : soloFlags[t.id] && ! t.soloSafe;
         any = any || soloed[(size_t) i];
     }
     // Solo in place (Spec 10): a soloed track, everything it feeds and everything feeding it plays.
@@ -871,8 +882,14 @@ void Engine::parameterChanged (const juce::ValueTree& node, const juce::Identifi
     {
         const auto id = node[P::id].toString();
         if (p == P::mute)
+        {
             if (auto it = trackStates.find (id); it != trackStates.end())
                 it->second->mute.store ((bool) node[P::mute]);
+            // Muting a kit mutes its sounds on their own channels too.
+            if (auto v = liveVoices.find (id); v != liveVoices.end())
+                for (auto& voice : v->second)
+                    voice.state->mute.store ((bool) node[P::mute]);
+        }
         if (p == P::solo)
         {
             soloFlags[id] = (bool) node[P::solo];
@@ -881,8 +898,12 @@ void Engine::parameterChanged (const juce::ValueTree& node, const juce::Identifi
     }
     else if (node.hasType (NodeType::Insert) || node.hasType (NodeType::Instrument))
     {
-        if (auto it = slots.find (node[P::id].toString()); it != slots.end())
+        // A kit's voices (format 9) are copies of its instrument, "<instrument id>/<row id>".
+        const auto id = node[P::id].toString();
+        for (auto it = slots.lower_bound (id); it != slots.end() && it->first.startsWith (id); ++it)
         {
+            if (it->first != id && ! (node.hasType (NodeType::Instrument) && it->first.startsWith (id + "/")))
+                continue;
             if (p == P::bypass)
                 it->second->bypass.store ((bool) node[P::bypass]);
             if (p == P::params && it->second->processor != nullptr)
@@ -1262,30 +1283,49 @@ juce::uint32 packMidi (const juce::MidiMessage& m) noexcept
     if (m.getRawDataSize() > 2) packed |= (juce::uint32) d[2] << 16;
     return packed;
 }
+
+/** The voice that plays a live note (format 9), or the kit track itself. */
+TrackState* liveTarget (const std::vector<LiveVoice>& voices, TrackState* kit, juce::uint32 packed) noexcept
+{
+    const int status = (int) (packed & 0xF0);
+    if (status != 0x80 && status != 0x90 && status != 0xA0) return kit;
+    const int channel = (int) (packed & 0x0F) + 1, note = (int) ((packed >> 8) & 0x7F);
+    for (auto& v : voices)
+        if (v.channel == channel && (v.note < 0 || v.note == note)) return v.state.get();
+    return kit;
+}
 } // namespace
 
 void Engine::sendLiveMidi (const juce::String& trackId, const juce::MidiMessage& m)
 {
     auto it = trackStates.find (trackId);
     if (it == trackStates.end() || m.getRawDataSize() > 3 || m.getRawDataSize() < 1) return;
+    const auto packed = packMidi (m);
+    auto* target = it->second.get();
+    if (auto v = liveVoices.find (trackId); v != liveVoices.end())
+        target = liveTarget (v->second, target, packed);
     const juce::SpinLock::ScopedLockType sl (liveLock);
-    it->second->liveMidi.push (packMidi (m));
+    target->liveMidi.push (packed);
 }
 
 void Engine::setLiveInputTrack (const juce::String& trackId)
 {
     auto it = trackStates.find (trackId);
     auto target = it != trackStates.end() ? it->second : nullptr;
+    std::vector<LiveVoice> voices;
+    if (auto v = liveVoices.find (trackId); v != liveVoices.end()) voices = v->second;
     liveInputTrack = trackId;
     const juce::SpinLock::ScopedLockType sl (liveLock);
     liveInput.swap (target);   // the old target is released below, outside the lock
+    liveInputVoices.swap (voices);
 }
 
 void Engine::sendLiveInput (const juce::MidiMessage& m) noexcept
 {
     if (m.getRawDataSize() > 3 || m.getRawDataSize() < 1 || m.isSysEx()) return;
+    const auto packed = packMidi (m);
     const juce::SpinLock::ScopedLockType sl (liveLock);
-    if (liveInput != nullptr) liveInput->liveMidi.push (packMidi (m));
+    if (liveInput != nullptr) liveTarget (liveInputVoices, liveInput.get(), packed)->liveMidi.push (packed);
 }
 
 void Engine::playWithCountIn (juce::int64 samples)
