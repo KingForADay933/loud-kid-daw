@@ -58,7 +58,7 @@ Phase 2 code starts after the Phase 1 gate and after the owner approves Specs 14
 
 Phase 3 turns the beta into Campus 1.0: a sketch pad for jamming before arranging, audio that follows the song tempo, a full set of built-in effects and instruments, racks, a way to take songs to other DAWs, a second plug-in format, plug-in safety, and a second platform. These specs build on Specs 1 to 21 and the end-of-Phase 2 work (gliding 808, step-grid rolls, kit channels, VST3 instruments). Each says what it adds to the session file; `formatVersion` goes up once per spec that adds keys.
 
-Three choices were put to the owner as decisions on 15 Dec 2026 (the sketch pad's shape, the interchange formats, and macOS with Audio Units). The specs are written to the recommended answer and record each as an open question (61, 98, 111) so the text can follow the owner's pick.
+The owner settled three choices on 15 Dec 2026: the sketch pad is a Scenes tab in the bottom panel (61), songs leave Campus as stems plus DAWproject (98), and macOS with Audio Units is in 1.0 (111).
 
 Not in Phase 3 on purpose, because the owner has them planned as separate work: the known-gaps cleanup, protecting old songs (undo journal, crash recovery, old-format open tests) and performance testing.
 

@@ -4,7 +4,7 @@ Status: draft for owner review, 15 Dec 2026. Phase 3 spec; no code until approve
 
 ## Goal
 
-Campus 1.0 runs on Macs as well as Windows, with the same features, the same session files and the same look (design plan: "Windows only at MVP; macOS arrives in phase 3"). A song saved on one opens on the other. The owner is asked whether macOS stays in 1.0 and whether it hosts Audio Units; this spec writes up the recommended answer (yes, with AU), recorded as question 111.
+Campus 1.0 runs on Macs as well as Windows, with the same features, the same session files and the same look (design plan: "Windows only at MVP; macOS arrives in phase 3"). A song saved on one opens on the other. The owner confirmed on 15 Dec 2026 that macOS is in 1.0 and hosts Audio Units (question 111).
 
 ## Which Macs
 
@@ -44,7 +44,7 @@ The keymap's **Ctrl becomes Cmd** and **Alt becomes Option** on macOS, as both F
 
 ## Open questions
 
-- [ ] **111. macOS in 1.0, with AU.** Default: yes, with AU hosting (owner asked on a decision card, 15 Dec 2026).
+- [x] **111. macOS in 1.0, with AU.** Yes, with AU hosting (owner chose, 15 Dec 2026).
 - [ ] **112. Apple Silicon only.** Default: arm64, macOS 14 or newer.
 - [ ] **113. Apple Developer account.** Default: the owner opens one in LKA's name before the 1.0 Mac build; unsigned test builds until then.
 - [ ] **114. Test Mac.** Default: to be named by the owner; the Mac spike must pass Spec 3's table before 1.0.
