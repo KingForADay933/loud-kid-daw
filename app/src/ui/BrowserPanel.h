@@ -64,6 +64,8 @@ public:
     void setExpanded (const juce::String& id, bool open);
     /** Picks (selects) a listed sound by its file, as a click would, without playing it. */
     void pickSound (const juce::String& path);
+    /** Type filter (the Type chip), "" = any. */
+    void setTypeFilter (const juce::String& type) { query.type = type; savePrefs(); runQuery(); }
     void setSearchText (const juce::String&);
     void showSimilarTo (const juce::String& path);
     int numSounds() const { return (int) sounds.size(); }
@@ -77,6 +79,7 @@ private:
         int indent = 0;
         int soundIndex = -1;   // into `sounds`
         int expander = 0;      // places: 0 nothing to open, 1 closed, 2 open
+        bool dim = false;      // a folder with nothing that passes the filters
     };
     /** A library place id split into the place it's under and the subfolder inside it. */
     struct FolderRef { juce::String placePath, folder; bool ok = false; };
@@ -118,6 +121,9 @@ private:
     void showInTree (const library::Sound&);
     /** No search text and not Similar: folders show their sounds in the tree. */
     bool treeMode() const;
+    bool filtersOn() const;
+    juce::String filtersText() const;
+    void clearFilters();
     void clampScroll();
     int expanderRight (const Item&) const;
     void textEditorTextChanged (juce::TextEditor&) override;
@@ -135,6 +141,7 @@ private:
     bool autoPlay = true, similarAnyType = false, placesOpen = true;
     juce::String similarPath;           // "Similar" mode: sounds like this one
     std::set<juce::String> expanded;    // open folders in the places tree (ids = full paths)
+    library::FolderTable treeTable;     // every folder's counts, rebuilt with the tree
     library::Query filters;             // the chips' filters, song key resolved (runQuery)
     std::vector<library::Sound> results;// the list under the tree (search, Everywhere, Similar)
     std::vector<library::Sound> sounds; // every sound row shown, tree's then results', in order

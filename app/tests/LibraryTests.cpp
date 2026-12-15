@@ -398,6 +398,20 @@ void testFolderTree()
         d.recursive = false;
         expect (index.search (d).size() == 1, "the sound sits in F");
     }
+    // One pass for the whole tree: counts all and matching, own and below, and subfolders.
+    {
+        Query f;
+        f.type = "kick";
+        const auto table = index.folderTable (f);
+        const auto place = lib.getFullPathName();
+        const auto& kit = table.at (folderKey (place, "Kit 2025"));
+        expect (kit.ownSounds == 0 && kit.sounds == 26 && kit.matching == 4, "Kit 2025: 26 below, 4 kicks, none of its own");
+        const auto& k = table.at (folderKey (place, "Kit 2025/kicks"));
+        expect (k.ownSounds == 3 && k.ownMatching == 3 && k.children.joinIntoString (",") == "Hard", "kicks: 3 of its own, all kicks, and Hard");
+        const auto& snares = table.at (folderKey (place, "Kit 2025/snares"));
+        expect (snares.matching == 0 && snares.ownSounds == 4, "snares: none pass Type: Kick");
+        expect (table.at (folderKey (place, "A/B/C/D/E")).children.joinIntoString (",") == "F", "deep folders too");
+    }
     expect (parentFolder ("Kit 2025/kicks/Hard") == "Kit 2025/kicks" && parentFolder ("Kit 2025").isEmpty(), "parentFolder");
 }
 
@@ -487,6 +501,37 @@ void testSearchSpeed()
     const auto simMs = juce::Time::getMillisecondCounterHiRes() - t0;
     std::printf ("  Similar across 100,000: %.1f ms\n", simMs);
     expect (sim.size() == 50 && simMs < 100.0, "Similar answers in under 100 ms");
+
+    // The browser's tree, the top open: one childFolders for the top, then for each of the 300
+    // folders shown, its own childFolders and a check for sounds of its own.
+    {
+        Query t;
+        t.place = place.getFullPathName();
+        t0 = juce::Time::getMillisecondCounterHiRes();
+        auto kids = index.childFolders (t);
+        for (auto& k : kids)
+        {
+            Query c = t;
+            c.folder = k.path;
+            index.childFolders (c);
+            c.recursive = false;
+            index.search (c, 1);
+        }
+        const auto oldMs = juce::Time::getMillisecondCounterHiRes() - t0;
+        std::printf ("  tree, a pass per folder (%d folders): %.1f ms\n", (int) kids.size(), oldMs);
+        Query f;
+        f.type = "kick";
+        t0 = juce::Time::getMillisecondCounterHiRes();
+        const auto table = index.folderTable (f);
+        const auto tableMs = juce::Time::getMillisecondCounterHiRes() - t0;
+        std::printf ("  tree, one folderTable pass: %.1f ms\n", tableMs);
+        expect (tableMs < 100.0, "the whole tree's counts in under 100 ms at 100,000 sounds");
+        const auto top = table.find (folderKey (place.getFullPathName(), {}));
+        expect (top != table.end() && top->second.sounds == 100000 && top->second.children.size() == 300, "top: 100,000 sounds in 300 folders");
+        const auto pack = table.find (folderKey (place.getFullPathName(), "pack7"));
+        expect (pack != table.end() && pack->second.ownSounds == pack->second.sounds && pack->second.sounds > 300
+                && pack->second.matching <= pack->second.sounds, "a pack: all its sounds are its own");
+    }
 }
 } // namespace
 

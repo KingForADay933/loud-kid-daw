@@ -88,6 +88,17 @@ struct Folder
     bool hasChildren = false;     // it holds subfolders with sounds
 };
 
+/** Every folder of every place, counted in one pass (the browser's tree). */
+struct FolderStats
+{
+    int sounds = 0, matching = 0;        // in it and below it: all / passing the filters
+    int ownSounds = 0, ownMatching = 0;  // directly in it
+    juce::StringArray children;          // subfolder names that hold sounds, in name order
+};
+/** The key of a folder in a FolderTable: place path, a newline, the "/" subfolder path. */
+inline juce::String folderKey (const juce::String& place, const juce::String& folder) { return place + "\n" + folder; }
+using FolderTable = std::map<juce::String, FolderStats>;
+
 /** "Drums/Kicks" -> "Drums"; "Drums" -> "". */
 juce::String parentFolder (const juce::String& folder);
 inline const juce::String favouritesPlace = "*favourites";
@@ -140,6 +151,9 @@ public:
     /** The subfolders directly inside q.folder of q.place that hold sounds passing q's filters
         (q.text, type, key, BPM, kind), in name order, each with its count. q.recursive is ignored. */
     std::vector<Folder> childFolders (const Query& q) const;
+    /** Every folder (places' tops included) with its counts and subfolders; `filters` decides
+        what "matching" means (type, key, BPM, kind, text; its place and folder are ignored). */
+    FolderTable folderTable (const Query& filters) const;
     std::optional<Sound> find (juce::int64 id) const;
     std::optional<Sound> findByPath (const juce::String& path) const;
     int size() const;
