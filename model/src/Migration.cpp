@@ -125,6 +125,9 @@ const std::vector<MigrationStep>& shippedMigrations()
         // 6 -> 7 (Spec 19): pass colours. The song gains "passes" ({ id, number, color }) and a
         // take's "color" moves to its pass; takes that were not recorded keep their own.
         { 6, [] (juce::var& root) { return passColours (root); } },
+        // 7 -> 8 (step-grid rolls): adds optional note keys only ("rollTicks", "rollVelocity",
+        // "rollPitch"). Nothing to change.
+        { 7, [] (juce::var&) { return juce::Result::ok(); } },
     };
     return steps;
 }

@@ -65,6 +65,9 @@ struct StepCell
     bool held = false;      // covered by a longer note that started earlier
     bool slide = false;
     int topIndex = -1;      // index of the top note in the pattern's note list
+    int rollTicks = 0;      // the top note's roll (0 = none), and how many hits it plays
+    int rollHits = 1;
+    int rollVelocity = 0, rollPitch = 0;
 };
 
 int stepCount (const Pattern&);
@@ -75,6 +78,32 @@ bool rowIsEmpty (const Pattern&, const juce::String& rowId);
 /** The step-size menu (Spec 6): ticks and labels. */
 struct StepChoice { juce::int64 ticks; const char* label; };
 const std::vector<StepChoice>& stepChoices();
+
+// ---- Rolls (step-grid ratchets, format 8) -------------------------------------------------
+
+/** What a roll does to a note: its rate (one of rollRates, 0 = no roll), its velocity ramp
+    (-100 fade out .. 100 fade in) and its pitch ramp (semitones, note rows only). */
+struct RollSettings
+{
+    int ticks = 120;       // 1/32
+    int velocity = 0;
+    int pitch = 0;
+    bool operator== (const RollSettings&) const = default;
+};
+/** The roll menu's rates, slowest first: 1/16, 1/16 T, 1/32, 1/32 T, 1/64, 1/64 T. */
+const std::vector<StepChoice>& rollChoices();
+/** "1/32 T", or "off" for 0. */
+juce::String rollLabel (int ticks);
+/** How many hits a roll plays over a note of this length (1 without a roll). */
+int rollHits (juce::int64 lengthTicks, int rollTicks);
+/** R on a grid step: the next roll for a note of this length. Steps through the rates that
+    split the note into equal hits (a 1/16 step: 1/32, 1/32 T, 1/64, 1/64 T), then off. */
+int nextRollTicks (juce::int64 lengthTicks, int currentTicks);
+/** Sets (or, with ticks 0, clears) the roll of these notes. One undo step. */
+void setRoll (SongEditor&, const Pattern&, const std::vector<int>& indices, RollSettings);
+/** A step's roll: every note of the row that starts in the step gets it. An empty step is
+    turned on first (one undo step with the roll). */
+void setStepRoll (SongDocument&, const juce::String& patternId, const juce::String& rowId, int step, RollSettings);
 
 // ---- Piano roll (Spec 13) -----------------------------------------------------------------
 

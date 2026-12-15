@@ -164,6 +164,30 @@ std::vector<TickNote> patternNotes (const Pattern& pattern, const Track& track, 
         // Swing: a note that starts inside an odd step moves later by up to a third of a step.
         if (swing > 0.0 && ((t.tick / step) % 2) == 1)
             t.tick += (juce::int64) std::llround (swing * (double) step / 3.0);
+        // A roll (step-grid ratchet, format 8) repeats the note every rollTicks over its length.
+        // Its hits move with the note's swing as a block, ramp velocity linearly between the
+        // first and last hit, and (note rows) ramp pitch to rollPitch. Only the last hit slides.
+        const juce::int64 roll = rollTicksAllowed (n.getRollTicks());
+        if (roll > 0 && roll < t.length)
+        {
+            const int hits = (int) ((t.length + roll - 1) / roll);
+            const double ramp = juce::jlimit (-100, 100, n.getRollVelocity()) / 100.0;
+            const int pitch = row.getKind() == RowKind::note ? juce::jlimit (-24, 24, n.getRollPitch()) : 0;
+            for (int k = 0; k < hits; ++k)
+            {
+                const double pos = hits > 1 ? (double) k / (double) (hits - 1) : 1.0;
+                // Fade out (ramp < 0): full, down to (1 + ramp). Fade in (ramp > 0): (1 - ramp) up to full.
+                const double scale = ramp < 0.0 ? 1.0 + ramp * pos : 1.0 - ramp * (1.0 - pos);
+                TickNote h = t;
+                h.tick = t.tick + (juce::int64) k * roll;
+                h.length = juce::jmin (roll, t.length - (juce::int64) k * roll);
+                h.velocity = juce::jlimit (1, 127, (int) std::lround (t.velocity * scale));
+                h.note = juce::jlimit (0, 127, t.note + (int) std::lround (pitch * pos));
+                h.slide = t.slide && k == hits - 1;
+                out.push_back (h);
+            }
+            continue;
+        }
         out.push_back (t);
     }
     return out;

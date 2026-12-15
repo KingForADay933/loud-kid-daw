@@ -62,6 +62,8 @@ namespace P
     // pattern
     CAMPUS_P (track) CAMPUS_P (lengthTicks) CAMPUS_P (stepTicks) CAMPUS_P (swing) CAMPUS_P (notes)
     CAMPUS_P (row) CAMPUS_P (velocity) CAMPUS_P (note) CAMPUS_P (slide)
+    // step-grid rolls (ratchets; format 8)
+    CAMPUS_P (rollTicks) CAMPUS_P (rollVelocity) CAMPUS_P (rollPitch)
     // track
     CAMPUS_P (group) CAMPUS_P (busKind) CAMPUS_P (sendsPreFader) CAMPUS_P (input) CAMPUS_P (output)
     CAMPUS_P (armed) CAMPUS_P (monitor) CAMPUS_P (mute) CAMPUS_P (solo) CAMPUS_P (instrument)
@@ -132,12 +134,13 @@ struct Field
 const std::vector<Field>* fieldsFor (const juce::Identifier& nodeType);
 
 /** The current session format version (Spec 2, "Versioning and migration"). */
-inline constexpr int currentFormatVersion = 7; // 2: take names, comp fades, punch markers (Spec 8)
+inline constexpr int currentFormatVersion = 8; // 2: take names, comp fades, punch markers (Spec 8)
                                                 // 3: takes hold clips (free take lanes)
                                                 // 4: clip "pitch" (inline VPitch edits, Spec 14)
                                                 // 5: clip "gainLine", "clipFx", "cutTail"; track "clipFx" ranges (Spec 17)
                                                 // 6: track "automation" lanes; song automation switches (Spec 18)
                                                 // 7: song "passes"; a take's colour comes from its pass (Spec 19)
+                                                // 8: note "rollTicks", "rollVelocity", "rollPitch" (step-grid rolls)
 inline constexpr const char* formatName = "campus-song";
 
 /** Ticks per quarter note for beat-locked positions (Spec 1). */

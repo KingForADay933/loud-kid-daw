@@ -263,7 +263,8 @@ juce::String TimelineState::paramName (const ParamRef& r) const
     juce::String insName = ins.getType() == InsertType::vst3 ? ins.getPluginName()
                          : ins.getType() == InsertType::vstrip ? "VStrip" : ins.getType() == InsertType::assembly ? "Assembly"
                          : ins.getType() == InsertType::honorRoll ? "Honor Roll" : ins.getType() == InsertType::vpitch ? "VPitch"
-                         : ins.getType() == InsertType::talentShow ? "Talent Show" : ins.getType() == InsertType::duck ? "Duck" : ins.getType();
+                         : ins.getType() == InsertType::talentShow ? "Talent Show" : ins.getType() == InsertType::duck ? "Duck"
+                         : ins.getType() == InsertType::bass808 ? "808" : ins.getType();
     if (r.param == autom::ParamId::bypass) return insName + ": Bypass";
     juce::String name = r.param;
     if (auto* a = mixerAudio())

@@ -23,6 +23,10 @@ struct PatternUi
     juce::String selectedTrack;     // the instrument track whose pattern is on top
     juce::String pianoRow;          // the note row the piano roll edits
     bool showOtherTracks = true;    // Spec 6: on by default
+    /** The step grid's Roll brush: while on, painted steps get this roll (ticks 0 = brush off).
+        Its velocity and pitch ramps are also what Alt+click and R give a step. */
+    patterns::RollSettings rollBrush { 0, 0, 0 };
+    patterns::RollSettings lastRoll { 120, 0, 0 };   // the brush's rate when it was last on
 
     juce::int64 snapTicks = 240;    // Spec 13: 1/16
     juce::int64 newNoteTicks = 960; // Spec 13: 1/4, then whatever was last drawn

@@ -188,6 +188,7 @@ juce::String builtinName (const juce::String& type)
     if (type == InsertType::talentShow) return "Talent Show";
     if (type == InsertType::vpitch) return "VPitch";
     if (type == InsertType::duck) return "Duck";
+    if (type == InsertType::bass808) return "808";
     return type;
 }
 

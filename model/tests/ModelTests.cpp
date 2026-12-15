@@ -242,7 +242,7 @@ static void testFileFormat()
     const auto text = save (*doc);
     expect (text == save (*doc), "two saves are byte-identical");
     expect (! text.containsChar ('\r'), "Unix line endings");
-    expect (text.startsWith ("{\n  \"format\": \"campus-song\",\n  \"formatVersion\": 7,"), "header first");
+    expect (text.startsWith ("{\n  \"format\": \"campus-song\",\n  \"formatVersion\": 8,"), "header first");
     expect (text.contains ("\"pitch\": {") && text.contains ("\"targetNote\": 67") && text.contains ("\"voiceRange\": \"mid\"")
                 && text.contains ("\"split\": true") && text.indexOf ("\"fadeOut\"") < text.indexOf ("\"pitch\""),
             "format 4: a clip's pitch edits, after its fades");
@@ -380,13 +380,44 @@ static void testFileFormat()
         const auto ft = fixture7.loadFileAsString();
         auto f = SessionJson::read (ft);
         expect (f.result.wasOk() && f.fileVersion == 7, "fixture v7 loads");
-        expect (SessionJson::write (f.song, f.savedBy) == ft, "fixture v7 re-saves byte for byte");
         expect (SessionJson::write (f.song, f.savedBy) == SessionJson::write (fixtureSong()->getTree(), f.savedBy),
                 "fixture v7 matches today's fixture song");
         auto takes = trackNamed (Song (f.song), "Lead Vox").getTakes();
         expect (takes.size() == 2 && takes[0].getColour() == Colours::accents[0] && takes[1].getColour() == Colours::accents[1]
                     && takes[0].getPass().getNumber() == 1 && takes[1].getPass().getNumber() == 2,
                 "each take reads its colour and number from its pass");
+    }
+
+    auto fixture8 = juce::File (CAMPUS_MODEL_FIXTURES).getChildFile ("format-v8").getChildFile ("Late Night.campus");
+    expect (fixture8.existsAsFile(), "format-v8 fixture is in the repo");
+    if (fixture8.existsAsFile())
+    {
+        const auto ft = fixture8.loadFileAsString();
+        auto f = SessionJson::read (ft);
+        expect (f.result.wasOk() && f.fileVersion == 8, "fixture v8 loads");
+        expect (SessionJson::write (f.song, f.savedBy) == ft, "fixture v8 re-saves byte for byte");
+    }
+
+    // Rolls (format 8): only rolled notes carry the keys, and they read back.
+    {
+        auto doc = createNewSong();
+        SongEditor ed (*doc);
+        auto song = doc->getSong();
+        const auto pat = song.getPatterns().front().getId();
+        const auto hat = song.getTracks().front().getRows()[3].getId();
+        ed.setStep (pat, hat, 1, true);
+        ed.setStep (pat, hat, 2, true);
+        auto d = NoteData::from (song.findPattern (pat).getNotes()[0]);
+        d.rollTicks = 80; d.rollVelocity = -60;
+        ed.updateNotes (pat, { 0 }, { d });
+        const auto text = SessionJson::write (doc->getTree(), "Campus test");
+        expect (text.contains ("\"rollTicks\": 80") && text.contains ("\"rollVelocity\": -60") && ! text.contains ("\"rollPitch\""),
+                "a rolled note saves its rate and ramp; hit rows save no pitch ramp");
+        auto back = SessionJson::read (text);
+        auto notes = Pattern (Song (back.song).findPattern (pat)).getNotes();
+        expect (back.result.wasOk() && notes.size() == 2 && notes[0].getRollTicks() == 80 && notes[0].getRollVelocity() == -60
+                    && notes[1].getRollTicks() == 0 && ! notes[1].state.hasProperty (P::rollTicks),
+                "rolls read back; plain notes stay plain");
     }
 
     expect (SessionJson::formatDecimal (-0.001, 2) == "0.0", "no -0.0");
@@ -410,9 +441,9 @@ static void testUnknownAndNewer()
             "unknown keys written back on save");
     expect (SessionJson::write (SessionJson::read (resaved).song, "Campus test") == resaved, "stable after a second round trip");
 
-    auto newer = text.replaceFirstOccurrenceOf ("\"formatVersion\": 7", "\"formatVersion\": 8");
+    auto newer = text.replaceFirstOccurrenceOf ("\"formatVersion\": 8", "\"formatVersion\": 9");
     auto n = SessionJson::read (newer);
-    expect (n.result.wasOk() && n.newerThanApp && n.fileVersion == 8, "newer file opens, flagged newer");
+    expect (n.result.wasOk() && n.newerThanApp && n.fileVersion == 9, "newer file opens, flagged newer");
 
     auto broken = text.replaceFirstOccurrenceOf ("\"bpm\": 140.0", "\"bpm\": \"fast\"");
     auto b = SessionJson::read (broken);
@@ -433,10 +464,10 @@ static void testMigrations()
     expect (r.wasOk() && (int) root["b"] == 2 && (int) root["formatVersion"] == 3, "1 -> 2 -> 3 in order");
     juce::var root2 (new juce::DynamicObject());
     expect (migrate (root2, 1, 4, steps).failed(), "a missing step fails instead of guessing");
-    expect (shippedMigrations().size() == 6 && shippedMigrations()[0].fromVersion == 1 && shippedMigrations()[1].fromVersion == 2
+    expect (shippedMigrations().size() == 7 && shippedMigrations()[0].fromVersion == 1 && shippedMigrations()[1].fromVersion == 2
                 && shippedMigrations()[2].fromVersion == 3 && shippedMigrations()[3].fromVersion == 4 && shippedMigrations()[4].fromVersion == 5
-                && shippedMigrations()[5].fromVersion == 6,
-            "six steps shipped: 1 -> 2 up to 6 -> 7");
+                && shippedMigrations()[5].fromVersion == 6 && shippedMigrations()[6].fromVersion == 7,
+            "seven steps shipped: 1 -> 2 up to 7 -> 8");
 }
 
 static void testClipPitch()
@@ -1326,7 +1357,7 @@ static void testSongFolder()
     expect (folder.getFolder() == newFolder && loaded.doc->getSong().getName() == "Late Night v2", "document now belongs to the new folder");
 
     // A file from a newer Campus opens read-only and is never saved over.
-    auto newerText = session.loadFileAsString().replace ("\"formatVersion\": 7", "\"formatVersion\": 8");
+    auto newerText = session.loadFileAsString().replace ("\"formatVersion\": 8", "\"formatVersion\": 9");
     writeFileAtomically (session, newerText);
     auto newer = SongFolder (folderFile).load();
     expect (newer.result.wasOk() && newer.readOnly && newer.doc->isReadOnly(), "newer file opens read-only");

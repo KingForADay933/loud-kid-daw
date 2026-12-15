@@ -16,7 +16,7 @@ namespace
 enum MenuIds
 {
     fileMenuBase = 100, editMenuBase = 200, viewMenuBase = 300, trackMenuBase = 400,
-    followPage = 900, followSmooth, addInstrument, addAudio, addVocal, addBus, addFxBus,
+    followPage = 900, followSmooth, addInstrument, addAudio, addVocal, addBus, addFxBus, add808,
     captureLength1, captureLength5, captureLength15
 };
 
@@ -1672,6 +1672,7 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
             break;
         case 3:
             m.addItem (addInstrument, "Add instrument track");
+            m.addItem (add808, "Add 808 track");
             m.addItem (addAudio, "Add audio track");
             m.addItem (addVocal, "Add vocal booth");
             m.addItem (addBus, "Add bus");
@@ -1724,6 +1725,7 @@ void MainComponent::menuItemSelected (int id, int)
             break;
         case addInstrument: ed.addTrack (TrackType::instrument, "Instrument"); break;
         case addAudio: ed.addTrack (TrackType::audio, "Audio"); break;
+        case add808: if (auto id = ed.add808Track ("808"); id.isNotEmpty()) state.selectedTracks = { id }; break;
         case addVocal: topBar.onAddVocalBooth(); break;
         case addBus: mixer.selectStrip (mixer::addPlainBus (session.getDocument())); break;
         case addFxBus: mixer.selectStrip (mixer::addFxBus (session.getDocument())); break;

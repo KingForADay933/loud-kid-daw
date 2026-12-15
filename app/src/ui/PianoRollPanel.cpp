@@ -226,6 +226,16 @@ public:
                 g.setColour (Pal::ink());
                 g.drawLine (r.getRight() - 9.0f, r.getBottom() - 2.0f, r.getRight() - 2.0f, r.getY() + 2.0f, 1.5f);
             }
+            if (const int hits = rollHits (rn.data.length, rn.data.rollTicks); hits > 1)
+            {
+                // A roll (set in the step grid): a notch where each repeat starts.
+                g.setColour (Pal::ink().withAlpha (0.8f));
+                for (int k = 1; k < hits; ++k)
+                {
+                    const float x = r.getX() + r.getWidth() * (float) (k * rn.data.rollTicks) / (float) juce::jmax<juce::int64> (1, rn.data.length);
+                    g.drawLine (x, r.getY() + 1.0f, x, r.getBottom() - 1.0f, 1.0f);
+                }
+            }
             if (! inKey (rn.data.note, key))
             {
                 g.setColour (Pal::tangerine());
@@ -909,6 +919,10 @@ public:
         line ("Length", lengthText (n.length));
         line ("Velocity", juce::String (n.velocity));
         line ("Slide", n.slide ? "on" : "off");
+        if (n.rollTicks > 0)
+            line ("Roll", rollLabel (n.rollTicks) + " x" + juce::String (rollHits (n.length, n.rollTicks))
+                              + (n.rollVelocity < 0 ? ", fade out" : n.rollVelocity > 0 ? ", fade in" : "")
+                              + (n.rollPitch != 0 ? ", " + juce::String (n.rollPitch > 0 ? "+" : "") + juce::String (n.rollPitch) + " st" : juce::String()));
     }
 
     void resized() override

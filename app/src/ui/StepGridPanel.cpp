@@ -70,6 +70,7 @@ public:
     {
         setWantsKeyboardFocus (false);
         help (*this, "Left-click turns a step on, right-click off; drag along a row to paint. Scroll over a step for velocity. "
+                     "Alt+click rolls a step (Alt+scroll changes the roll, R cycles it). "
                      "Click a row name to hear it; double-click a note row for the piano roll.");
     }
 
@@ -293,22 +294,44 @@ public:
             g.fillRoundedRectangle (r, 4.0f);
             g.setColour (beatStart ? Pal::outline().brighter (0.15f) : Pal::outline());
             g.drawRoundedRectangle (r.reduced (0.5f), 4.0f, 1.0f);
-            if (c.on)
+            if (c.on && c.rollHits > 1)
+            {
+                // A roll: one bar per hit, heights following its velocity ramp.
+                const int hits = c.rollHits;
+                const float gapW = hits > 4 ? 1.0f : 2.0f;
+                const float bw = (r.getWidth() - 2.0f - gapW * (float) (hits - 1)) / (float) hits;
+                const double ramp = juce::jlimit (-100, 100, c.rollVelocity) / 100.0;
+                g.setColour (muted ? colour.withSaturation (0.0f).withAlpha (0.5f) : colour);
+                for (int k = 0; k < hits; ++k)
+                {
+                    const double pos = (double) k / (double) (hits - 1);
+                    const double scale = ramp < 0.0 ? 1.0 + ramp * pos : 1.0 - ramp * (1.0 - pos);
+                    const float h = juce::jmax (3.0f, r.getHeight() * (float) (c.velocity * scale) / 127.0f);
+                    g.fillRoundedRectangle (r.getX() + 1.0f + (float) k * (bw + gapW), r.getBottom() - h, juce::jmax (1.0f, bw), h, 1.5f);
+                }
+                if (c.rollPitch != 0)
+                {
+                    g.setColour (Pal::text());
+                    g.setFont (lkc::Fonts::body (8.5f, true));
+                    g.drawText ((c.rollPitch > 0 ? "+" : "") + juce::String (c.rollPitch), r.reduced (2.0f, 1.0f).toNearestInt(), juce::Justification::topLeft);
+                }
+            }
+            else if (c.on)
             {
                 const float h = juce::jmax (4.0f, r.getHeight() * (float) c.velocity / 127.0f);
                 g.setColour (muted ? colour.withSaturation (0.0f).withAlpha (0.5f) : colour);
                 g.fillRoundedRectangle (r.withTop (r.getBottom() - h), 3.0f);
-                if (c.extra > 0)
-                {
-                    g.setColour (Pal::ink());
-                    g.setFont (lkc::Fonts::body (9.0f, true));
-                    g.drawText ("+" + juce::String (c.extra), r.reduced (2.0f, 1.0f).toNearestInt(), juce::Justification::topRight);
-                }
-                if (c.slide)
-                {
-                    g.setColour (Pal::ink());
-                    g.drawLine (r.getX() + 3.0f, r.getBottom() - 4.0f, r.getRight() - 3.0f, r.getY() + 5.0f, 1.5f);
-                }
+            }
+            if (c.on && c.extra > 0)
+            {
+                g.setColour (c.rollHits > 1 ? Pal::text() : Pal::ink());
+                g.setFont (lkc::Fonts::body (9.0f, true));
+                g.drawText ("+" + juce::String (c.extra), r.reduced (2.0f, 1.0f).toNearestInt(), juce::Justification::topRight);
+            }
+            if (c.on && c.slide)
+            {
+                g.setColour (c.rollHits > 1 ? Pal::text() : Pal::ink());
+                g.drawLine (r.getX() + 3.0f, r.getBottom() - 4.0f, r.getRight() - 3.0f, r.getY() + 5.0f, 1.5f);
             }
             if (c.offStep)
             {
@@ -407,6 +430,16 @@ public:
             repaint();
             return;
         }
+        if (e.mods.isAltDown() && ! e.mods.isPopupMenu())
+        {
+            // Alt+click: roll this step with the last roll used, or take its roll off.
+            auto r = ui.lastRoll;
+            if (c.on && c.rollTicks > 0) r.ticks = 0;
+            setStepRoll (ui.state.getDocument(), ensurePattern (l).getId(), l.row.getId(), step, r);
+            say (r.ticks > 0 ? "Roll " + rollLabel (r.ticks) + " on this step. Alt+scroll changes it, R cycles it." : "Roll off.");
+            if (r.ticks > 0) ui.preview (l.track.getId(), l.row.getId(), l.row.getRoot(), 100);
+            return;
+        }
         if (! e.mods.isPopupMenu() && c.on && c.offStep && l.row.getKind() == RowKind::note)
         {
             // Spec 13: a step holding a note between steps opens the piano roll at the note.
@@ -423,7 +456,36 @@ public:
 
     void setStep (const Line& l, int step)
     {
-        SongEditor (ui.state.getDocument()).setStep (l.pattern.getId(), l.row.getId(), step, painting == Paint::on);
+        // With the Roll brush on, painted steps get its roll (already-on steps too).
+        if (painting == Paint::on && ui.rollBrush.ticks > 0)
+            setStepRoll (ui.state.getDocument(), l.pattern.getId(), l.row.getId(), step, ui.rollBrush);
+        else
+            SongEditor (ui.state.getDocument()).setStep (l.pattern.getId(), l.row.getId(), step, painting == Paint::on);
+    }
+
+    void say (const juce::String& text) { ui.say (text); ui.state.changed(); }
+
+    /** Alt+scroll and R: a step's roll rate, up (faster) or down (slower), through off. */
+    void stepRoll (const Line& l, int step, int dir, bool evenOnly)
+    {
+        const auto cells = rowCells (l.pattern, l.row.getId());
+        if (! juce::isPositiveAndBelow (step, (int) cells.size()) || ! cells[(size_t) step].on) return;
+        const auto& c = cells[(size_t) step];
+        const auto len = l.pattern.getNotes()[(size_t) c.topIndex].getLengthTicks();
+        int next = 0;
+        if (evenOnly) next = nextRollTicks (len, c.rollTicks);
+        else
+        {
+            std::vector<int> rates { 0 };
+            for (auto& rc : rollChoices()) if (rc.ticks < len) rates.push_back ((int) rc.ticks);
+            int at = 0;
+            for (int i = 0; i < (int) rates.size(); ++i) if (rates[(size_t) i] == c.rollTicks) at = i;
+            next = rates[(size_t) juce::jlimit (0, (int) rates.size() - 1, at + dir)];
+        }
+        auto r = c.rollTicks > 0 ? RollSettings { next, c.rollVelocity, c.rollPitch } : RollSettings { next, ui.lastRoll.velocity, ui.lastRoll.pitch };
+        setStepRoll (ui.state.getDocument(), l.pattern.getId(), l.row.getId(), step, r);
+        if (next > 0) ui.lastRoll.ticks = next;
+        say (next > 0 ? "Roll " + rollLabel (next) + " (" + juce::String (rollHits (len, next)) + " hits)" : juce::String ("Roll off"));
     }
 
     void mouseDrag (const juce::MouseEvent& e) override
@@ -464,7 +526,8 @@ public:
             const int step = stepAt (l, (float) e.x, false, (float) e.y);
             if (step >= 0 && rowCells (l.pattern, l.row.getId())[(size_t) step].on)
             {
-                changeVelocity (l, step, w.deltaY > 0 ? 8 : -8);
+                if (e.mods.isAltDown()) stepRoll (l, step, w.deltaY > 0 ? 1 : -1, false);
+                else changeVelocity (l, step, w.deltaY > 0 ? 8 : -8);
                 return;
             }
         }
@@ -796,6 +859,7 @@ StepGridPanel::StepGridPanel (PatternUi& u) : ui (u), body (std::make_unique<Bod
     help (lengthButton, "Pattern length, 1 to 16 bars.");
     help (doubleButton, "Double: twice as long, bar 2 starts as a copy of bar 1. Ctrl+Shift+D");
     help (stepsButton, "Step size: 1/8, 1/16, 1/16 triplets or 1/32.");
+    help (rollButton, "Roll brush: while on, painted steps play as rolls (hi-hat rolls). Also: Alt+click a step, Alt+scroll over it, or R.");
     help (swing, "Swing delays every second step; 100 % lands it on the triplet. Drag sideways or scroll; double-click resets.");
     help (linkButton, "Link off: copying a pattern clip copies the pattern too. Link on: copies share one pattern.");
     help (othersButton, "Show every other instrument track's current pattern under this one, dimmed.");
@@ -813,6 +877,7 @@ StepGridPanel::StepGridPanel (PatternUi& u) : ui (u), body (std::make_unique<Bod
     lengthButton.onClick = [this] { showLengthMenu(); };
     doubleButton.onClick = [this] { doublePattern(); };
     stepsButton.onClick = [this] { showStepsMenu(); };
+    rollButton.onClick = [this] { showRollMenu(); };
     linkButton.onClick = [this]
     {
         auto& doc = ui.state.getDocument();
@@ -829,7 +894,7 @@ StepGridPanel::StepGridPanel (PatternUi& u) : ui (u), body (std::make_unique<Bod
         if (final) doc.endGesture();
     };
 
-    for (auto* b : { &patternButton, &newButton, &cloneButton, &lengthButton, &doubleButton, &stepsButton, &linkButton, &othersButton })
+    for (auto* b : { &patternButton, &newButton, &cloneButton, &lengthButton, &doubleButton, &stepsButton, &rollButton, &linkButton, &othersButton })
     {
         b->setWantsKeyboardFocus (false);
         addAndMakeVisible (b);
@@ -851,13 +916,15 @@ void StepGridPanel::refresh()
     juce::String steps = "1/16";
     for (auto& c : stepChoices()) if (p.isValid() && c.ticks == p.getStepTicks()) steps = c.label;
     stepsButton.setButtonText ("Steps " + steps + arrow);
+    rollButton.setButtonText ("Roll: " + rollLabel (ui.rollBrush.ticks) + arrow);
+    rollButton.setToggleState (ui.rollBrush.ticks > 0, juce::dontSendNotification);
     if (p.isValid()) swing.setValue (p.getSwing());
     const bool link = ui.song().isPatternLinkOn();
     linkButton.setButtonText (link ? "Link: on" : "Link: off");
     linkButton.setToggleState (link, juce::dontSendNotification);
     othersButton.setToggleState (ui.showOtherTracks, juce::dontSendNotification);
     othersButton.setFilledWhenOn (false);
-    for (auto* b : { &patternButton, &cloneButton, &lengthButton, &doubleButton, &stepsButton })
+    for (auto* b : { &patternButton, &cloneButton, &lengthButton, &doubleButton, &stepsButton, &rollButton })
         b->setEnabled (p.isValid());
     swing.setEnabled (p.isValid());
     newButton.setEnabled (t.isValid());
@@ -914,6 +981,7 @@ void StepGridPanel::resized()
     place (lengthButton, lengthButton.idealWidth(), 4);
     place (doubleButton, doubleButton.idealWidth(), 14);
     place (stepsButton, stepsButton.idealWidth());
+    place (rollButton, rollButton.idealWidth());
     place (swing, swing.idealWidth(), 14);
     place (linkButton, linkButton.idealWidth());
     place (othersButton, othersButton.idealWidth());
@@ -1027,6 +1095,43 @@ void StepGridPanel::showStepsMenu()
         });
 }
 
+void StepGridPanel::showRollMenu()
+{
+    // Rate (off = brush off), then the velocity and pitch ramps every new roll gets.
+    auto& b = ui.rollBrush;
+    const auto shown = b.ticks > 0 ? b : RollSettings { 0, ui.lastRoll.velocity, ui.lastRoll.pitch };
+    juce::PopupMenu m, vel, pitch;
+    m.addSectionHeader ("Roll brush: painted steps roll");
+    m.addItem (1, "Off", true, b.ticks == 0);
+    const auto& rates = rollChoices();
+    for (size_t i = 0; i < rates.size(); ++i)
+        m.addItem (10 + (int) i, rates[i].label, true, b.ticks == rates[i].ticks);
+    const std::pair<int, const char*> vels[] { { 0, "Flat" }, { -40, "Fade out" }, { -75, "Fade out, deep" }, { 40, "Fade in" }, { 75, "Fade in, deep" } };
+    for (int i = 0; i < 5; ++i) vel.addItem (100 + i, vels[i].second, true, shown.velocity == vels[i].first);
+    const std::pair<int, const char*> pitches[] { { 0, "None" }, { 12, "Up an octave" }, { 5, "Up 5" }, { 2, "Up 2" },
+                                                  { -2, "Down 2" }, { -5, "Down 5" }, { -12, "Down an octave" } };
+    for (int i = 0; i < 7; ++i) pitch.addItem (200 + i, pitches[i].second, true, shown.pitch == pitches[i].first);
+    m.addSeparator();
+    m.addSubMenu ("Velocity", vel);
+    m.addSubMenu ("Pitch (note rows)", pitch);
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (rollButton),
+        [this, vels, pitches] (int r)
+        {
+            auto& b = ui.rollBrush;
+            if (r == 1) b.ticks = 0;
+            else if (r >= 10 && r < 10 + (int) rollChoices().size()) b.ticks = (int) rollChoices()[(size_t) r - 10].ticks;
+            else if (r >= 100 && r < 105) ui.lastRoll.velocity = b.velocity = vels[r - 100].first;
+            else if (r >= 200 && r < 207) ui.lastRoll.pitch = b.pitch = pitches[r - 200].first;
+            else return;
+            b.velocity = ui.lastRoll.velocity;
+            b.pitch = ui.lastRoll.pitch;
+            if (b.ticks > 0) ui.lastRoll.ticks = b.ticks;
+            ui.say (b.ticks > 0 ? "Roll brush " + rollLabel (b.ticks) + ": painted steps roll. Pick Off to paint plain steps."
+                                : juce::String ("Roll brush off."));
+            ui.state.changed();
+        });
+}
+
 void StepGridPanel::selectRow (const juce::String& rowId)
 {
     for (size_t i = 0; i < body->lines.size(); ++i)
@@ -1098,6 +1203,12 @@ bool StepGridPanel::keyPressed (const juce::KeyPress& key)
         d.note = stepInKey (d.note, code == juce::KeyPress::upKey ? 1 : -1, SongKey::of (ui.song()));
         SongEditor (ui.state.getDocument()).updateNotes (l.pattern.getId(), { c.topIndex }, { d });
         ui.preview (l.track.getId(), l.row.getId(), d.note, d.velocity);
+        return true;
+    }
+    if ((code == 'R' || code == 'r') && ! mods.isShiftDown())
+    {
+        // R: cycle the cursor step's roll through the even splits, then off.
+        if (body->cursorStep >= 0) body->stepRoll (l, body->cursorStep, 1, true);
         return true;
     }
     if (code == juce::KeyPress::upKey)    { moveLine (-1); body->repaint(); return true; }
