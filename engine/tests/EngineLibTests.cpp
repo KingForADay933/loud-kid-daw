@@ -143,7 +143,7 @@ std::shared_ptr<Processor> testFactory (const InsertInfo& info)
     }
     else if (info.type.startsWith ("test.gain:"))
         p = std::make_shared<GainProc> (info.type.fromFirstOccurrenceOf (":", false, false).getFloatValue());
-    else if (info.type == InsertType::talentShow)
+    else if (info.type == InsertType::talentShow || info.type == InsertType::vst3)   // vst3: a stand-in synth
         p = std::make_shared<MidiLog>();
     else if (info.type == "test.live")
         p = std::make_shared<LiveProc>();
@@ -639,6 +639,28 @@ void testPatterns()
     int offs = 0;
     for (auto& e : log->events) if (! e.on) ++offs;
     expect (offs == 6, "every note is released");
+
+    section ("A VST3 instrument gets note rows on channel 1 (most synths listen only there)");
+    {
+        Rig vr ("vst3channel");
+        const auto synth = vr.ed->addTrack (TrackType::instrument, "Synth");
+        vr.ed->setInstrument (synth, { "0C0FFEE0", "Test Synth", "Example Audio", "1.0" });
+        const auto keys = vr.ed->addRow (synth, "Keys", RowKind::note, "A7", 60);
+        const auto vp = vr.ed->addPattern (synth, "Chords");
+        vr.ed->addNote (vp, keys, 0, 240, 100, 64);
+        vr.ed->addPatternClip (vr.laneOf (synth), vp, 0);
+        vr.rebuild();
+        auto* vlog = dynamic_cast<MidiLog*> (made[vr.doc->getSong().findTrack (synth).getInstrument().getId()]);
+        expect (vlog != nullptr, "the VST3 instrument came from the factory");
+        if (vlog != nullptr)
+        {
+            vr.engine.play();
+            vr.run ((int) (vr.doc->getSong().getTempoMap().ticksToSamples (960) / block) + 1);
+            bool got = false;
+            for (auto& e : vlog->events) if (e.on) got = got || (e.note == 64 && e.channel == 1);
+            expect (got, "note 64 reaches the VST3 instrument on channel 1");
+        }
+    }
 
     section ("Pattern mode loops the current patterns (Spec 6)");
     Rig pm ("patternmode", true);

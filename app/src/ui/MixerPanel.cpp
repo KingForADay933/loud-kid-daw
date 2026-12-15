@@ -15,6 +15,7 @@ using namespace mixer;
 
 namespace
 {
+constexpr int instrumentArrowWidth = 22;   // the instrument slot's change arrow
 juce::Font font (float size, bool bold = false) { return lkc::Fonts::body (size, bold); }
 
 float gainToMeterPos (float gain)
@@ -379,7 +380,7 @@ public:
 
     struct Layout
     {
-        juce::Rectangle<int> title, insertsLabel, sendsLabel, sendsArea, pan, fader, meter, db, buttons, output;
+        juce::Rectangle<int> title, instrument, insertsLabel, sendsLabel, sendsArea, pan, fader, meter, db, buttons, output;
         std::array<juce::Rectangle<int>, insertSlotsPerStrip> slots;
     };
 
@@ -388,6 +389,9 @@ public:
         Layout l;
         auto r = getLocalBounds().reduced (6, 5);
         l.title = r.removeFromTop (22);
+        r.removeFromTop (3);
+        // The instrument slot (instrument tracks); kept on every strip so the faders line up.
+        l.instrument = r.removeFromTop (19);
         r.removeFromTop (3);
         l.insertsLabel = r.removeFromTop (13);
         for (auto& s : l.slots) { s = r.removeFromTop (17); r.removeFromTop (1); }
@@ -467,18 +471,36 @@ public:
             }
         };
 
-        // Inserts: all 8 slots, always shown (owner, 11 Dec 2026).
+        // The instrument slot: a box of its own, so a VST3 instrument is easy to find.
         if (t.getType() == TrackType::instrument)
         {
             juce::String st;
             const auto inst = t.getInstrument();
-            const auto name = inst.isValid() ? panel.insertLabel (inst, &st) : juce::String ("none");
-            label (l.insertsLabel, "INSERTS", juce::String (juce::CharPointer_UTF8 ("\xe2\x96\xbe ")) + name + (st.isNotEmpty() ? " (" + st + ")" : juce::String()));
+            const auto name = inst.isValid() ? panel.insertLabel (inst, &st) : juce::String ("Choose instrument");
+            auto box = l.instrument.toFloat();
+            g.setColour (juce::Colours::black);
+            g.fillRoundedRectangle (box, 4.0f);
+            g.setColour (colour);
+            g.drawRoundedRectangle (box.reduced (0.5f), 4.0f, 1.0f);
+            auto rr = l.instrument.reduced (6, 0);
+            auto arrow = rr.removeFromRight (instrumentArrowWidth - 6);
+            g.setColour (Pal::outline());
+            g.drawVerticalLine (arrow.getX() - 3, box.getY() + 3.0f, box.getBottom() - 3.0f);
+            g.setColour (Pal::text());
+            g.setFont (font (11.0f));
+            g.drawText (juce::String (juce::CharPointer_UTF8 ("\xe2\x96\xbe")), arrow, juce::Justification::centred);
+            if (st.isNotEmpty())
+            {
+                g.setColour (Pal::tangerine());
+                g.setFont (font (9.5f, true));
+                const int w = juce::jmin (rr.getWidth() / 2, juce::GlyphArrangement::getStringWidthInt (font (9.5f, true), st) + 2);
+                g.drawText (st, rr.removeFromRight (w), juce::Justification::centredRight, false);
+            }
+            g.setColour (Pal::text().withMultipliedAlpha (st.isNotEmpty() ? 0.5f : 1.0f));
+            g.setFont (font (11.0f, true));
+            g.drawText (name, rr, juce::Justification::centredLeft, true);
         }
-        else
-        {
-            label (l.insertsLabel, "INSERTS", isSoloSafe (t) ? "solo-safe" : "");
-        }
+        label (l.insertsLabel, "INSERTS", isSoloSafe (t) ? "solo-safe" : "");
         auto strip = t.getStrip();
         bool firstEmptyShown = false;
         for (int i = 0; i < insertSlotsPerStrip; ++i)
@@ -735,10 +757,12 @@ public:
             panel.selectStrip (panel.getSelectedStrip() == trackId ? juce::String() : trackId);
             return;
         }
-        if (l.insertsLabel.contains (p) && t.getType() == TrackType::instrument)
+        if (l.instrument.contains (p) && t.getType() == TrackType::instrument)
         {
-            // Spec 11: the instrument track's instrument slot (click = open, right-click = change).
-            if (e.mods.isPopupMenu() || ! t.getInstrument().isValid()) panel.showInstrumentMenu (trackId);
+            // Spec 11: the instrument track's instrument slot (click = open; the arrow or a
+            // right-click = change it).
+            if (e.mods.isPopupMenu() || ! t.getInstrument().isValid() || p.x >= l.instrument.getRight() - instrumentArrowWidth)
+                panel.showInstrumentMenu (trackId);
             else panel.openInstrument (trackId);
             return;
         }
@@ -927,8 +951,8 @@ public:
                                         : juce::String ("Click to add a plug-in");
                 }
             if (l.title.contains (e.getPosition())) tip = t.getName() + ": click to show its routing";
-            if (l.insertsLabel.contains (e.getPosition()) && t.getType() == TrackType::instrument)
-                tip = "Instrument: click to open, right-click to change (Talent Show or a VST3 instrument)";
+            if (l.instrument.contains (e.getPosition()) && t.getType() == TrackType::instrument)
+                tip = "Instrument: click to open it, click the arrow (or right-click) to change it: Talent Show, 808 or a VST3 instrument";
             if (l.fader.expanded (6, 0).contains (e.getPosition())) tip = "Fader: double-click for 0 dB, Ctrl-drag for fine moves, right-click for automation";
             if (l.pan.contains (e.getPosition())) tip = "Pan: drag, double-click to centre, right-click for automation";
             if (modeChip (l).contains (e.getPosition())) tip = "Automation mode for this track's lanes: Read plays them; Touch, Latch and Write record your moves";
@@ -1412,6 +1436,7 @@ void MixerPanel::showInstrumentMenu (const juce::String& trackId)
             pluginmenu::noteUsed (ref);
             SongEditor (doc()).setInstrument (trackId, ref);
             if (onInstrumentChanged) onInstrumentChanged (trackId);
+            if (ref.classId.isNotEmpty()) openInstrumentWhenLoaded (trackId);
         };
         if (r == 1) openInstrument (trackId);
         else if (r == 2) set ({});
@@ -1783,6 +1808,25 @@ bool MixerPanel::openVst3Window (const juce::String& insertId, const juce::Strin
     };
     openWindow (insertId, title, proc, ed, ed->isResizable());   // Spec 11: never resize what cannot be resized
     return true;
+}
+
+void MixerPanel::openInstrumentWhenLoaded (const juce::String& trackId, int triesLeft)
+{
+    // A newly chosen VST3 loads when the engine takes the edit; its window opens once it has.
+    auto inst = doc().getSong().findTrack (trackId).getInstrument();
+    if (inst.getType() != InsertType::vst3) { openInstrument (trackId); return; }
+    auto* host = plugins::PluginHost::instance();
+    const bool known = host != nullptr && host->getCatalog().find (inst.getClassId()).has_value();
+    if (audio == nullptr || ! known || audio->findProcessor (inst.getId()) != nullptr || triesLeft <= 0)
+    {
+        if (audio != nullptr) openInstrument (trackId);
+        return;
+    }
+    auto sp = juce::Component::SafePointer<MixerPanel> (this);
+    juce::Timer::callAfterDelay (100, [sp, trackId, triesLeft]
+    {
+        if (sp != nullptr) sp->openInstrumentWhenLoaded (trackId, triesLeft - 1);
+    });
 }
 
 void MixerPanel::openInstrument (const juce::String& trackId)

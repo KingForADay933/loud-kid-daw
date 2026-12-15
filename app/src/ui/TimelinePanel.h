@@ -50,6 +50,7 @@ public:
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
 
     void showAddTrackMenu();
+    void addVst3InstrumentTrack (const PluginRef&);
     static constexpr int addRowHeight = 36;
 
 private:

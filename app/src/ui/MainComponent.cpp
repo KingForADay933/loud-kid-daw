@@ -150,6 +150,8 @@ MainComponent::MainComponent (std::unique_ptr<Transport> t)
     topBar.onAddVocalBooth = [this] { showBoothPanel(); };
     topBar.onCommand = [this] (Command c) { perform (c); };
     state.onAddVocalBooth = [this] { showBoothPanel(); };
+    state.onOpenInstrument = [this] (const juce::String& id) { mixer.openInstrumentWhenLoaded (id); };
+    state.onChangeInstrument = [this] (const juce::String& id) { mixer.showInstrumentMenu (id); };
     state.onRender = [this] (const render::Request& r, bool consolidate) { requestRender (r, consolidate); };
     state.onCancelRender = [this] (const juce::String& trackId) { cancelRender (trackId); };
     addChildComponent (booth);
