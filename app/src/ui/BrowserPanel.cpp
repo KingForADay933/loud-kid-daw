@@ -355,6 +355,7 @@ void BrowserPanel::rebuild()
         items.push_back ({ Item::note, "Add a plug-in from a mixer slot", "", {}, {}, {} });
     }
     layoutChips();
+    clampScroll();
 }
 
 void BrowserPanel::addTreeChildren (const juce::String& placePath, const juce::String& folder, int indent)
@@ -707,9 +708,33 @@ void BrowserPanel::selectPlace (const juce::String& id)
             if (f.isEmpty()) break;
         }
     similarPath.clear();
-    scroll = 0;
+    // The list keeps its scroll position: picking or opening a folder in the tree must not jump
+    // the list back to the top (owner, 2026-12-15). runQuery only pulls it back into range.
     savePrefs();
     runQuery();
+}
+
+void BrowserPanel::showResultsTop()
+{
+    // Going into a folder from the results list: if the results heading has scrolled out of
+    // view above, bring it to the top so the new folder's contents start in view.
+    int y = 0;
+    for (auto& it : items)
+    {
+        if (it.kind == Item::heading && it.id == "results")
+        {
+            if (y < scroll) scroll = y;
+            break;
+        }
+        y += itemHeight (it);
+    }
+    clampScroll();
+    repaint();
+}
+
+void BrowserPanel::clampScroll()
+{
+    scroll = juce::jlimit (0, juce::jmax (0, contentHeight() - listArea().getHeight() + 10), scroll);
 }
 
 void BrowserPanel::setSearchText (const juce::String& t)
@@ -754,9 +779,11 @@ void BrowserPanel::mouseDown (const juce::MouseEvent& e)
         case Item::folder:
             if (e.mods.isPopupMenu()) { showPlaceMenu (it); return; }
             selectPlace (it.id);
+            showResultsTop();
             return;
         case Item::folderUp:
             selectPlace (it.id);
+            showResultsTop();
             return;
         case Item::addFolder: addFolder(); return;
         case Item::action: if (onImportAudio) onImportAudio(); return;
