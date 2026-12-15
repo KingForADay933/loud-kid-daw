@@ -1,5 +1,6 @@
 // LKA Campus step grid. AGPLv3.
 #include "StepGridPanel.h"
+#include "NameBox.h"
 #include "StarterKit.h"
 #include "NameTags.h"
 
@@ -11,6 +12,44 @@ namespace
 {
 void help (juce::Component& c, const juce::String& text) { c.getProperties().set ("help", text); }
 const juce::String arrow (juce::CharPointer_UTF8 (" \xe2\x96\xbe"));
+
+bool isKit (const Track& t) { return t.getType() == TrackType::instrument && t.getInstrument().getType() == InsertType::talentShow; }
+
+/** The channel a row plays through: its own bus (format 9), else the kit's strip. */
+Track channelOf (const Song& song, const Track& kit, const Row& row)
+{
+    auto bus = song.findTrack (row.getOutput());
+    return SongEditor::canTakeRowOutput (bus) ? bus : kit;
+}
+
+/** "Give every sound its own mixer channel" on a kit, with a line in the status bar. */
+void splitKit (PatternUi& ui, const Track& kit)
+{
+    const int made = SongEditor (ui.state.getDocument()).splitKitToChannels (kit.getId());
+    ui.say (made == 0 ? juce::String ("Every sound in " + kit.getName() + " already has its own mixer channel.")
+                      : juce::String (made) + " mixer channel" + (made == 1 ? "" : "s") + " made, one per sound in " + kit.getName()
+                            + ". Open the mixer (F9) to mix them. Ctrl+Z undoes it.");
+    ui.state.changed();
+}
+
+/** The kit menu shared by the grid's "Mixer channels" button and each row's channel chip. */
+void addKitItems (juce::PopupMenu& m, PatternUi& ui, const Track& kit)
+{
+    bool anyRouted = false, anyLeft = false;
+    for (auto& r : kit.getRows())
+    {
+        const bool routed = channelOf (ui.song(), kit, r) != kit;
+        anyRouted = anyRouted || routed;
+        anyLeft = anyLeft || (! routed && r.getTarget().isNotEmpty());
+    }
+    m.addItem ("Give every sound its own mixer channel", anyLeft, false, [&ui, kit] { splitKit (ui, kit); });
+    m.addItem ("Send every sound back to " + kit.getName() + "'s channel", anyRouted, false, [&ui, kit]
+    {
+        SongEditor (ui.state.getDocument()).clearRowOutputs (kit.getId());
+        ui.say ("Every sound plays through " + kit.getName() + "'s own channel again. Its old channels stay in the mixer.");
+        ui.state.changed();
+    });
+}
 } // namespace
 
 // ---- DragValueChip -----------------------------------------------------------------------------
@@ -84,7 +123,7 @@ public:
         int y = 0, h = 0;
     };
     std::vector<Line> lines;
-    static constexpr int nameWidth = 178, rowHeight = 26, noteStrip = 14, headerLine = 24, minCell = 15, gap = 3;
+    static constexpr int nameWidth = 240, outWidth = 60, rowHeight = 26, noteStrip = 14, headerLine = 24, minCell = 15, gap = 3;
 
     // Keyboard cursor: a line index and a step (-1 = on the row name).
     int cursorLine = -1, cursorStep = 0;
@@ -148,7 +187,10 @@ public:
 
     juce::Rectangle<int> muteRect (const Line& l) const { return { 10, l.y + 3, 22, rowHeight - 6 }; }
     juce::Rectangle<int> soloRect (const Line& l) const { return { 35, l.y + 3, 22, rowHeight - 6 }; }
-    juce::Rectangle<int> nameRect (const Line& l) const { return { 62, l.y, nameWidth - 66, rowHeight }; }
+    juce::Rectangle<int> nameRect (const Line& l) const { return { 62, l.y, nameWidth - 66 - (hasOutChip (l) ? outWidth + 4 : 0), rowHeight }; }
+    /** The row's mixer channel chip (Talent Show kits only): where this sound plays. */
+    juce::Rectangle<int> outRect (const Line& l) const { return { nameWidth - 4 - outWidth, l.y + 3, outWidth, rowHeight - 6 }; }
+    static bool hasOutChip (const Line& l) { return l.kind == Line::rowLine && isKit (l.track); }
 
     int lineAt (int y) const
     {
@@ -256,6 +298,7 @@ public:
         };
         chip (muteRect (l), "M", muted, Pal::tangerine());
         chip (soloRect (l), "S", soloed, Pal::yellow());
+        if (hasOutChip (l)) paintOutChip (g, l);
 
         const bool empty = rowIsEmpty (l.pattern, l.row.getId());
         auto nr = nameRect (l);
@@ -355,6 +398,56 @@ public:
         }
     }
 
+    void paintOutChip (juce::Graphics& g, const Line& l)
+    {
+        const auto channel = channelOf (ui.song(), l.track, l.row);
+        const bool own = channel != l.track;
+        auto r = outRect (l).toFloat();
+        g.setColour (Pal::raised());
+        g.fillRoundedRectangle (r, 4.0f);
+        g.setColour (own ? colourFromHex (channel.getColour()) : Pal::outline());
+        g.drawRoundedRectangle (r.reduced (0.5f), 4.0f, own ? 1.5f : 1.0f);
+        // A small fader-strip mark, then the channel's name.
+        auto icon = r.reduced (5.0f, 4.0f).removeFromLeft (6.0f);
+        g.setColour (own ? colourFromHex (channel.getColour()) : Pal::muted());
+        g.fillRect (icon.getCentreX() - 0.75f, icon.getY(), 1.5f, icon.getHeight());
+        g.fillRoundedRectangle (icon.getX(), icon.getY() + icon.getHeight() * (own ? 0.25f : 0.55f), icon.getWidth(), 4.0f, 1.0f);
+        g.setColour (own ? Pal::text() : Pal::muted());
+        g.setFont (lkc::Fonts::body (10.0f, own));
+        g.drawText (channel.getName(), r.withTrimmedLeft (14.0f).withTrimmedRight (3.0f).toNearestInt(), juce::Justification::centredLeft, true);
+    }
+
+    void showOutMenu (const Line& l)
+    {
+        juce::PopupMenu m;
+        const auto song = ui.song();
+        const auto current = channelOf (song, l.track, l.row);
+        const auto track = l.track.getId(), row = l.row.getId();
+        auto route = [this, track, row] (const juce::String& busId)
+        {
+            auto r = SongEditor (ui.state.getDocument()).setRowOutput (track, row, busId);
+            if (r.failed()) ui.say (r.getErrorMessage());
+            ui.state.changed();
+        };
+        m.addSectionHeader (l.row.getName() + " plays through");
+        m.addItem (l.track.getName() + " (the kit's channel)", true, current == l.track, [route] { route ({}); });
+        for (auto& t : song.getTracks())
+            if (SongEditor::canTakeRowOutput (t))
+                m.addItem (t.getName(), true, current == t, [route, id = t.getId()] { route (id); });
+        m.addSeparator();
+        m.addItem ("New mixer channel for " + l.row.getName(), [this, l]
+        {
+            SongEditor (ui.state.getDocument()).splitKitToChannels (l.track.getId(), l.row.getId());
+            ui.say (l.row.getName() + " has its own mixer channel now. Open the mixer (F9) to mix it.");
+            ui.state.changed();
+        });
+        addKitItems (m, ui, l.track);
+        m.addSeparator();
+        m.addItem ("Show " + current.getName() + " in the mixer", ui.onShowInMixer != nullptr, false,
+                   [this, id = current.getId()] { if (ui.onShowInMixer) ui.onShowInMixer (id); });
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea (localAreaToGlobal (outRect (l))));
+    }
+
     bool hasKeyboardFocusInPanel() const
     {
         auto* p = findParentComponentOfClass<StepGridPanel>();
@@ -404,6 +497,7 @@ public:
 
         if (muteRect (l).contains (e.getPosition())) { ed.setRowMute (l.track.getId(), l.row.getId(), ! (bool) l.row.state[P::mute]); return; }
         if (soloRect (l).contains (e.getPosition())) { ed.setRowSolo (l.track.getId(), l.row.getId(), ! (bool) l.row.state[P::solo]); return; }
+        if (hasOutChip (l) && outRect (l).contains (e.getPosition())) { showOutMenu (l); return; }
         if (e.x < nameWidth)
         {
             cursorLine = li; cursorStep = -1;
@@ -599,6 +693,7 @@ public:
         m.addItem (1, "Rename...");
         if (isNote) m.addItem (2, "Open in piano roll");
         m.addItem (3, isNote ? "Make this a hit row" : "Make this a note row");
+        if (isKit (l.track)) m.addItem (5, "Mixer channel...");
         m.addSeparator();
         m.addItem (4, "Delete row");
         m.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea (localAreaToGlobal (nameRect (l))),
@@ -610,6 +705,7 @@ public:
                 if (r == 2) openPianoRoll (l);
                 if (r == 3) ed.setRowKind (track, row, isNoteRow (l) ? RowKind::hit : RowKind::note);
                 if (r == 4) deleteRow (l);
+                if (r == 5) showOutMenu (l);
             });
     }
 
@@ -625,6 +721,7 @@ public:
         {
             if (r == 1) SongEditor (ui.state.getDocument()).renameRow (track, row, w->getTextEditorContents ("name"));
         }), true);
+        namebox::focusAndSelectAll (*w, "name");
     }
 
     void deleteRow (const Line& l)
@@ -863,6 +960,8 @@ StepGridPanel::StepGridPanel (PatternUi& u) : ui (u), body (std::make_unique<Bod
     help (swing, "Swing delays every second step; 100 % lands it on the triplet. Drag sideways or scroll; double-click resets.");
     help (linkButton, "Link off: copying a pattern clip copies the pattern too. Link on: copies share one pattern.");
     help (othersButton, "Show every other instrument track's current pattern under this one, dimmed.");
+    help (channelsButton, "Mixer channels: give every sound in this kit its own mixer channel (one click), or send them back to the kit's. "
+                          "Each row's chip at the left picks its channel on its own.");
 
     patternButton.onClick = [this] { showPatternMenu(); };
     newButton.onClick = [this]
@@ -884,6 +983,7 @@ StepGridPanel::StepGridPanel (PatternUi& u) : ui (u), body (std::make_unique<Bod
         SongEditor (doc).setPatternLink (! doc.getSong().isPatternLinkOn());
     };
     othersButton.onClick = [this] { ui.showOtherTracks = ! ui.showOtherTracks; ui.state.changed(); };
+    channelsButton.onClick = [this] { showChannelsMenu(); };
     swing.onChange = [this] (double v, bool final)
     {
         auto p = ui.pattern();
@@ -894,7 +994,7 @@ StepGridPanel::StepGridPanel (PatternUi& u) : ui (u), body (std::make_unique<Bod
         if (final) doc.endGesture();
     };
 
-    for (auto* b : { &patternButton, &newButton, &cloneButton, &lengthButton, &doubleButton, &stepsButton, &rollButton, &linkButton, &othersButton })
+    for (auto* b : { &patternButton, &newButton, &cloneButton, &lengthButton, &doubleButton, &stepsButton, &rollButton, &linkButton, &othersButton, &channelsButton })
     {
         b->setWantsKeyboardFocus (false);
         addAndMakeVisible (b);
@@ -928,6 +1028,8 @@ void StepGridPanel::refresh()
         b->setEnabled (p.isValid());
     swing.setEnabled (p.isValid());
     newButton.setEnabled (t.isValid());
+    channelsButton.setButtonText ("Mixer channels" + arrow);
+    channelsButton.setEnabled (isKit (t));
     doubleButton.setEnabled (p.isValid() && p.getLengthTicks() * 2 <= 16 * bar);
     body->rebuild (viewport.getMaximumVisibleWidth());
     resized();
@@ -984,7 +1086,8 @@ void StepGridPanel::resized()
     place (rollButton, rollButton.idealWidth());
     place (swing, swing.idealWidth(), 14);
     place (linkButton, linkButton.idealWidth());
-    place (othersButton, othersButton.idealWidth());
+    place (othersButton, othersButton.idealWidth(), 14);
+    place (channelsButton, channelsButton.idealWidth());
     viewport.setBounds (r);
     if (body->getWidth() != viewport.getMaximumVisibleWidth()) body->rebuild (viewport.getMaximumVisibleWidth());
 }
@@ -1062,6 +1165,7 @@ void StepGridPanel::showPatternMenu()
                 {
                     if (res == 1) SongEditor (ui.state.getDocument()).renamePattern (id, w->getTextEditorContents ("name"));
                 }), true);
+                namebox::focusAndSelectAll (*w, "name");
                 return;
             }
             if (r > 0 && r <= (int) ids.size()) { ui.setCurrentPattern (track, ids[(size_t) r - 1]); ui.state.changed(); }
@@ -1130,6 +1234,18 @@ void StepGridPanel::showRollMenu()
                                 : juce::String ("Roll brush off."));
             ui.state.changed();
         });
+}
+
+void StepGridPanel::showChannelsMenu()
+{
+    auto kit = ui.track();
+    if (! isKit (kit)) return;
+    juce::PopupMenu m;
+    addKitItems (m, ui, kit);
+    m.addSeparator();
+    m.addItem ("Show " + kit.getName() + " in the mixer", ui.onShowInMixer != nullptr, false,
+               [this, id = kit.getId()] { if (ui.onShowInMixer) ui.onShowInMixer (id); });
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (channelsButton));
 }
 
 void StepGridPanel::selectRow (const juce::String& rowId)

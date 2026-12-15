@@ -63,11 +63,13 @@ private:
     void showLengthMenu();
     void showStepsMenu();
     void showRollMenu();
+    void showChannelsMenu();
     juce::Rectangle<int> dragHandleArea() const;
 
     PatternUi& ui;
     ChipButton patternButton { "Beat 1" }, newButton { "+ New" }, cloneButton { "Clone" }, lengthButton { "1 bar" },
-               doubleButton { "x2" }, stepsButton { "1/16" }, rollButton { "Roll: off" }, linkButton { "Link: off" }, othersButton { "Other tracks" };
+               doubleButton { "x2" }, stepsButton { "1/16" }, rollButton { "Roll: off" }, linkButton { "Link: off" }, othersButton { "Other tracks" },
+               channelsButton { "Mixer channels" };
     DragValueChip swing { "Swing", 0.0, 100.0, 0.0 };
     std::unique_ptr<Body> body;
     juce::Viewport viewport;

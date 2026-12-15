@@ -1,5 +1,6 @@
 // LKA Campus top bar. AGPLv3.
 #include "TopBar.h"
+#include "NameBox.h"
 #include "Keymap.h"
 #include "PatternLogic.h"
 
@@ -215,8 +216,7 @@ void TopBar::editTempo()
     tempoEditor->setJustification (juce::Justification::centredLeft);
     tempoEditor->setBounds (tempoButton.getBounds());
     addAndMakeVisible (*tempoEditor);
-    tempoEditor->selectAll();
-    tempoEditor->grabKeyboardFocus();
+    namebox::focusAndSelectAll (*tempoEditor);
     auto finish = [this] (bool commit)
     {
         if (tempoEditor == nullptr) return;
@@ -227,9 +227,7 @@ void TopBar::editTempo()
         }
         juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<TopBar> (this)] { if (sp) sp->tempoEditor.reset(); });
     };
-    tempoEditor->onReturnKey = [finish] { finish (true); };
-    tempoEditor->onEscapeKey = [finish] { finish (false); };
-    tempoEditor->onFocusLost = [finish] { finish (true); };
+    namebox::wireCommitCancel (*tempoEditor, finish);
 }
 
 void TopBar::pickRoll()

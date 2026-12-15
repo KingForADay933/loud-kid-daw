@@ -471,6 +471,10 @@ juce::Result SongEditor::deleteTrack (const juce::String& trackId)
             }
         if (t.getOutput() == trackId)
             t.state.setProperty (P::output, mixId, um);
+        // A kit sound on the deleted channel goes back to its kit's strip (format 9).
+        for (auto r : t.state.getChildWithName (P::rows))
+            if (r[P::output].toString() == trackId)
+                r.removeProperty (P::output, um);
         if (t.getGroupId() == trackId)
             t.state.setProperty (P::group, juce::var(), um);
     }
@@ -1374,6 +1378,77 @@ void SongEditor::setRowTarget (const juce::String& trackId, const juce::String& 
     ScopedCommand cmd (doc, "Change row sound");
     row.setProperty (P::target, pad, cmd.um());
     row.setProperty (P::root, (juce::int64) juce::jlimit (0, 127, rootNote), cmd.um());
+}
+
+bool SongEditor::canTakeRowOutput (const Track& t)
+{
+    if (! t.isValid()) return false;
+    if (t.getType() == TrackType::group) return true;
+    return t.getType() == TrackType::bus && (t.getBusKind() == BusKind::plain || t.getBusKind() == BusKind::fx);
+}
+
+juce::Result SongEditor::setRowOutput (const juce::String& trackId, const juce::String& rowId, const juce::String& busId)
+{
+    if (! canEdit()) return juce::Result::fail ("This song is read-only.");
+    auto row = findRow (trackId, rowId);
+    if (! row.isValid()) return juce::Result::fail ("No such row.");
+    if (busId.isNotEmpty() && ! canTakeRowOutput (song().findTrack (busId)))
+        return juce::Result::fail ("A sound can only play through a bus or a group.");
+    if (row[P::output].toString() == busId) return juce::Result::ok();
+    ScopedCommand cmd (doc, busId.isEmpty() ? "Sound back to the kit's channel" : "Sound to its own channel");
+    if (busId.isEmpty()) row.removeProperty (P::output, cmd.um());
+    else row.setProperty (P::output, busId, cmd.um());
+    return juce::Result::ok();
+}
+
+int SongEditor::splitKitToChannels (const juce::String& trackId, const juce::String& rowId)
+{
+    auto track = song().findTrack (trackId);
+    if (! canEdit() || track.getType() != TrackType::instrument) return 0;
+    if (track.getInstrument().getType() != InsertType::talentShow) return 0;
+    std::vector<Row> todo;
+    for (auto& r : track.getRows())
+        if (rowId.isNotEmpty() ? r.getId() == rowId
+                               : r.getTarget().isNotEmpty() && ! canTakeRowOutput (song().findTrack (r.getOutput())))
+            todo.push_back (r);
+    if (todo.empty()) return 0;
+
+    ScopedCommand cmd (doc, rowId.isNotEmpty() ? "New channel for this sound" : "Split kit to mixer channels");
+    auto* um = cmd.um();
+    // The new channels feed wherever the kit feeds (a drum bus, a group), else the mix bus.
+    auto feeds = song().findTrack (track.getOutput());
+    const auto out = feeds.isValid() && feeds.isBus() ? feeds.getId() : song().getMixBus().getId();
+    auto tracks = doc.getTree().getChildWithName (P::tracks);
+    // Right after the kit, after any channels its sounds already have there.
+    std::set<juce::String> used;
+    for (auto& r : track.getRows()) if (r.getOutput().isNotEmpty()) used.insert (r.getOutput());
+    int place = tracks.indexOf (track.state) + 1;
+    while (place < tracks.getNumChildren() && used.count (tracks.getChild (place)[P::id].toString()) > 0) ++place;
+    for (auto& r : todo)
+    {
+        const auto id = addTrack (TrackType::bus, r.getName(), BusKind::plain);
+        auto bus = song().findTrack (id);
+        if (! bus.isValid()) continue;
+        if (r.getColour().isNotEmpty()) bus.state.setProperty (P::color, r.getColour(), um);
+        if (out.isNotEmpty() && ! wouldLoop (id, out)) bus.state.setProperty (P::output, out, um);
+        const int from = tracks.indexOf (bus.state), to = from < place ? place - 1 : place;
+        tracks.moveChild (from, to, um);
+        place = to + 1;
+        r.state.setProperty (P::output, id, um);
+    }
+    return (int) todo.size();
+}
+
+void SongEditor::clearRowOutputs (const juce::String& trackId)
+{
+    auto track = song().findTrack (trackId);
+    if (! canEdit() || ! track.isValid()) return;
+    bool any = false;
+    for (auto& r : track.getRows()) any = any || r.state.hasProperty (P::output);
+    if (! any) return;
+    ScopedCommand cmd (doc, "Sounds back to the kit's channel");
+    for (auto& r : track.getRows())
+        r.state.removeProperty (P::output, cmd.um());
 }
 
 void SongEditor::setInstrumentPad (const juce::String& trackId, const juce::String& pad, const juce::var& entry)

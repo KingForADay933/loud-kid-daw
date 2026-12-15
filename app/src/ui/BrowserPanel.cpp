@@ -1,5 +1,6 @@
 // LKA Campus sound browser (Spec 20). AGPLv3.
 #include "BrowserPanel.h"
+#include "NameBox.h"
 #include "PatternLogic.h"
 #include "PluginHost.h"
 #include "StarterKit.h"
@@ -1040,6 +1041,7 @@ void BrowserPanel::showSoundMenu (int si)
                     if (result == 1 && sp != nullptr && sp->index != nullptr)
                         sp->index->addTag (id, w->getTextEditorContents ("tag"));
                 }), true);
+                namebox::focusAndSelectAll (*w, "tag");
             }
         });
 }

@@ -16,7 +16,9 @@
 //                                  26 step grid: hat rolls on the Kit, a sliding 808 under it,
 //                                  27 the 808's panel (26 and 27 also save the song, for --bounce)
 //                                  28 sound browser: an added sample folder keeps its subfolders
-//                                  29 sound browser: a sound picked from search, highlighted in its folder
+//                                  29 step grid: every kit sound on its own mixer channel (row chips),
+//                                  30 the mixer with those channels
+//                                  31 sound browser: a sound picked from search, highlighted in its folder
 //                                  opens the demo, saves a picture of the window, then quits
 //   Campus --no-audio              runs without the audio engine (silent; the playhead still moves)
 //   Campus --bounce out.wav [--seconds N] [--pattern] [song.campus]
@@ -803,7 +805,7 @@ private:
                 std::printf ("Saved %s\n", copy.getSessionFile().getFullPathName().toRawUTF8());
             }
         }
-        else if (scene == 28 || scene == 29)
+        else if (scene == 28 || scene == 31)
         {
             // An added sample folder shown as its own tree: the starter kit sorted into
             // Drums/Kicks, Drums/Snares... in a temp folder, so the picture is the same on every PC.
@@ -831,13 +833,36 @@ private:
                 b.selectPlace (samples.getChildFile ("Drums/Kicks").getFullPathName());
             else
             {
-                // 29: search, pick a result, then open its folder: the same sound is highlighted there.
+                // 31: search, pick a result, then open its folder: the same sound is highlighted there.
                 b.selectPlace (BrowserPanel::everywhere);
                 b.setSearchText ("hard");
                 b.pickSound (samples.getChildFile ("Drums/Kicks/kick-3-trap-hard.wav").getFullPathName());
                 b.setExpanded (samples.getFullPathName(), true);
                 b.setExpanded (samples.getChildFile ("Drums").getFullPathName(), true);
                 b.setExpanded (samples.getChildFile ("Drums/Kicks").getFullPathName(), true);
+            }
+        }
+        else if (scene == 29 || scene == 30)
+        {
+            // Kit sounds on their own mixer channels (format 9): the demo kit split, Snare left on
+            // the kit. 29: the step grid's channel chips. 30: the mixer, the kick's channel picked.
+            auto& doc = s.getDocument();
+            SongEditor ed (doc);
+            auto kit = doc.getSong().getTracks().front();
+            ed.splitKitToChannels (kit.getId());
+            kit = doc.getSong().findTrack (kit.getId());
+            juce::String kickBus;
+            for (auto& r : kit.getRows())
+            {
+                if (r.getName().containsIgnoreCase ("snare")) ed.setRowOutput (kit.getId(), r.getId(), {});
+                if (kickBus.isEmpty() && r.getName().containsIgnoreCase ("kick")) kickBus = r.getOutput();
+            }
+            if (auto p = doc.getSong().getPatterns(); ! p.empty()) main.openPattern (p.front().getId());
+            if (scene == 30)
+            {
+                main.getMixer().setDemoMeters (true);
+                main.setMixerOpen (true, true);
+                main.getMixer().selectStrip (kickBus);
             }
         }
         else if (scene == 23 || scene == 24)

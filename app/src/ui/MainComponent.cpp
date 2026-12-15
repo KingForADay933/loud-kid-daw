@@ -45,8 +45,9 @@ MainComponent::MainComponent (std::unique_ptr<Transport> t)
     bottom.onLayoutChanged = [this] { resized(); };
     patternUi.onOpenPianoRoll = [this] { bottom.showTab (1); piano.frameNotes(); piano.grabKeyboardFocus(); };
     patternUi.onOpenGrid = [this] { bottom.showTab (0); grid.grabKeyboardFocus(); };
+    patternUi.onShowInMixer = [this] (const juce::String& trackId) { setMixerOpen (true, bottom.isMaximised()); mixer.selectStrip (trackId); };
     piano.onToggleMaximise = [this] { bottom.setMaximised (! bottom.isMaximised()); };
-    bottom.addTab ("Mixer", mixer, "Mixer (F9): click a strip's name for its routing. Inserts: click to open, dot to bypass. Faders: double-click for 0 dB.");
+    bottom.addTab ("Mixer", mixer, "Mixer (F9): click a strip's name for its routing, double-click to rename. Inserts: click to open, dot to bypass. Faders: double-click for 0 dB.");
     bottom.addTab ("Pitch", pitchPanel, "Pitch (Ctrl+Shift+T): drag a note to move it (Alt: free), double-click corrects it, Alt-click splits, J joins, Ctrl+T tunes the selection, Delete resets.");
     pitchPanel.onToggleMaximise = [this] { bottom.setMaximised (! bottom.isMaximised()); };
     pitchPanel.onMessage = [this] (const juce::String& text)
@@ -414,7 +415,7 @@ void MainComponent::showBoothPanel()
     booth.setVisible (true);
     booth.toFront (true);
     resized();
-    booth.grabKeyboardFocus();
+    booth.focusName();
 }
 
 void MainComponent::startRecording()
