@@ -16,6 +16,7 @@
 //                                  26 step grid: hat rolls on the Kit, a sliding 808 under it,
 //                                  27 the 808's panel (26 and 27 also save the song, for --bounce)
 //                                  28 sound browser: an added sample folder keeps its subfolders
+//                                  29 sound browser: a sound picked from search, highlighted in its folder
 //                                  opens the demo, saves a picture of the window, then quits
 //   Campus --no-audio              runs without the audio engine (silent; the playhead still moves)
 //   Campus --bounce out.wav [--seconds N] [--pattern] [song.campus]
@@ -802,7 +803,7 @@ private:
                 std::printf ("Saved %s\n", copy.getSessionFile().getFullPathName().toRawUTF8());
             }
         }
-        else if (scene == 28)
+        else if (scene == 28 || scene == 29)
         {
             // An added sample folder shown as its own tree: the starter kit sorted into
             // Drums/Kicks, Drums/Snares... in a temp folder, so the picture is the same on every PC.
@@ -826,7 +827,18 @@ private:
             auto& b = main.getBrowser();
             b.setExpanded (samples.getChildFile ("Melodic").getFullPathName(), true);
             b.setExpanded (samples.getChildFile ("Drums/Hats").getFullPathName(), true);
-            b.selectPlace (samples.getChildFile ("Drums/Kicks").getFullPathName());
+            if (scene == 28)
+                b.selectPlace (samples.getChildFile ("Drums/Kicks").getFullPathName());
+            else
+            {
+                // 29: search, pick a result, then open its folder: the same sound is highlighted there.
+                b.selectPlace (BrowserPanel::everywhere);
+                b.setSearchText ("hard");
+                b.pickSound (samples.getChildFile ("Drums/Kicks/kick-3-trap-hard.wav").getFullPathName());
+                b.setExpanded (samples.getFullPathName(), true);
+                b.setExpanded (samples.getChildFile ("Drums").getFullPathName(), true);
+                b.setExpanded (samples.getChildFile ("Drums/Kicks").getFullPathName(), true);
+            }
         }
         else if (scene == 23 || scene == 24)
         {

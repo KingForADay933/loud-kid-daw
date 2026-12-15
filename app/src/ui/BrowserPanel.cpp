@@ -233,7 +233,7 @@ bool BrowserPanel::treeMode() const
 void BrowserPanel::rebuild()
 {
     // `sounds` is every sound row in display order: the tree's, then the results list's.
-    const auto selectedPath = selected >= 0 && selected < (int) sounds.size() ? sounds[(size_t) selected].path : juce::String();
+    const bool wasInTree = selected >= 0 && selected < treeSounds;
     sounds.clear();
     items.clear();
     auto song = state.getDocument().getSong();
@@ -270,6 +270,7 @@ void BrowserPanel::rebuild()
         addPlace (patternsPlace, "Patterns", juce::String ((int) song.getPatterns().size()));
         addPlace (pluginsPlace, "Plug-ins and presets", {});
     }
+    treeSounds = (int) sounds.size();
 
     if (similarPath.isNotEmpty())
     {
@@ -331,9 +332,12 @@ void BrowserPanel::rebuild()
         }
         items.push_back ({ Item::note, "Add a plug-in from a mixer slot", "", {}, {}, {} });
     }
+    // The picked sound keeps its place: the same row in the tree or in the results when it is
+    // still there, else its row in the other one.
     selected = -1;
-    for (size_t i = 0; i < sounds.size() && selectedPath.isNotEmpty(); ++i)
-        if (sounds[i].path == selectedPath) { selected = (int) i; break; }
+    for (int pass = 0; pass < 2 && selected < 0 && pickedPath.isNotEmpty(); ++pass)
+        for (int i = 0; i < (int) sounds.size(); ++i)
+            if (sounds[(size_t) i].path == pickedPath && (pass == 1 || (i < treeSounds) == wasInTree)) { selected = i; break; }
     layoutChips();
     clampScroll();
 }
@@ -380,7 +384,9 @@ void BrowserPanel::addTreeChildren (const juce::String& placePath, const juce::S
         items.push_back (it);
         addTreeChildren (placePath, k.path, indent + 1);
     }
-    if (treeMode() && hasOwnSounds)
+    // The tree lists its sounds during a search too, so a sound picked from the results can be
+    // found, highlighted, in its folder.
+    if (hasOwnSounds)
         for (auto& s : index->search (own, 2000)) addSoundItem (s, indent);
 }
 
@@ -389,6 +395,50 @@ void BrowserPanel::setExpanded (const juce::String& id, bool open)
     if (open) expanded.insert (id); else expanded.erase (id);
     savePrefs();
     rebuild();
+    if (open) revealPicked (id);
+    repaint();
+}
+
+void BrowserPanel::pickSound (const juce::String& path)
+{
+    for (int i = (int) sounds.size() - 1; i >= 0; --i)   // prefer the results row, like a click there
+        if (sounds[(size_t) i].path == path) { selectSound (i, false); return; }
+}
+
+bool BrowserPanel::revealPicked (const juce::String& openedFolder)
+{
+    // Opening a folder that holds the picked sound (say, picked from search results) shows that
+    // exact sound highlighted in the tree, scrolled into view.
+    if (pickedPath.isEmpty()) return false;
+    const auto sep = juce::File::getSeparatorString();
+    if (openedFolder.isNotEmpty() && ! pickedPath.startsWith (openedFolder.endsWith (sep) ? openedFolder : openedFolder + sep)) return false;
+    for (int i = 0; i < treeSounds; ++i)
+        if (sounds[(size_t) i].path == pickedPath)
+        {
+            selected = i;
+            for (size_t k = 0; k < items.size(); ++k)
+                if (items[k].kind == Item::sound && items[k].soundIndex == i) scrollToItem ((int) k);
+            repaint();
+            return true;
+        }
+    return false;
+}
+
+void BrowserPanel::showInTree (const library::Sound& s)
+{
+    // Open every folder from the sound's place down to the one it sits in.
+    if (s.place.isEmpty()) return;
+    for (auto f = s.subfolders;; f = library::parentFolder (f))
+    {
+        expanded.insert (folderId (s.place, f));
+        if (f.isEmpty()) break;
+    }
+    pickedPath = s.path;
+    placesOpen = true;
+    savePrefs();
+    rebuild();
+    if (! revealPicked ({}))
+        say (s.name + " is hidden in the tree by the filters (Type, Key, BPM or One-shots / Loops).");
     repaint();
 }
 
@@ -532,7 +582,8 @@ void BrowserPanel::paint (juce::Graphics& g)
             continue;
         }
         const bool interactive = it.kind != Item::note;
-        bool current = it.kind == Item::sound && it.soundIndex == selected;
+        // The picked sound is highlighted wherever it shows: in the tree and in the results.
+        bool current = it.kind == Item::sound && sounds[(size_t) it.soundIndex].path == pickedPath && pickedPath.isNotEmpty();
         if (it.kind == Item::place && place == it.id && similarPath.isEmpty()) current = true;
         for (auto& [track, src] : state.currentSource)
             if (src == it.id && it.id.isNotEmpty() && (it.kind == Item::pattern || it.kind == Item::audio)) current = true;
@@ -560,7 +611,7 @@ void BrowserPanel::paint (juce::Graphics& g)
             const int dw = juce::jmin (text.getWidth() / 2, juce::GlyphArrangement::getStringWidthInt (g.getCurrentFont(), it.detail) + 4);
             g.setColour (s.guessed() ? Pal::muted() : Pal::text().withAlpha (0.85f));
             g.drawText (it.detail, text.removeFromRight (dw), juce::Justification::centredRight, true);
-            g.setFont (lkc::Fonts::body (12.0f, it.soundIndex == selected));
+            g.setFont (lkc::Fonts::body (12.0f, current));
             g.setColour (Pal::text());
             g.drawText (it.text, text.withTrimmedRight (4), juce::Justification::centredLeft, true);
             y += h;
@@ -667,6 +718,7 @@ void BrowserPanel::selectSound (int si, bool playIt)
 {
     if (si < 0 || si >= (int) sounds.size()) return;
     selected = si;
+    pickedPath = sounds[(size_t) si].path;
     for (size_t i = 0; i < items.size(); ++i)
         if (items[i].kind == Item::sound && items[i].soundIndex == si) scrollToItem ((int) i);
     if (playIt) play (si);
@@ -697,6 +749,7 @@ void BrowserPanel::selectPlace (const juce::String& id)
     // the list back to the top (owner, 2026-12-15). runQuery only pulls it back into range.
     savePrefs();
     runQuery();
+    if (ref.ok) revealPicked (id);
 }
 
 void BrowserPanel::clampScroll()
@@ -959,6 +1012,7 @@ void BrowserPanel::showSoundMenu (int si)
     m.addSubMenu (juce::String ("Type: ") + library::typeLabel (s.type) + (s.guessed() ? " (guessed)" : ""), type);
     if (s.guessed()) m.addItem (6, "Tags are right (stop showing them grey)");
     m.addSeparator();
+    m.addItem (8, "Show in the tree", s.place.isNotEmpty() && folderOf (s.place).ok);
     m.addItem (7, "Show in folder");
     auto sp = juce::Component::SafePointer<BrowserPanel> (this);
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition(),
@@ -972,6 +1026,7 @@ void BrowserPanel::showSoundMenu (int si)
             else if (r == 4) idx.setFavourite (s.id, ! s.favourite);
             else if (r == 6) idx.confirm (s.id);
             else if (r == 7) s.file().revealToUser();
+            else if (r == 8) sp->showInTree (s);
             else if (r >= 200) idx.setType (s.id, library::types()[r - 200]);
             else if (r >= 100) idx.removeTag (s.id, all[r - 100]);
             else if (r == 5)

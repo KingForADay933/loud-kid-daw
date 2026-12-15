@@ -62,6 +62,8 @@ public:
     /** id: a place id, a folder place's path, or the full path of a subfolder inside one. */
     void selectPlace (const juce::String& id);
     void setExpanded (const juce::String& id, bool open);
+    /** Picks (selects) a listed sound by its file, as a click would, without playing it. */
+    void pickSound (const juce::String& path);
     void setSearchText (const juce::String&);
     void showSimilarTo (const juce::String& path);
     int numSounds() const { return (int) sounds.size(); }
@@ -110,6 +112,10 @@ private:
     void toggleExpanded (const juce::String& id);
     void goUp();
     void addSoundItem (const library::Sound&, int indent);
+    /** The picked sound, if it's in the tree under openedFolder (empty = anywhere): highlight it, scroll to it. */
+    bool revealPicked (const juce::String& openedFolder);
+    /** Right-click > Show in the tree: opens the folders down to the sound and highlights it. */
+    void showInTree (const library::Sound&);
     /** No search text and not Similar: folders show their sounds in the tree. */
     bool treeMode() const;
     void clampScroll();
@@ -134,6 +140,8 @@ private:
     std::vector<library::Sound> sounds; // every sound row shown, tree's then results', in order
     std::vector<float> distances;       // Similar mode, alongside `results`
     int selected = -1;                  // into `sounds`
+    juce::String pickedPath;            // the picked sound's file, kept while its row is out of sight
+    int treeSounds = 0;                 // sounds[0, treeSounds) are rows in the tree, the rest results
     std::vector<Item> items;
     int hover = -1, scroll = 0;
     bool dragStarted = false;
