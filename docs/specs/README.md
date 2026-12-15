@@ -56,9 +56,9 @@ Phase 2 code starts after the Phase 1 gate and after the owner approves Specs 14
 
 ## Phase 3 (1.0)
 
-Phase 3 turns the beta into Campus 1.0: a sketch pad for jamming before arranging, audio that follows the song tempo, a full set of built-in effects and instruments, racks, a way to take songs to other DAWs, a second plug-in format, plug-in safety, and a second platform. These specs build on Specs 1 to 21 and the end-of-Phase 2 work (gliding 808, step-grid rolls, kit channels, VST3 instruments). Each says what it adds to the session file; `formatVersion` goes up once per spec that adds keys.
+Phase 3 turns the beta into Campus 1.0: a sketch pad for jamming before arranging, audio that follows the song tempo, a full set of built-in effects and instruments, racks, a way to take songs to other DAWs, a second plug-in format and plug-in safety. Campus 1.0 stays Windows only (owner, 15 Dec 2026). These specs build on Specs 1 to 21 and the end-of-Phase 2 work (gliding 808, step-grid rolls, kit channels, VST3 instruments). Each says what it adds to the session file; `formatVersion` goes up once per spec that adds keys.
 
-The owner settled three choices on 15 Dec 2026: the sketch pad is a Scenes tab in the bottom panel (61), songs leave Campus as stems plus DAWproject (98), and macOS with Audio Units is in 1.0 (111).
+The owner settled three choices on 15 Dec 2026: the sketch pad is a Scenes tab in the bottom panel (61), songs leave Campus as stems plus DAWproject (98), and 1.0 stays Windows only, with macOS (and Audio Units) after 1.0 (111). Spec 32 is kept as a parked spec for the Mac version and is not part of Phase 3's approval.
 
 Not in Phase 3 on purpose, because the owner has them planned as separate work: the known-gaps cleanup, protecting old songs (undo journal, crash recovery, old-format open tests) and performance testing.
 
@@ -74,13 +74,13 @@ Not in Phase 3 on purpose, because the owner has them planned as separate work: 
 | [29. Stems and session interchange](29-stems-and-interchange.md) | Stem export with a sum check, DAWproject export and import, AAF as an option |
 | [30. CLAP hosting](30-clap-hosting.md) | Scanning and running CLAP plug-ins beside VST3, what CLAP adds |
 | [31. Plug-in safe mode and Freeze](31-safe-mode-and-freeze.md) | Third-party plug-ins in a helper process that can crash without taking Campus down; freezing heavy tracks |
-| [32. macOS](32-macos.md) | Apple Silicon build, Core Audio, Audio Units, Cmd keys, songs moving between Windows and Mac, signing and CI |
+| [32. macOS](32-macos.md) (parked, after 1.0) | Apple Silicon build, Core Audio, Audio Units, Cmd keys, songs moving between Windows and Mac, signing and CI |
 | [33. Song folder care](33-song-folder-care.md) | Keeping the replaced version on save, Clean up unused audio, the absolute-path hint (REA findings 14 to 16) |
 
-Open questions in the Phase 3 specs are numbered 61 to 120, running on from Phase 2, so a reply can say "79: change to ...".
+Open questions in the Phase 3 specs are numbered 61 to 120 (112 to 115 belong to the parked macOS spec), running on from Phase 2, so a reply can say "79: change to ...".
 
-**Suggested build order.** Reverb and Delay first (Spec 25), since they unlock FX buses; then the stretcher (Spec 23), which Spec 24 and the browser preview need; then racks (Spec 27) before the rest of the effects; CLAP (30) before safe mode (31); macOS (32) last, once the Windows feature set holds still. Specs 22, 26, 28, 29 and 33 can go in any order.
+**Suggested build order.** Reverb and Delay first (Spec 25), since they unlock FX buses; then the stretcher (Spec 23), which Spec 24 and the browser preview need; then racks (Spec 27) before the rest of the effects; CLAP (30) before safe mode (31). Specs 22, 26, 28, 29 and 33 can go in any order.
 
-**1.0 gate.** Two testers, one on Windows and one on a Mac, each make a full song in Campus: start in the sketch pad, commit it to the timeline, use a warped loop, record and tune a vocal, mix with built-ins only, export the master and stems, and open the DAWproject in another DAW. Neither needs another app, and neither loses work to a plug-in crash.
+**1.0 gate.** Two testers on Windows each make a full song in Campus: start in the sketch pad, commit it to the timeline, use a warped loop, record and tune a vocal, mix with built-ins only, export the master and stems, and open the DAWproject in another DAW. Neither needs another app, and neither loses work to a plug-in crash.
 
-Phase 3 code starts after the owner approves Specs 22 to 33. Specs 25 and 26 need `loud-kid-audio` work first (module source lists, the four new effect modules, the Synth, Keys and Drum Synth DSP).
+Phase 3 code starts after the owner approves Specs 22 to 31 and 33. Specs 25 and 26 need `loud-kid-audio` work first (module source lists, the four new effect modules, the Synth, Keys and Drum Synth DSP).

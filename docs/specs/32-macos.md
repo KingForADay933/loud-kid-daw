@@ -1,10 +1,10 @@
 # LKA Campus Spec 32: macOS
 
-Status: draft for owner review, 15 Dec 2026. Phase 3 spec; no code until approved.
+Status: parked, 15 Dec 2026. **Not part of 1.0:** the owner decided Campus 1.0 stays Windows only (question 111), so this spec waits until after 1.0. It is kept as the starting point for the Mac version; merging the Phase 3 specs does not approve it. Phase 3 specs still keep their file paths and session files portable, so nothing has to be undone later.
 
 ## Goal
 
-Campus 1.0 runs on Macs as well as Windows, with the same features, the same session files and the same look (design plan: "Windows only at MVP; macOS arrives in phase 3"). A song saved on one opens on the other. The owner confirmed on 15 Dec 2026 that macOS is in 1.0 and hosts Audio Units (question 111).
+After 1.0, Campus runs on Macs as well as Windows, with the same features, the same session files and the same look (design plan: "Windows only at MVP; macOS arrives in phase 3"). A song saved on one opens on the other. The owner first picked macOS with Audio Units for 1.0, then decided on 15 Dec 2026 that 1.0 stays Windows only; Audio Units hosting stays the plan for when the Mac version comes.
 
 ## Which Macs
 
@@ -40,12 +40,12 @@ The keymap's **Ctrl becomes Cmd** and **Alt becomes Option** on macOS, as both F
 
 - **Signing and notarization** are needed for a Mac app to open without warnings. That takes an Apple Developer account (paid yearly) in LKA's name; until then, test builds are unsigned and opened with right-click > Open. (Question 113.)
 - **CI.** A `macos.yml` workflow builds and runs the model, engine and timeline tests on GitHub's macOS arm64 runners (free for public repos), plus the offline `--bounce` check. Only docs-only PRs skip it, as on Windows.
-- **Testing.** Phase 3's gate needs a real Mac with an interface for the spike checks (Spec 3's table: round trip, loopback, 30-minute run). Whose Mac that is, is question 114.
+- **Testing.** The Mac release needs a real Mac with an interface for the spike checks (Spec 3's table: round trip, loopback, 30-minute run). Whose Mac that is, is question 114.
 
 ## Open questions
 
-- [x] **111. macOS in 1.0, with AU.** Yes, with AU hosting (owner chose, 15 Dec 2026).
+- [x] **111. macOS in 1.0.** No: 1.0 stays Windows only; macOS (with AU) comes after 1.0 (owner decided, 15 Dec 2026).
 - [ ] **112. Apple Silicon only.** Default: arm64, macOS 14 or newer.
-- [ ] **113. Apple Developer account.** Default: the owner opens one in LKA's name before the 1.0 Mac build; unsigned test builds until then.
-- [ ] **114. Test Mac.** Default: to be named by the owner; the Mac spike must pass Spec 3's table before 1.0.
+- [ ] **113. Apple Developer account.** Default: the owner opens one in LKA's name before the first Mac release; unsigned test builds until then.
+- [ ] **114. Test Mac.** Default: to be named by the owner; the Mac spike must pass Spec 3's table before the Mac release.
 - [ ] **115. Record key on Mac.** Default: ask once to use Cmd+Space; fallback numpad 3 / F12.

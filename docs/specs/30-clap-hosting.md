@@ -13,7 +13,7 @@ Users can load CLAP plug-ins alongside VST3, so Campus is not tied to one format
 
 ## Finding CLAP plug-ins
 
-- The scan helper (`CampusScan.exe`, Spec 11) also scans `C:\Program Files\Common Files\CLAP` and the user's `%LOCALAPPDATA%\Programs\Common\CLAP`, plus any folders added in Preferences > Plug-ins. On macOS (Spec 32), `/Library/Audio/Plug-Ins/CLAP` and `~/Library/Audio/Plug-Ins/CLAP`.
+- The scan helper (`CampusScan.exe`, Spec 11) also scans `C:\Program Files\Common Files\CLAP` and the user's `%LOCALAPPDATA%\Programs\Common\CLAP`, plus any folders added in Preferences > Plug-ins. When the Mac version comes (Spec 32, after 1.0), `/Library/Audio/Plug-Ins/CLAP` and `~/Library/Audio/Plug-Ins/CLAP`.
 - One `.clap` file can hold several plug-ins; each is listed. The cache in `plugins.json` gains a `format` field.
 - Same 30-second limit and blocked list as VST3.
 

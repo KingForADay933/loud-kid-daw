@@ -10,7 +10,7 @@ A plug-in that crashes must never take the song down with it, and a heavy plug-i
 
 ### What it is
 
-A helper process, `CampusHost.exe` (and `CampusHost` on macOS), loads one or more third-party plug-ins and processes their audio through shared memory. If the helper crashes, Campus keeps running: the slot goes silent (or dry), says "plug-in crashed", and offers **Restart**, which relaunches the helper and restores the plug-in's last saved state.
+A helper process, `CampusHost.exe` (and `CampusHost` on macOS later, Spec 32), loads one or more third-party plug-ins and processes their audio through shared memory. If the helper crashes, Campus keeps running: the slot goes silent (or dry), says "plug-in crashed", and offers **Restart**, which relaunches the helper and restores the plug-in's last saved state.
 
 ### Which plug-ins run there
 

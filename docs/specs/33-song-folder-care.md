@@ -25,7 +25,7 @@ Spec 2 defines this; Phase 3 builds it.
 
 - Every audio reference keeps its relative path (Spec 2) and gains an `absHint`: the absolute path where the file was when last saved.
 - On open, a missing file is looked for in this order: the relative path, the absolute hint, the song folder's `Unused/`, then the existing name-and-hash search (Spec 2). This finds files quickly after a song folder is moved but its linked samples were not.
-- The hint is only a hint: if it points to another system (a `C:\` path on a Mac, Spec 32), it is skipped. It is never shown in the file as the main path.
+- The hint is only a hint: if it points to another system (a `C:\` path on a Mac, once Spec 32's Mac version exists), it is skipped. It is never shown in the file as the main path.
 - Imported files are copied into the song folder by default (Spec 2), so the hint mostly helps with songs whose files the user chose to reference in place.
 
 ## What is saved
