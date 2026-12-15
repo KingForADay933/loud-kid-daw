@@ -6,7 +6,7 @@ Status: draft for owner review, 15 Dec 2026. Phase 3 spec; no code until approve
 
 Jam first, arrange second. A producer throws loops, patterns and vocal ideas into slots, plays them against each other in any order, and when a combination works, commits it to the timeline in one visible step. This is the design plan's principle "Sketch, then commit visibly": the sketch pad never plays over the timeline behind the user's back, and nothing in it changes the arrangement until the user says so.
 
-The owner is asked to pick the shape of the sketch pad (a Scenes tab, a full second view, or none in 1.0). This spec writes up the recommended shape, a **Scenes** tab in the bottom panel; question 61 records the choice.
+The owner chose the shape on 15 Dec 2026: a **Scenes** tab in the bottom panel (over a full second view, or none in 1.0).
 
 ## The Scenes tab
 
@@ -67,7 +67,7 @@ The song gains a `scenes` array: each scene has an id, name, colour and an order
 
 Numbers run on from Spec 21 (the Phase 2 list ended at 60).
 
-- [ ] **61. Shape of the sketch pad.** Default: the Scenes tab in the bottom panel (owner asked on a decision card, 15 Dec 2026).
+- [x] **61. Shape of the sketch pad.** The Scenes tab in the bottom panel (owner chose, 15 Dec 2026).
 - [ ] **62. Third mode position.** Default: Pattern / Song / Sketch on one switch, never flipping by itself.
 - [ ] **63. Launch quantize.** Default: 1 bar.
 - [ ] **64. New songs' scenes.** Default: four empty scenes, Intro, Verse, Hook, Bridge.
