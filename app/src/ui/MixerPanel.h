@@ -48,7 +48,7 @@ public:
     void mouseExit (const juce::MouseEvent&) override;
 
     static constexpr int headerHeight = 28, bandHeight = 30, stripWidth = 120, masterWidth = 150;
-    static constexpr int minimumHeight = 470, defaultHeight = 520;
+    static constexpr int minimumHeight = 492, defaultHeight = 542;   // +22: the instrument slot
 
     // ---- shared with the strips --------------------------------------------------------------
     struct MeterState
@@ -72,6 +72,8 @@ public:
     /** The instrument track's instrument slot (Spec 11): Talent Show or a VST3 instrument. */
     void showInstrumentMenu (const juce::String& trackId);
     void openInstrument (const juce::String& trackId);
+    /** Opens the instrument's window; a just-chosen VST3 once the engine has loaded it (up to ~4 s). */
+    void openInstrumentWhenLoaded (const juce::String& trackId, int triesLeft = 40);
     /** The 808 panel for a track playing 808, on its own (screenshots). */
     juce::Component* create808Panel (const juce::String& trackId);
     /** "VStrip", or a VST3's name; status gets "missing", "bad output" ... when there is one. */

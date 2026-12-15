@@ -108,11 +108,14 @@ InsertInfo insertInfo (const Insert& in)
 }
 
 /** The MIDI channel a chromatic pad listens on, from Talent Show's saved `extra` (Spec 7);
-    channel 2 when the instrument does not say. */
+    channel 2 when the instrument does not say. A VST3 instrument gets channel 1: many synths
+    listen only there. */
 int chromaticChannel (const std::optional<InsertInfo>& instrument, const juce::String& pad)
 {
     if (instrument.has_value())
     {
+        if (instrument->type == InsertType::vst3)
+            return 1;
         const auto pads = instrument->extra.getProperty ("pads", {});
         const auto p = pads.getProperty (pad, {});
         const int ch = (int) p.getProperty ("midiChannel", 0);

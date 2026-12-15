@@ -223,6 +223,7 @@ void EngineTransport::previewNote (const juce::String& trackId, const juce::Stri
         const auto pad = track.getInstrument().getExtra().getProperty ("pads", {}).getProperty (row.getTarget(), {});
         const int ch = (int) pad.getProperty ("midiChannel", 0);
         channel = ch >= 2 && ch <= 16 ? ch : 2;
+        if (track.getInstrument().getType() == InsertType::vst3) channel = 1;   // most synths listen on 1
         if (note < 0) note = row.getRoot();
     }
     note = juce::jlimit (0, 127, note);

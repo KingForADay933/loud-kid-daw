@@ -131,6 +131,9 @@ public:
     bool midiRecording = false;    // a MIDI pass is running (the record button lights)
     /** Opens the "Add vocal booth" panel (the window sets it). */
     std::function<void()> onAddVocalBooth;
+    /** An instrument track's instrument: open its window, or show the menu to change it (Talent
+        Show, 808, VST3). The window sets them (the mixer does the work). */
+    std::function<void (const juce::String& trackId)> onOpenInstrument, onChangeInstrument;
     void pushRecordSettings() { transport.setPrePostRoll (roll.pre(), roll.post()); transport.setLoopRecord (loopRecord); }
 
     // ---- Selection ----------------------------------------------------------------------

@@ -3,6 +3,7 @@
 #include "NameBox.h"
 #include "MixerLogic.h"
 #include "Processor.h"
+#include "PluginPicker.h"
 
 namespace campus
 {
@@ -538,6 +539,23 @@ void TrackHeaders::showTakeMenu (const juce::String& trackId, const juce::String
     });
 }
 
+void TrackHeaders::addVst3InstrumentTrack (const PluginRef& ref)
+{
+    juce::String made;
+    {
+        ScopedCommand cmd (state.getDocument(), "Add " + ref.name);
+        SongEditor ed (state.getDocument());
+        made = ed.addTrack (TrackType::instrument, ref.name.isNotEmpty() ? ref.name : juce::String ("Instrument"));
+        if (made.isNotEmpty()) ed.setInstrument (made, ref);
+    }
+    if (made.isEmpty()) return;
+    pluginmenu::noteUsed (ref);
+    state.selectedTracks = { made };
+    state.transientMessage = ref.name + " added: draw notes in the piano roll, paint the step grid, or play your MIDI keyboard.";
+    state.changed();
+    if (state.onOpenInstrument) state.onOpenInstrument (made);
+}
+
 juce::Rectangle<int> TrackHeaders::addButtonArea() const
 {
     const int y = state.contentHeight() - state.verticalScroll;
@@ -794,6 +812,12 @@ void TrackHeaders::mouseDown (const juce::MouseEvent& e)
             m.addItem (2, "Duplicate track");
             m.addItem (3, "Delete track");
             if (r.isGroup) m.addItem (4, "Ungroup");
+            if (r.track.getType() == TrackType::instrument)
+            {
+                m.addSeparator();
+                m.addItem (7, "Open instrument (" + trackSubtitle (r.track) + ")");
+                m.addItem (8, "Change instrument (Talent Show, 808, VST3)...");
+            }
             if (! r.isGroup && ! r.isBusRow)
             {
                 // Spec 21
@@ -828,6 +852,8 @@ void TrackHeaders::mouseDown (const juce::MouseEvent& e)
                         state.trackHeights.erase (source);
                     }
                 }
+                if (choice == 7 && state.onOpenInstrument) state.onOpenInstrument (id);
+                if (choice == 8 && state.onChangeInstrument) state.onChangeInstrument (id);
                 if (choice == 1) renameTrack (row, y);
                 if (choice == 2) ed.duplicateTrack (id);
                 if (choice == 3) { ed.deleteTrack (id); state.selectedTracks.removeString (id); }
@@ -890,6 +916,12 @@ void TrackHeaders::mouseDoubleClick (const juce::MouseEvent& e)
             return;
         }
         if (e.y >= y && e.y < y + 28) { renameTrack (r, y); return; }
+        // The instrument's name under the track name: open it.
+        if (r.track.getType() == TrackType::instrument && ! r.isGroup && e.y >= y + 28 && e.y < y + 42 && state.onOpenInstrument)
+        {
+            state.onOpenInstrument (r.track.getId());
+            return;
+        }
     }
 }
 
@@ -1094,13 +1126,28 @@ void TrackHeaders::showAddTrackMenu()
     juce::PopupMenu m;
     m.addItem (1, "Instrument (Talent Show)");
     m.addItem (6, "808 (gliding bass)");
+    // A track playing a VST3 instrument: the scanned instruments by vendor, Recent, Search.
+    enum { vstSearchId = 99, vstBase = 100 };
+    juce::PopupMenu vstMenu;
+    auto vst3 = pluginmenu::addVst3Items (vstMenu, true, vstBase, vstSearchId);
+    m.addSubMenu ("Instrument (VST3)", vstMenu);
     m.addItem (2, "Audio");
     m.addItem (3, "Vocal (same as Add vocal booth)");
     m.addSeparator();
     m.addItem (4, "Bus");
     m.addItem (5, "FX bus");
-    m.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea (localAreaToGlobal (addButtonArea())), [this] (int id)
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea (localAreaToGlobal (addButtonArea())), [this, vst3] (int id)
     {
+        if (id >= vstBase && id < vstBase + (int) vst3.size()) { addVst3InstrumentTrack (vst3[(size_t) (id - vstBase)]); return; }
+        if (id == vstSearchId)
+        {
+            auto sp = juce::Component::SafePointer<TrackHeaders> (this);
+            PluginPicker::show (*this, addButtonArea(), {}, true, [sp] (const PluginChoice& c)
+            {
+                if (sp != nullptr && c.vst3.classId.isNotEmpty()) sp->addVst3InstrumentTrack (c.vst3);
+            });
+            return;
+        }
         SongEditor ed (state.getDocument());
         auto song = state.getDocument().getSong();
         auto count = [&] (TrackType t) { int n = 0; for (auto& tr : song.getTracks()) if (tr.getType() == t) ++n; return n; };
