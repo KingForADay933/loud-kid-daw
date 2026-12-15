@@ -75,7 +75,21 @@ struct Query
     double bpmLo = 0, bpmHi = 0;  // 0, 0 = any; loops only
     enum class Kind { all, oneShots, loops } kind = Kind::all;
     juce::String place;           // empty = everywhere; favouritesPlace; or a place's path
+    juce::String folder;          // with a place: a subfolder inside it, "/" separated (empty = its top)
+    bool recursive = true;        // false: only sounds directly in `folder`, not in its subfolders
 };
+
+/** A subfolder of a place, as the browser's tree shows it. */
+struct Folder
+{
+    juce::String name;            // the folder's own name
+    juce::String path;            // from the place, "/" separated (Sound::subfolders style)
+    int sounds = 0;               // sounds in it and below it that pass the query's filters
+    bool hasChildren = false;     // it holds subfolders with sounds
+};
+
+/** "Drums/Kicks" -> "Drums"; "Drums" -> "". */
+juce::String parentFolder (const juce::String& folder);
 inline const juce::String favouritesPlace = "*favourites";
 
 /** Does a sound's key fit the song key? One-shots: their note is in the scale. Loops (with a
@@ -123,6 +137,9 @@ public:
     std::vector<Sound> search (const Query&, int limit = 2000) const;
     /** Sounds closest to `of`, nearest first, of its type unless anyType. Never `of` itself. */
     std::vector<std::pair<Sound, float>> similar (const Sound& of, bool anyType, int limit = 50) const;
+    /** The subfolders directly inside q.folder of q.place that hold sounds passing q's filters
+        (q.text, type, key, BPM, kind), in name order, each with its count. q.recursive is ignored. */
+    std::vector<Folder> childFolders (const Query& q) const;
     std::optional<Sound> find (juce::int64 id) const;
     std::optional<Sound> findByPath (const juce::String& path) const;
     int size() const;
@@ -150,6 +167,8 @@ private:
     Sound* rowFor (juce::int64 id);
     void changed();
     static juce::String haystackOf (const Sound&);
+    struct Matcher;
+    void sortIfDirty() const;
 
     mutable juce::CriticalSection lock;
     sqlite3* db = nullptr;

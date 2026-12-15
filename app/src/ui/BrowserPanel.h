@@ -4,8 +4,11 @@
 //   [Type: 808] [Key: Fits C minor] [BPM: any]
 //   [One-shots | Loops | All]
 //   PLACES: Everywhere, Favourites, Starter kit, My folders (+ Add folder...), This song,
-//           Captures, Patterns, Plug-ins
-//   SOUNDS: name, type (grey = guessed), key, length, star
+//           Captures, Patterns, Plug-ins. Folder places open into their subfolders as a tree.
+//   SOUNDS: in a folder, its subfolders first (click to go in, Backspace goes up), then the sounds
+//           directly in it; typing a search looks through the folder and everything below it.
+//           Everywhere searches the whole library. Each sound: name, type (grey = guessed), key,
+//           length, star
 //   [Play] [Similar] [Auto-play]                      scan status
 //
 // Clicking a sound plays it (Auto-play); Up / Down move through the sounds and play each.
@@ -56,7 +59,9 @@ public:
     static inline const juce::String everywhere = "", thisSong = "*song", patternsPlace = "*patterns", pluginsPlace = "*plugins";
 
     // For screenshots and tests.
+    /** id: a place id, a folder place's path, or the full path of a subfolder inside one. */
     void selectPlace (const juce::String& id);
+    void setExpanded (const juce::String& id, bool open);
     void setSearchText (const juce::String&);
     void showSimilarTo (const juce::String& path);
     int numSounds() const { return (int) sounds.size(); }
@@ -64,12 +69,15 @@ public:
 private:
     struct Item
     {
-        enum Kind { heading, place, addFolder, sound, pattern, audio, plugin, note, action, capture } kind;
+        enum Kind { heading, place, addFolder, sound, pattern, audio, plugin, note, action, capture, folder, folderUp } kind;
         juce::String text, detail, id, trackId;
         juce::Colour colour;
         int indent = 0;
         int soundIndex = -1;   // into `sounds`
+        int expander = 0;      // places: 0 nothing to open, 1 closed, 2 open
     };
+    /** A library place id split into the place it's under and the subfolder inside it. */
+    struct FolderRef { juce::String placePath, folder; bool ok = false; };
     struct Chip { juce::String id, label; juce::Rectangle<int> area; bool on = false; };
 
     void rebuild();
@@ -92,6 +100,16 @@ private:
     void say (const juce::String& text);
     bool isLibraryPlace (const juce::String& id) const;
     juce::String placeLabel (const juce::String& id) const;
+    /** A folder place's id (its full path) as its place + "/" subfolder; ok = false if no place holds it. */
+    FolderRef folderOf (const juce::String& id) const;
+    /** The id (full path) of a subfolder of a place. */
+    static juce::String folderId (const juce::String& placePath, const juce::String& folder);
+    /** Is the current place a folder (a place or a subfolder of one) browsed as a tree? */
+    bool browsingFolder() const;
+    void addTreeChildren (const juce::String& placePath, const juce::String& folder, int indent);
+    void toggleExpanded (const juce::String& id);
+    void goUp();
+    int expanderRight (const Item&) const;
     void textEditorTextChanged (juce::TextEditor&) override;
     void textEditorReturnKeyPressed (juce::TextEditor&) override;
     void textEditorEscapeKeyPressed (juce::TextEditor&) override;
@@ -106,6 +124,8 @@ private:
     juce::String place;                 // everywhere, favourites, a folder path, or a * place
     bool autoPlay = true, similarAnyType = false, placesOpen = true;
     juce::String similarPath;           // "Similar" mode: sounds like this one
+    std::set<juce::String> expanded;    // open folders in the places tree (ids = full paths)
+    std::vector<library::Folder> subfolders; // the current folder's subfolders (folder view)
     std::vector<library::Sound> sounds; // the current results
     std::vector<float> distances;       // Similar mode
     int selected = -1;                  // into `sounds`

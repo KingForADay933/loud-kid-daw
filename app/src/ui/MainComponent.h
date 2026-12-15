@@ -53,6 +53,12 @@ public:
             juce::Thread::sleep (20);
         browser.libraryChanged();
     }
+    /** Screenshot scene 25: adds a folder to the library ("Add folder...") and scans it. */
+    void addLibraryFolder (const juce::File& dir)
+    {
+        libraryIndex.addPlace (dir, "user");
+        if (libraryScanner != nullptr) libraryScanner->scan (dir);
+    }
     /** Screenshot scenes: waits for VPitch's analyses, then redraws what shows them. */
     void settlePitchAnalyses() { analyses.waitUntilIdle (10000); piano.refresh(); pitchPanel.analysesChanged(); }
     /** Screenshot scene 15: the Pitch tab on a vocal track, its notes analysed, a few tuned. */

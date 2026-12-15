@@ -314,6 +314,72 @@ void testIndexAndScan()
     expect (index.size() == 0 && index.places().empty(), "removing a place forgets its sounds");
 }
 
+void testFolderTree()
+{
+    section ("Folders: a scanned folder keeps its subfolder tree; search still spans everything");
+    auto root = scratch ("tree");
+    auto lib = makeLibraryFolder ("tree-files");
+    // A deeper level and a loose file at the top: Kit 2025/kicks/Hard/..., and Loose/top.wav.
+    const auto kicks = lib.getChildFile ("Kit 2025/kicks");
+    kicks.getChildFile ("Hard").createDirectory();
+    expect (kicks.getChildFile ("kick-3-trap-hard.wav").moveFileTo (kicks.getChildFile ("Hard/kick-3-trap-hard.wav")), "made a deeper folder");
+    expect (kicks.getChildFile ("kick-1-trap-punch.wav").copyFileTo (lib.getChildFile ("top punch.wav")), "a file at the top");
+    juce::AudioFormatManager fm;
+    fm.registerBasicFormats();
+    LibraryIndex index;
+    index.open (root.getChildFile ("Library.db"));
+    index.addPlace (lib, "user");
+    scanPlace (index, lib, fm);
+    expect (index.size() == 27, "27 sounds");
+
+    Query q;
+    q.place = lib.getFullPathName();
+    auto top = index.childFolders (q);
+    expect (top.size() == 1 && top.front().name == "Kit 2025" && top.front().path == "Kit 2025" && top.front().sounds == 26
+            && top.front().hasChildren, "the top holds one folder, Kit 2025, with 26 sounds below it");
+    q.recursive = false;
+    auto here = index.search (q);
+    expect (here.size() == 1 && here.front().name == "top punch", "only the loose file sits directly at the top");
+
+    q.folder = "Kit 2025";
+    auto groups = index.childFolders (q);
+    juce::StringArray names;
+    for (auto& f : groups) names.add (f.name);
+    expect (names.joinIntoString (",") == "808s,claps,hats,keyss,kicks,open hats,percs,snares", "Kit 2025's subfolders in name order: " + names.joinIntoString (","));
+    expect (index.search (q).empty(), "no sounds sit directly in Kit 2025");
+
+    q.folder = "Kit 2025/kicks";
+    auto kickKids = index.childFolders (q);
+    expect (kickKids.size() == 1 && kickKids.front().path == "Kit 2025/kicks/Hard" && kickKids.front().sounds == 1 && ! kickKids.front().hasChildren,
+            "kicks holds Hard, with one sound and nothing below");
+    expect (index.search (q).size() == 3, "3 kicks directly in kicks");
+    q.recursive = true;
+    expect (index.search (q).size() == 4, "4 kicks in kicks and below");
+
+    // Search and filters look through the folder and everything below it.
+    q = {};
+    q.place = lib.getFullPathName();
+    q.text = "hard";
+    expect (index.search (q).size() == 1, "searching from the top finds the kick two folders down");
+    q.place = {};
+    q.text = "kick";
+    {
+        bool deep = false;
+        for (auto& k : index.search (q)) deep = deep || k.subfolders == "Kit 2025/kicks/Hard";
+        expect (index.search (q).size() >= 4 && deep, "Everywhere: kicks from every depth, the Hard one included");
+    }
+
+    // Folder counts follow the filters, and folders with nothing that passes drop out.
+    q = {};
+    q.place = lib.getFullPathName();
+    q.folder = "Kit 2025";
+    q.type = "kick";
+    auto onlyKicks = index.childFolders (q);
+    expect (onlyKicks.size() == 1 && onlyKicks.front().name == "kicks" && onlyKicks.front().sounds == 4, "Type: Kick leaves only kicks (4)");
+
+    expect (parentFolder ("Kit 2025/kicks/Hard") == "Kit 2025/kicks" && parentFolder ("Kit 2025").isEmpty(), "parentFolder");
+}
+
 void testSwap()
 {
     section ("Swap on the grid: Alt+Down walks sound-alikes, Alt+Up comes back (Spec 20)");
@@ -412,6 +478,7 @@ int main (int argc, char** argv)
     {
         testSoundAlike();
         testIndexAndScan();
+        testFolderTree();
         testSwap();
         testSearchSpeed();
     }
