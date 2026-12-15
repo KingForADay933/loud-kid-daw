@@ -1,5 +1,6 @@
 // LKA Campus: the export panel. AGPLv3.
 #include "ExportPanel.h"
+#include "NameBox.h"
 
 namespace campus
 {
@@ -31,7 +32,10 @@ public:
 
 void ExportPanel::show (Context c)
 {
-    new ExportWindow (std::make_unique<ExportPanel> (std::move (c)));   // deletes itself when closed
+    auto panel = std::make_unique<ExportPanel> (std::move (c));
+    auto* raw = panel.get();
+    new ExportWindow (std::move (panel));   // deletes itself when closed
+    namebox::focusAndSelectAll (raw->fileName);
 }
 
 ExportPanel::ExportPanel (Context c) : ctx (std::move (c))

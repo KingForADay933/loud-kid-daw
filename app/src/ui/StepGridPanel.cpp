@@ -1,5 +1,6 @@
 // LKA Campus step grid. AGPLv3.
 #include "StepGridPanel.h"
+#include "NameBox.h"
 #include "StarterKit.h"
 #include "NameTags.h"
 
@@ -625,6 +626,7 @@ public:
         {
             if (r == 1) SongEditor (ui.state.getDocument()).renameRow (track, row, w->getTextEditorContents ("name"));
         }), true);
+        namebox::focusAndSelectAll (*w, "name");
     }
 
     void deleteRow (const Line& l)
@@ -1062,6 +1064,7 @@ void StepGridPanel::showPatternMenu()
                 {
                     if (res == 1) SongEditor (ui.state.getDocument()).renamePattern (id, w->getTextEditorContents ("name"));
                 }), true);
+                namebox::focusAndSelectAll (*w, "name");
                 return;
             }
             if (r > 0 && r <= (int) ids.size()) { ui.setCurrentPattern (track, ids[(size_t) r - 1]); ui.state.changed(); }
