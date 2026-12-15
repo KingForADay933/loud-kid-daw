@@ -58,8 +58,8 @@ set(CAMPUS_APP_DEFS
 
 if(CAMPUS_APP_TESTS)
     juce_add_console_app(CampusTimelineTests PRODUCT_NAME "Campus Timeline Tests")
-    target_sources(CampusTimelineTests PRIVATE tests/TimelineTests.cpp tests/PatternTests.cpp tests/MidiRecordTests.cpp tests/MixerTests.cpp tests/ExportTests.cpp tests/VocalTests.cpp tests/ImportTests.cpp tests/AutomationTests.cpp tests/RenderTests.cpp
-        src/audio/Ducker.cpp src/audio/AudioImport.cpp src/ui/Keymap.cpp)
+    target_sources(CampusTimelineTests PRIVATE tests/TimelineTests.cpp tests/PatternTests.cpp tests/MidiRecordTests.cpp tests/MixerTests.cpp tests/ExportTests.cpp tests/VocalTests.cpp tests/ImportTests.cpp tests/AutomationTests.cpp tests/RenderTests.cpp tests/InstrumentTests.cpp
+        src/audio/Ducker.cpp src/audio/Bass808.cpp src/audio/AudioImport.cpp src/ui/Keymap.cpp)
     target_include_directories(CampusTimelineTests PRIVATE src/audio ${CMAKE_SOURCE_DIR}/engine/src)
     target_compile_definitions(CampusTimelineTests PRIVATE ${CAMPUS_APP_DEFS}
         CAMPUS_APP_TEST_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
@@ -160,6 +160,7 @@ if(CAMPUS_APP)
         src/audio/BuiltinInstruments.cpp
         src/audio/BuiltinInserts.cpp
         src/audio/Ducker.cpp
+        src/audio/Bass808.cpp
         src/audio/AudioImport.cpp
         src/audio/EngineTransport.cpp
         src/audio/Exporter.cpp

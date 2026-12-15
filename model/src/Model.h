@@ -48,7 +48,19 @@ namespace InsertType
     inline constexpr const char* vpitch     = "lka.vpitch";
     /** Campus's own sidechain compressor (Spec 10 sidechain; no LKA plug-in has a sidechain input). */
     inline constexpr const char* duck       = "lka.duck";
+    /** 808, Campus's gliding sub-bass generator (an instrument, like Talent Show). */
+    inline constexpr const char* bass808    = "lka.808";
     inline constexpr const char* vst3       = "vst3";
+}
+
+/** Step-grid roll rates (format 8), in ticks: 1/16, 1/16 triplet, 1/32, 1/32 triplet, 1/64 and
+    1/64 triplet. */
+inline constexpr int rollRates[] = { 240, 160, 120, 80, 60, 40 };
+/** The rate itself if it is one of rollRates, else 0 (no roll). */
+inline int rollTicksAllowed (int ticks)
+{
+    for (int r : rollRates) if (r == ticks) return r;
+    return 0;
 }
 
 inline constexpr int insertSlotsPerStrip = 8; // Spec 10
@@ -86,6 +98,13 @@ struct Note : Node
     bool hasNote() const { return state.hasProperty (P::note); }
     int getNote() const { return state[P::note]; }
     bool getSlide() const { return state[P::slide]; }
+    /** Step-grid roll (format 8): the note repeats every rollTicks over its length (0 = no
+        roll). rollVelocity -100..100: below 0 the hits fade out to (100 + v) % of the note's
+        velocity, above 0 they fade in from (100 - v) %. rollPitch: semitones the last hit ends
+        up at (note rows only). */
+    int getRollTicks() const { return state[P::rollTicks]; }
+    int getRollVelocity() const { return state[P::rollVelocity]; }
+    int getRollPitch() const { return state[P::rollPitch]; }
 };
 
 struct Pattern : Node

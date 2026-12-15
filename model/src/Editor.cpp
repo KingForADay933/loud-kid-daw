@@ -972,6 +972,51 @@ juce::String SongEditor::setInstrument (const juce::String& trackId, const Plugi
     return inst[P::id];
 }
 
+juce::String SongEditor::setBuiltinInstrument (const juce::String& trackId, const juce::String& type)
+{
+    auto track = song().findTrack (trackId);
+    if (! canEdit() || track.getType() != TrackType::instrument) return {};
+    if (type != InsertType::talentShow && type != InsertType::bass808) return {};
+    if (track.getInstrument().getType() == type) return track.getInstrument().getId();
+    ScopedCommand cmd (doc, "Instrument");
+    auto* um = cmd.um();
+    juce::ValueTree inst (NodeType::Instrument);
+    inst.copyPropertiesAndChildrenFrom (newInsert (type, 0), nullptr);
+    inst.removeProperty (P::slot, nullptr);
+    auto old = track.state.getChildWithName (NodeType::Instrument);
+    const int index = old.isValid() ? track.state.indexOf (old) : 0;
+    if (old.isValid())
+    {
+        dropAutomation (track.state, old[P::id].toString(), {}, um);
+        track.state.removeChild (old, um);
+    }
+    track.state.addChild (inst, index, um);
+    return inst[P::id];
+}
+
+void SongEditor::setInstrumentParam (const juce::String& trackId, const juce::String& paramId, double value)
+{
+    auto inst = song().findTrack (trackId).state.getChildWithName (NodeType::Instrument);
+    if (! canEdit() || ! inst.isValid() || ! Insert (inst).isBuiltIn()) return;
+    ScopedCommand cmd (doc, "Instrument parameter");
+    auto params = inst[P::params].clone();
+    if (params.getDynamicObject() == nullptr)
+        params = juce::var (new juce::DynamicObject());
+    params.getDynamicObject()->setProperty (paramId, value);
+    inst.setProperty (P::params, params, cmd.um());
+}
+
+juce::String SongEditor::add808Track (const juce::String& name)
+{
+    if (! canEdit()) return {};
+    ScopedCommand cmd (doc, "Add 808");
+    const auto id = addTrack (TrackType::instrument, name);
+    if (id.isEmpty()) return {};
+    setBuiltinInstrument (id, InsertType::bass808);
+    addRow (id, "808", RowKind::note, {}, 36);   // C2, where the starter kit's 808s sit
+    return id;
+}
+
 void SongEditor::setExportSettings (const juce::var& settings)
 {
     if (! canEdit()) return;
@@ -1239,6 +1284,9 @@ NoteData NoteData::from (const Note& n)
     d.velocity = n.getVelocity();
     d.note = n.hasNote() ? n.getNote() : -1;
     d.slide = n.getSlide();
+    d.rollTicks = n.getRollTicks();
+    d.rollVelocity = n.getRollVelocity();
+    d.rollPitch = n.getRollPitch();
     return d;
 }
 
@@ -1313,6 +1361,7 @@ void SongEditor::setRowKind (const juce::String& trackId, const juce::String& ro
             {
                 n.removeProperty (P::note, cmd.um());
                 n.removeProperty (P::slide, cmd.um());
+                n.removeProperty (P::rollPitch, cmd.um());   // a hit row's pad has no pitch to ramp
             }
         }
     }
@@ -1362,6 +1411,22 @@ void SongEditor::writeNote (juce::ValueTree n, const NoteData& d, const Pattern&
     {
         n.setProperty (P::note, (juce::int64) juce::jlimit (0, 127, d.note >= 0 ? d.note : Row (row).getRoot()), um)
          .setProperty (P::slide, d.slide, um);
+    }
+    // Rolls (format 8): only a rolled note carries the keys, so songs without rolls save as before.
+    const int roll = rollTicksAllowed (d.rollTicks);
+    if (roll > 0)
+    {
+        n.setProperty (P::rollTicks, roll, um)
+         .setProperty (P::rollVelocity, juce::jlimit (-100, 100, d.rollVelocity), um);
+        const int pitch = Row (row).getKind() == RowKind::note ? juce::jlimit (-24, 24, d.rollPitch) : 0;
+        if (pitch != 0) n.setProperty (P::rollPitch, pitch, um);
+        else n.removeProperty (P::rollPitch, um);
+    }
+    else
+    {
+        n.removeProperty (P::rollTicks, um);
+        n.removeProperty (P::rollVelocity, um);
+        n.removeProperty (P::rollPitch, um);
     }
 }
 

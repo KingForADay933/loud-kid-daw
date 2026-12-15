@@ -13,7 +13,13 @@ juce::String trackSubtitle (const Track& t)
 {
     switch (t.getType())
     {
-        case TrackType::instrument: return "Talent Show";
+        case TrackType::instrument:
+        {
+            const auto inst = t.getInstrument();
+            if (inst.getType() == InsertType::bass808) return "808";
+            if (inst.getType() == InsertType::vst3 && inst.getPluginName().isNotEmpty()) return inst.getPluginName();
+            return "Talent Show";
+        }
         case TrackType::vocal:      return "Vocal, VStrip";
         case TrackType::audio:      return "Audio track";
         case TrackType::group:      return "Group";
@@ -1092,6 +1098,7 @@ void TrackHeaders::showAddTrackMenu()
 {
     juce::PopupMenu m;
     m.addItem (1, "Instrument (Talent Show)");
+    m.addItem (6, "808 (gliding bass)");
     m.addItem (2, "Audio");
     m.addItem (3, "Vocal (same as Add vocal booth)");
     m.addSeparator();
@@ -1107,6 +1114,8 @@ void TrackHeaders::showAddTrackMenu()
         {
             case 1: made = ed.addTrack (TrackType::instrument, "Instrument " + juce::String (count (TrackType::instrument) + 1)); break;
             case 2: made = ed.addTrack (TrackType::audio, "Audio " + juce::String (count (TrackType::audio) + 1)); break;
+            case 6: made = ed.add808Track ("808");
+                    state.transientMessage = "808 added: paint steps on its row, or double-click the row for the piano roll. Slide notes glide."; break;
             case 3: if (state.onAddVocalBooth) state.onAddVocalBooth(); return;
             case 4: ed.addTrack (TrackType::bus, "Bus", BusKind::plain); state.transientMessage = "Bus added. Buses show in the mixer, not the timeline."; break;
             case 5: ed.addTrack (TrackType::bus, "FX bus", BusKind::fx); state.transientMessage = "FX bus added: every track now has a send to it in the mixer."; break;

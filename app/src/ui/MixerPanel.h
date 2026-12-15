@@ -72,6 +72,8 @@ public:
     /** The instrument track's instrument slot (Spec 11): Talent Show or a VST3 instrument. */
     void showInstrumentMenu (const juce::String& trackId);
     void openInstrument (const juce::String& trackId);
+    /** The 808 panel for a track playing 808, on its own (screenshots). */
+    juce::Component* create808Panel (const juce::String& trackId);
     /** "VStrip", or a VST3's name; status gets "missing", "bad output" ... when there is one. */
     juce::String insertLabel (const Insert&, juce::String* status) const;
     /** Every VST3 writes its current state into the song (before a save or an export). */
@@ -113,6 +115,7 @@ private:
     class PluginFrame;
     struct ClickAwayListener;
     class DuckEditor;
+    class Bass808Editor;
     struct ScrollViewport final : juce::Viewport
     {
         std::function<void()> onScroll;

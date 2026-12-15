@@ -1,6 +1,7 @@
 // LKA Campus: the built-in processors. AGPLv3.
 #include "BuiltinInstruments.h"
 #include "BuiltinInserts.h"
+#include "Bass808.h"
 #include "Model.h"
 #include "StarterKit.h"
 #include "PluginProcessor.h"   // Talent Show (loud-kid-audio plugins/TalentShow/Source)
@@ -119,6 +120,8 @@ engine::ProcessorFactory makeBuiltinFactory()
     {
         if (info.type == InsertType::talentShow)
             return std::make_shared<TalentShowInsert> (info);
+        if (info.type == InsertType::bass808)
+            return std::make_shared<Bass808> (info.params);
         return makeBuiltinInsert (info);   // VStrip, Assembly, Honor Roll, Duck. VST3: Spec 11.
     };
 }

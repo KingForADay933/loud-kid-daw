@@ -698,6 +698,65 @@ void testPatterns()
     pm.ed->setRowSolo (k2, snare, true);
     ons2 = countOns (1);
     expect (ons2[36] == 0 && ons2[37] == 1, "a soloed row silences the others");
+
+    section ("Rolls: a rolled step plays its repeats, ramps and swing as a block (step-grid rolls)");
+    {
+        auto doc = createNewSong ({ "Rolls", 48000, false, false });
+        SongEditor ed (*doc);
+        const auto t = ed.addTrack (TrackType::instrument, "Hats");
+        const auto hat = ed.addRow (t, "Hat", RowKind::hit, "A3", 60);
+        const auto keys = ed.addRow (t, "808", RowKind::note, "A7", 36);
+        const auto p = ed.addPattern (t, "Roll");
+        auto song = doc->getSong();
+        auto noteAt = [&] (int i) { return NoteData::from (song.findPattern (p).getNotes()[(size_t) i]); };
+        ed.setStep (p, hat, 2, true, 100);                            // tick 480, one 1/16 step
+        auto d = noteAt (0);
+        d.rollTicks = 60; d.rollVelocity = -50;                        // 1/64, fade out to 50 %
+        ed.updateNotes (p, { 0 }, { d });
+        ed.addNote (p, keys, 960, 480, 120, 36, true);                // 1/8 note, slides
+        auto k = noteAt (1);
+        k.rollTicks = 160; k.rollPitch = 12;                           // 1/16 T over 480: 3 hits
+        ed.updateNotes (p, { 1 }, { k });
+        ed.addNote (p, keys, 1920, 240, 100, 41);
+        ed.addPatternClip (song.findTrack (t).getLanes().front().getId(), p, 0);
+        const auto map = song.getTempoMap();
+        auto notesOf = [&]
+        {
+            auto snap = makeSnapshot (doc->getSong(), juce::File());
+            for (auto& ti : snap.tracks) if (ti.id == t) return ti.notes;
+            return std::vector<NoteEvent> {};
+        };
+        auto n = notesOf();
+        std::vector<NoteEvent> hats, bass;
+        for (auto& e : n) (e.channel == 1 ? hats : bass).push_back (e);
+        expect (hats.size() == 4, "a 1/64 roll on a 1/16 step plays 4 hits (got " + juce::String ((int) hats.size()) + ")");
+        if (hats.size() == 4)
+        {
+            expect (hats[0].time == map.ticksToSamples (480) && hats[3].time == map.ticksToSamples (480 + 180), "hits every 60 ticks");
+            expect (hats[0].velocity == 100 && hats[3].velocity == 50 && hats[1].velocity < hats[0].velocity, "velocity fades out to 50 %");
+            expect (hats[0].length == map.ticksToSamples (540) - map.ticksToSamples (480), "each hit lasts one roll step");
+        }
+        expect (bass.size() == 4, "3 rolled 808 hits + the next note");
+        if (bass.size() == 4)
+        {
+            expect (bass[0].note == 36 && bass[1].note == 42 && bass[2].note == 48, "pitch ramps to +12 over the roll");
+            expect (bass[0].time + bass[0].length <= bass[1].time && bass[1].time + bass[1].length <= bass[2].time, "inner hits do not slide");
+            expect (bass[2].time + bass[2].length > bass[3].time, "only the last hit slides into the next note");
+        }
+        ed.setPatternSwing (p, 100.0);
+        auto sw = notesOf();
+        juce::int64 first = -1, last = -1;
+        for (auto& e : sw) if (e.channel == 1) { if (first < 0) first = e.time; last = e.time; }
+        // Step 2 is even: no swing. Move the roll to step 3 (odd) and it moves as a block.
+        auto h = noteAt (0);
+        h.tick = 720;
+        ed.updateNotes (p, { 0 }, { h });
+        sw = notesOf();
+        std::vector<juce::int64> times;
+        for (auto& e : sw) if (e.channel == 1) times.push_back (e.time);
+        expect (first == map.ticksToSamples (480) && times.size() == 4 && times[0] == map.ticksToSamples (720 + 80)
+                    && times[3] == map.ticksToSamples (720 + 80 + 180), "swing moves every hit of a roll together");
+    }
 }
 
 // ---- Recording ---------------------------------------------------------------------------------

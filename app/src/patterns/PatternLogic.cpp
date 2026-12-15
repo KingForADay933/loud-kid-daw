@@ -174,6 +174,10 @@ std::vector<StepCell> rowCells (const Pattern& p, const juce::String& rowId)
             c.note = pitch;
             c.slide = n.getSlide();
             c.topIndex = i;
+            c.rollTicks = rollTicksAllowed (n.getRollTicks());
+            c.rollHits = rollHits (n.getLengthTicks(), c.rollTicks);
+            c.rollVelocity = n.getRollVelocity();
+            c.rollPitch = n.getRollPitch();
         }
         else
         {
@@ -184,6 +188,10 @@ std::vector<StepCell> rowCells (const Pattern& p, const juce::String& rowId)
                 c.velocity = n.getVelocity();
                 c.slide = n.getSlide();
                 c.topIndex = i;
+                c.rollTicks = rollTicksAllowed (n.getRollTicks());
+                c.rollHits = rollHits (n.getLengthTicks(), c.rollTicks);
+                c.rollVelocity = n.getRollVelocity();
+                c.rollPitch = n.getRollPitch();
             }
         }
         if (n.getTick() % step != 0) c.offStep = true;
@@ -206,6 +214,82 @@ const std::vector<StepChoice>& stepChoices()
 {
     static const std::vector<StepChoice> c { { 480, "1/8" }, { 240, "1/16" }, { 160, "1/16 T" }, { 120, "1/32" } };
     return c;
+}
+
+// ---- Rolls ---------------------------------------------------------------------------------
+
+const std::vector<StepChoice>& rollChoices()
+{
+    static const std::vector<StepChoice> c { { 240, "1/16" }, { 160, "1/16 T" }, { 120, "1/32" },
+                                             { 80, "1/32 T" }, { 60, "1/64" }, { 40, "1/64 T" } };
+    return c;
+}
+
+juce::String rollLabel (int ticks)
+{
+    for (auto& c : rollChoices()) if (c.ticks == ticks) return c.label;
+    return "off";
+}
+
+int rollHits (juce::int64 length, int ticks)
+{
+    const auto r = (juce::int64) rollTicksAllowed (ticks);
+    if (r <= 0 || r >= length) return 1;
+    return (int) ((length + r - 1) / r);
+}
+
+int nextRollTicks (juce::int64 length, int current)
+{
+    std::vector<int> even;
+    for (auto& c : rollChoices())
+        if (c.ticks < length && length % c.ticks == 0) even.push_back ((int) c.ticks);
+    if (even.empty()) return 0;
+    for (size_t i = 0; i < even.size(); ++i)
+        if (even[i] == current) return i + 1 < even.size() ? even[i + 1] : 0;
+    // From off (or a rate that does not split this note evenly): the slowest even split.
+    return current == 0 ? even.front() : 0;
+}
+
+void setRoll (SongEditor& ed, const Pattern& p, const std::vector<int>& indices, RollSettings r)
+{
+    const auto notes = p.getNotes();
+    std::vector<int> idx;
+    std::vector<NoteData> data;
+    for (int i : indices)
+    {
+        if (! juce::isPositiveAndBelow (i, (int) notes.size())) continue;
+        auto d = NoteData::from (notes[(size_t) i]);
+        d.rollTicks = rollTicksAllowed (r.ticks);
+        d.rollVelocity = d.rollTicks > 0 ? r.velocity : 0;
+        d.rollPitch = d.rollTicks > 0 ? r.pitch : 0;
+        idx.push_back (i);
+        data.push_back (d);
+    }
+    if (! idx.empty()) ed.updateNotes (p.getId(), idx, data);
+}
+
+void setStepRoll (SongDocument& doc, const juce::String& patternId, const juce::String& rowId, int step, RollSettings r)
+{
+    SongEditor ed (doc);
+    auto p = doc.getSong().findPattern (patternId);
+    if (! p.isValid() || step < 0) return;
+    ScopedCommand cmd (doc, r.ticks > 0 ? "Roll" : "Roll off");
+    const auto stepTicks = juce::jmax<juce::int64> (1, p.getStepTicks());
+    auto inStep = [&]
+    {
+        std::vector<int> idx;
+        for (auto& rn : rowNotes (doc.getSong().findPattern (patternId), rowId))
+            if (rn.data.tick / stepTicks == step) idx.push_back (rn.index);
+        return idx;
+    };
+    auto idx = inStep();
+    if (idx.empty())
+    {
+        if (r.ticks <= 0) return;
+        ed.setStep (patternId, rowId, step, true);
+        idx = inStep();
+    }
+    setRoll (ed, doc.getSong().findPattern (patternId), idx, r);
 }
 
 // ---- Piano roll ----------------------------------------------------------------------------

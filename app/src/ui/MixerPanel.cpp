@@ -2,6 +2,7 @@
 #include "MixerPanel.h"
 #include "BuiltinInserts.h"
 #include "Ducker.h"
+#include "Bass808.h"
 #include "PluginHost.h"
 #include "PluginKeyHook.h"
 #include "PluginPicker.h"
@@ -120,6 +121,105 @@ private:
     juce::String insertId;
     std::vector<std::unique_ptr<juce::Slider>> sliders;
     float shownReduction = 0.0f;
+};
+
+/** 808's panel: eight knobs and a "Cut at note end" switch, saved in the instrument's params. */
+class MixerPanel::Bass808Editor final : public juce::Component, private juce::Timer
+{
+public:
+    Bass808Editor (MixerPanel& p, std::shared_ptr<Bass808> b, juce::String track)
+        : panel (p), bass (std::move (b)), trackId (std::move (track))
+    {
+        const auto& ps = Bass808::params();
+        for (int i = 0; i < Bass808::numParams; ++i)
+        {
+            const auto& par = ps[(size_t) i];
+            const juce::String id (par.id);
+            if (i == Bass808::cut)
+            {
+                cut.setButtonText (par.name);
+                cut.setToggleState (bass->getParameter (id) >= 0.5, juce::dontSendNotification);
+                cut.onClick = [this, id] { SongEditor (panel.doc()).setInstrumentParam (trackId, id, cut.getToggleState() ? 1.0 : 0.0); };
+                addAndMakeVisible (cut);
+                continue;
+            }
+            auto s = std::make_unique<juce::Slider> (juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::TextBoxBelow);
+            const double span = par.max - par.min;
+            s->setRange (par.min, par.max, span >= 1000 ? 1.0 : span >= 50 ? 1.0 : 0.1);
+            if (i == Bass808::length) s->setSkewFactorFromMidPoint (1000.0);
+            if (i == Bass808::glide) s->setSkewFactorFromMidPoint (100.0);
+            if (i == Bass808::punchTime) s->setSkewFactorFromMidPoint (40.0);
+            if (i == Bass808::tone) s->setSkewFactorFromMidPoint (1500.0);
+            s->setTextValueSuffix (juce::String (" ") + par.unit);
+            s->setValue (bass->getParameter (id), juce::dontSendNotification);
+            s->setDoubleClickReturnValue (true, par.def);
+            s->onDragStart = [this] { panel.doc().beginGesture ("808"); };
+            s->onDragEnd = [this] { panel.doc().endGesture(); };
+            s->onValueChange = [this, id, sl = s.get()] { SongEditor (panel.doc()).setInstrumentParam (trackId, id, sl->getValue()); };
+            addAndMakeVisible (*s);
+            knobs.push_back ({ i, std::move (s) });
+        }
+        setSize (560, 220);
+        startTimerHz (30);
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        g.fillAll (Pal::bg());
+        auto r = getLocalBounds().reduced (12);
+        auto top = r.removeFromTop (26);
+        g.setColour (Pal::text());
+        g.setFont (font (16.0f, true));
+        g.drawText ("808", top.removeFromLeft (44), juce::Justification::centredLeft);
+        g.setColour (Pal::muted());
+        g.setFont (font (12.0f));
+        const double p = bass->currentPitch();
+        g.drawText (p >= 0 ? "Playing " + noteText (p) : juce::String ("Gliding sub bass: slide a note into the next one to glide"),
+                    top, juce::Justification::centredLeft, true);
+        const auto& ps = Bass808::params();
+        for (auto& k : knobs)
+        {
+            g.setColour (Pal::muted());
+            g.setFont (font (11.0f, true));
+            g.drawText (ps[(size_t) k.index].name, k.slider->getBounds().withHeight (14).translated (0, -14), juce::Justification::centred);
+        }
+    }
+
+    void resized() override
+    {
+        auto r = getLocalBounds().reduced (12);
+        r.removeFromTop (44);
+        cut.setBounds (r.removeFromBottom (24).removeFromLeft (180));
+        r.removeFromBottom (6);
+        const int w = r.getWidth() / (int) knobs.size();
+        for (auto& k : knobs)
+            k.slider->setBounds (r.removeFromLeft (w).reduced (2, 0));
+    }
+
+private:
+    static juce::String noteText (double pitch)
+    {
+        static const char* names[] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+        const int n = (int) std::lround (pitch);
+        return juce::String (names[((n % 12) + 12) % 12]) + juce::String (n / 12 - 2);
+    }
+
+    void timerCallback() override
+    {
+        // Follow undo, redo and automation.
+        for (auto& k : knobs)
+            if (! k.slider->isMouseButtonDown())
+                k.slider->setValue (bass->getParameter (Bass808::params()[(size_t) k.index].id), juce::dontSendNotification);
+        cut.setToggleState (bass->getParameter ("cut") >= 0.5, juce::dontSendNotification);
+        repaint (getLocalBounds().removeFromTop (40));
+    }
+
+    struct Knob { int index; std::unique_ptr<juce::Slider> slider; };
+    MixerPanel& panel;
+    std::shared_ptr<Bass808> bass;
+    juce::String trackId;
+    std::vector<Knob> knobs;
+    juce::ToggleButton cut;
 };
 
 /** A plug-in window's content: a header (Pin, Keys) over the plug-in's own editor. The frame
@@ -1296,6 +1396,7 @@ void MixerPanel::showInstrumentMenu (const juce::String& trackId)
     if (inst.isValid()) m.addItem (1, "Open " + insertLabel (inst, nullptr));
     m.addSeparator();
     m.addItem (2, "Talent Show", true, inst.getType() == InsertType::talentShow);
+    m.addItem (4, "808 (gliding bass)", true, inst.getType() == InsertType::bass808);
     m.addSeparator();
     m.addSectionHeader ("VST3 instruments");
     enum { searchId = 2999, vstBase = 3000 };
@@ -1314,6 +1415,11 @@ void MixerPanel::showInstrumentMenu (const juce::String& trackId)
         };
         if (r == 1) openInstrument (trackId);
         else if (r == 2) set ({});
+        else if (r == 4)
+        {
+            SongEditor (doc()).setBuiltinInstrument (trackId, InsertType::bass808);
+            if (onInstrumentChanged) onInstrumentChanged (trackId);
+        }
         else if (r >= vstBase && r < vstBase + (int) vst3.size()) set (vst3[(size_t) (r - vstBase)]);
         else if (r == searchId)
         {
@@ -1693,7 +1799,23 @@ void MixerPanel::openInstrument (const juce::String& trackId)
     }
     juce::String st;
     if (openVst3Window (id, t.getName() + ": " + insertLabel (inst, &st), inst)) return;
+    if (inst.getType() == InsertType::bass808)
+    {
+        auto proc = std::dynamic_pointer_cast<Bass808> (audio != nullptr ? audio->findProcessor (id) : nullptr);
+        if (proc == nullptr) proc = std::make_shared<Bass808> (inst.getParams());   // no engine (screenshots)
+        openWindow (id, t.getName() + ": 808", proc, new Bass808Editor (*this, proc, trackId), false);
+        return;
+    }
     say ("Talent Show opens from the step grid's pads.");
+}
+
+juce::Component* MixerPanel::create808Panel (const juce::String& trackId)
+{
+    auto inst = doc().getSong().findTrack (trackId).getInstrument();
+    if (inst.getType() != InsertType::bass808) return nullptr;
+    auto proc = std::dynamic_pointer_cast<Bass808> (audio != nullptr ? audio->findProcessor (inst.getId()) : nullptr);
+    if (proc == nullptr) proc = std::make_shared<Bass808> (inst.getParams());
+    return new Bass808Editor (*this, proc, trackId);
 }
 
 void MixerPanel::closeStaleWindows()

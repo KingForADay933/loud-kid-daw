@@ -34,11 +34,15 @@ struct NoteData
     int velocity = 100;
     int note = -1;          // note rows only; -1 = the row's root
     bool slide = false;
+    int rollTicks = 0;      // step-grid roll (format 8): 0 = none; see Note::getRollTicks
+    int rollVelocity = 0;   // -100..100
+    int rollPitch = 0;      // semitones, note rows only
 
     static NoteData from (const Note&);
     bool operator== (const NoteData& o) const
     {
-        return row == o.row && tick == o.tick && length == o.length && velocity == o.velocity && note == o.note && slide == o.slide;
+        return row == o.row && tick == o.tick && length == o.length && velocity == o.velocity && note == o.note && slide == o.slide
+            && rollTicks == o.rollTicks && rollVelocity == o.rollVelocity && rollPitch == o.rollPitch;
     }
 };
 
@@ -163,6 +167,13 @@ public:
     /** An instrument track's instrument: Talent Show (empty ref) or a VST3 instrument (Spec 11).
         The rows and patterns stay; their notes go to the new instrument. Returns its id. */
     juce::String setInstrument (const juce::String& trackId, const PluginRef& vst3 = {});
+    /** Swaps an Instrument track's instrument for a built-in one (InsertType::talentShow or
+        InsertType::bass808). Returns the instrument's id. */
+    juce::String setBuiltinInstrument (const juce::String& trackId, const juce::String& type);
+    /** A built-in instrument's parameter (808's knobs). Merges inside a gesture. */
+    void setInstrumentParam (const juce::String& trackId, const juce::String& paramId, double value);
+    /** One undo step: a new Instrument track playing 808, with one "808" note row at C2. */
+    juce::String add808Track (const juce::String& name);
     /** Export panel settings, saved with the song (Spec 12). Not an undo step. */
     void setExportSettings (const juce::var& settings);
 

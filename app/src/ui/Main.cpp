@@ -13,6 +13,8 @@
 //                                  22 pass colours across two vocal tracks + Capture light,
 //                                  23 sound browser: Similar to a kick, its row swapped (Alt+Down),
 //                                  24 sound browser: search across the library with filters
+//                                  26 step grid: hat rolls on the Kit, a sliding 808 under it,
+//                                  27 the 808's panel (26 and 27 also save the song, for --bounce)
 //                                  opens the demo, saves a picture of the window, then quits
 //   Campus --no-audio              runs without the audio engine (silent; the playhead still moves)
 //   Campus --bounce out.wav [--seconds N] [--pattern] [song.campus]
@@ -749,6 +751,55 @@ private:
             main.getBottomPanel().setPanelHeight (BottomPanel::minHeight);
             s.transientMessage = "Rendered 4 pattern clips on Kit to a new track (Kit R1.wav). Right-click its name for Unrender.";
             main.resized();
+        }
+        else if (scene == 26 || scene == 27)
+        {
+            // The gliding 808 and hi-hat rolls: rolls on the Kit's hats (1/32, 1/32 T, 1/64 with
+            // a fade in), and a new 808 track whose pattern slides between notes.
+            auto& doc = s.getDocument();
+            kit::fillEmptyKits (doc);
+            SongEditor ed (doc);
+            auto song = doc.getSong();
+            auto kitTrack = song.getTracks().front();
+            Pattern beat;
+            for (auto& p : song.getPatterns()) if (p.getTrackId() == kitTrack.getId()) { beat = p; break; }
+            const auto hat = kitTrack.getRows()[3].getId();
+            if (beat.isValid())
+            {
+                patterns::setStepRoll (doc, beat.getId(), hat, 3, { 120, 0, 0 });
+                patterns::setStepRoll (doc, beat.getId(), hat, 7, { 80, -40, 0 });
+                patterns::setStepRoll (doc, beat.getId(), hat, 11, { 120, 0, 0 });
+                patterns::setStepRoll (doc, beat.getId(), hat, 14, { 60, 60, 0 });
+                patterns::setStepRoll (doc, beat.getId(), hat, 15, { 40, 75, 0 });
+            }
+            const auto bass = ed.add808Track ("808");
+            const auto p808 = ed.addPattern (bass, "808 slides");
+            const auto row = doc.getSong().findTrack (bass).getRows()[0].getId();
+            if (doc.getSong().findPattern (p808).getLengthTicks() < bar * 2) ed.setPatternBars (p808, 2);
+            ed.addNotes (p808, { { row, 0, 720, 120, 36, true }, { row, 720, 480, 110, 39, false },
+                                 { row, 1920, 960, 120, 31, true }, { row, 2880, 480, 100, 36, false },
+                                 { row, 3840, 720, 120, 36, false }, { row, 4800, 480, 110, 43, true }, { row, 5280, 1200, 110, 41, false },
+                                 { row, 6720, 240, 100, 36, false }, { row, 7200, 240, 100, 48, false } });
+            ed.setInstrumentParam (bass, "glide", 90.0);
+            ed.setInstrumentParam (bass, "drive", 35.0);
+            const auto lane = doc.getSong().findTrack (bass).getLanes().front().getId();
+            for (int b = 0; b < 8; b += 2) ed.addPatternClip (lane, p808, (juce::int64) b * bar);
+            auto& ui = main.getPatternUi();
+            main.openPattern (p808);
+            if (beat.isValid()) main.openPattern (beat.getId());
+            ui.showOtherTracks = true;
+            ui.rollBrush = { 80, -40, 0 };
+            main.getBottomPanel().setMaximised (true);
+            s.setPlayheadTick (ticksPerQuarter * 3 + 120);
+            if (scene == 27)
+                shotComponent.reset (main.getMixer().create808Panel (bass));
+            // Save, so --bounce can play it (path printed for the build notes).
+            if (auto* f = main.getSession().getFolder())
+            {
+                SongFolder copy (f->getFolder());
+                copy.save (doc, "Campus screenshot");
+                std::printf ("Saved %s\n", copy.getSessionFile().getFullPathName().toRawUTF8());
+            }
         }
         else if (scene == 23 || scene == 24)
         {
