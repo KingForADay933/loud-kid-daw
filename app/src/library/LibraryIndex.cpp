@@ -404,51 +404,111 @@ void LibraryIndex::sweep (const juce::String& place, const std::set<juce::String
 
 // ---- queries ----
 
+juce::String parentFolder (const juce::String& folder)
+{
+    const int slash = folder.lastIndexOfChar ('/');
+    return slash < 0 ? juce::String() : folder.substring (0, slash);
+}
+
+/** The filters of one query, worked out once and applied row by row. */
+struct LibraryIndex::Matcher
+{
+    const Query& q;
+    juce::StringArray words;
+    std::optional<std::pair<int, bool>> specific;
+    juce::String folderSlash;     // q.folder + "/"
+
+    explicit Matcher (const Query& query) : q (query)
+    {
+        words.addTokens (q.text.toLowerCase(), " ", "\"");
+        words.removeEmptyStrings();
+        if (q.key == Query::Key::specific) specific = parseKey (q.specificKey);
+        if (q.folder.isNotEmpty()) folderSlash = q.folder + "/";
+    }
+
+    /** Is the sound inside the query's place and folder (any depth when `recursive`)? */
+    bool inFolder (const Sound& s, bool recursive) const
+    {
+        if (q.place == favouritesPlace) return s.favourite;
+        if (q.place.isEmpty()) return true;
+        if (s.place != q.place) return false;
+        if (s.subfolders == q.folder) return true;
+        return recursive && (q.folder.isEmpty() || s.subfolders.startsWith (folderSlash));
+    }
+
+    bool passes (const Sound& s, const juce::String& haystack) const
+    {
+        if (s.missing) return false;
+        if (q.type.isNotEmpty() && s.type != q.type) return false;
+        if (q.kind == Query::Kind::loops && ! s.isLoop()) return false;
+        if (q.kind == Query::Kind::oneShots && s.isLoop()) return false;
+        if (q.key == Query::Key::fitsSong && ! keyFits (s.key, s.isLoop(), q.songScale)) return false;
+        if (specific.has_value())
+        {
+            auto k = parseKey (s.key);
+            if (! k.has_value() || k->first != specific->first) return false;
+            if (s.key.endsWith ("m") != specific->second && s.key.length() > 0 && s.isLoop()) return false;
+        }
+        if (q.bpmHi > 0 && (s.bpm <= 0 || s.bpm < q.bpmLo || s.bpm > q.bpmHi)) return false;
+        for (auto& w : words)
+            if (! haystack.contains (w)) return false;
+        return true;
+    }
+};
+
+void LibraryIndex::sortIfDirty() const
+{
+    if (! sortDirty) return;
+    sorted.resize (rows.size());
+    for (size_t i = 0; i < rows.size(); ++i) sorted[i] = i;
+    std::sort (sorted.begin(), sorted.end(), [this] (size_t a, size_t b)
+    {
+        const int c = rows[a].name.compareIgnoreCase (rows[b].name);
+        return c != 0 ? c < 0 : rows[a].path < rows[b].path;
+    });
+    sortDirty = false;
+}
+
 std::vector<Sound> LibraryIndex::search (const Query& q, int limit) const
 {
     const juce::ScopedLock sl (lock);
-    if (sortDirty)
-    {
-        sorted.resize (rows.size());
-        for (size_t i = 0; i < rows.size(); ++i) sorted[i] = i;
-        std::sort (sorted.begin(), sorted.end(), [this] (size_t a, size_t b)
-        {
-            const int c = rows[a].name.compareIgnoreCase (rows[b].name);
-            return c != 0 ? c < 0 : rows[a].path < rows[b].path;
-        });
-        sortDirty = false;
-    }
-    juce::StringArray words;
-    words.addTokens (q.text.toLowerCase(), " ", "\"");
-    words.removeEmptyStrings();
-    std::optional<std::pair<int, bool>> specific;
-    if (q.key == Query::Key::specific) specific = parseKey (q.specificKey);
-
+    sortIfDirty();
+    const Matcher m (q);
     std::vector<Sound> out;
     for (auto i : sorted)
     {
         const auto& s = rows[i];
-        if (s.missing) continue;
-        if (q.place == favouritesPlace) { if (! s.favourite) continue; }
-        else if (q.place.isNotEmpty() && s.place != q.place) continue;
-        if (q.type.isNotEmpty() && s.type != q.type) continue;
-        if (q.kind == Query::Kind::loops && ! s.isLoop()) continue;
-        if (q.kind == Query::Kind::oneShots && s.isLoop()) continue;
-        if (q.key == Query::Key::fitsSong && ! keyFits (s.key, s.isLoop(), q.songScale)) continue;
-        if (specific.has_value())
-        {
-            auto k = parseKey (s.key);
-            if (! k.has_value() || k->first != specific->first) continue;
-            if (s.key.endsWith ("m") != specific->second && s.key.length() > 0 && s.isLoop()) continue;
-        }
-        if (q.bpmHi > 0 && (s.bpm <= 0 || s.bpm < q.bpmLo || s.bpm > q.bpmHi)) continue;
-        bool all = true;
-        for (auto& w : words)
-            if (! haystacks[i].contains (w)) { all = false; break; }
-        if (! all) continue;
+        if (! m.inFolder (s, q.recursive) || ! m.passes (s, haystacks[i])) continue;
         out.push_back (s);
         if ((int) out.size() >= limit) break;
     }
+    return out;
+}
+
+std::vector<Folder> LibraryIndex::childFolders (const Query& q) const
+{
+    std::vector<Folder> out;
+    if (q.place.isEmpty() || q.place == favouritesPlace) return out;
+    const juce::ScopedLock sl (lock);
+    const Matcher m (q);
+    std::map<juce::String, size_t> at;   // child name -> index in out
+    for (size_t i = 0; i < rows.size(); ++i)
+    {
+        const auto& s = rows[i];
+        if (s.subfolders == q.folder || ! m.inFolder (s, true) || ! m.passes (s, haystacks[i])) continue;
+        const auto rest = s.subfolders.substring (m.folderSlash.length());   // "Kicks/Hard" under "Drums"
+        const int slash = rest.indexOfChar ('/');
+        const auto name = slash < 0 ? rest : rest.substring (0, slash);
+        auto [it, isNew] = at.try_emplace (name, out.size());
+        if (isNew) out.push_back ({ name, m.folderSlash + name, 0, false });
+        auto& f = out[it->second];
+        ++f.sounds;
+        if (slash >= 0) f.hasChildren = true;
+    }
+    std::sort (out.begin(), out.end(), [] (const Folder& a, const Folder& b)
+    {
+        return a.name.compareNatural (b.name) < 0;
+    });
     return out;
 }
 

@@ -76,6 +76,9 @@ void BrowserPanel::loadPrefs()
     place = index->pref ("browser.place", everywhere);
     autoPlay = index->pref ("browser.autoPlay", "1") == "1";
     placesOpen = index->pref ("browser.placesOpen", "1") == "1";
+    expanded.clear();
+    for (auto& e : juce::StringArray::fromLines (index->pref ("browser.expanded")))
+        if (e.isNotEmpty()) expanded.insert (e);
 }
 
 void BrowserPanel::savePrefs()
@@ -90,6 +93,9 @@ void BrowserPanel::savePrefs()
     index->setPref ("browser.place", place);
     index->setPref ("browser.autoPlay", autoPlay ? "1" : "0");
     index->setPref ("browser.placesOpen", placesOpen ? "1" : "0");
+    juce::StringArray open;
+    for (auto& e : expanded) open.add (e);
+    index->setPref ("browser.expanded", open.joinIntoString ("\n"));
 }
 
 void BrowserPanel::refresh()
@@ -127,9 +133,44 @@ juce::String BrowserPanel::placeLabel (const juce::String& id) const
     if (id == patternsPlace) return "Patterns";
     if (id == pluginsPlace) return "Plug-ins";
     if (index != nullptr)
+    {
         for (auto& p : index->places())
             if (p.path == id) return p.label;
+        // A subfolder: "Samples / Drums / Kicks".
+        const auto ref = folderOf (id);
+        if (ref.ok)
+            return placeLabel (ref.placePath) + " / " + juce::StringArray::fromTokens (ref.folder, "/", {}).joinIntoString (" / ");
+    }
     return juce::File (id).getFileName();
+}
+
+juce::String BrowserPanel::folderId (const juce::String& placePath, const juce::String& folder)
+{
+    if (folder.isEmpty()) return placePath;
+    const auto sep = juce::File::getSeparatorString();
+    return (placePath.endsWith (sep) ? placePath : placePath + sep) + folder.replace ("/", sep);
+}
+
+BrowserPanel::FolderRef BrowserPanel::folderOf (const juce::String& id) const
+{
+    FolderRef best;
+    if (index == nullptr || id.isEmpty() || id.startsWithChar ('*')) return best;
+    const auto sep = juce::File::getSeparatorString();
+    for (auto& p : index->places())
+    {
+        if (p.path.isEmpty()) continue;
+        if (id == p.path) return { p.path, {}, true };
+        const auto base = p.path.endsWith (sep) ? p.path : p.path + sep;
+        // The deepest place wins when one place sits inside another.
+        if (id.startsWith (base) && (! best.ok || p.path.length() > best.placePath.length()))
+            best = { p.path, id.substring (base.length()).replace (sep, "/"), true };
+    }
+    return best;
+}
+
+bool BrowserPanel::browsingFolder() const
+{
+    return similarPath.isEmpty() && place != everywhere && place != favouritesId && isLibraryPlace (place) && folderOf (place).ok;
 }
 
 // ---- results ----
@@ -138,7 +179,11 @@ void BrowserPanel::runQuery()
 {
     const auto selectedPath = selected >= 0 && selected < (int) sounds.size() ? sounds[(size_t) selected].path : juce::String();
     sounds.clear();
+    subfolders.clear();
     distances.clear();
+    // A remembered folder that left the library (removed, or its place forgotten): back to Everywhere.
+    if (index != nullptr && isLibraryPlace (place) && place != everywhere && place != favouritesId && ! folderOf (place).ok)
+        place = everywhere;
     if (index != nullptr)
     {
         if (similarPath.isNotEmpty())
@@ -155,6 +200,15 @@ void BrowserPanel::runQuery()
             auto q = query;
             q.text = search.getText();
             q.place = place;
+            if (browsingFolder())
+            {
+                // Folder view: its subfolders, then the sounds directly in it. A search looks
+                // through the folder and everything below it, as one list.
+                const auto ref = folderOf (place);
+                q.place = ref.placePath;
+                q.folder = ref.folder;
+                q.recursive = q.text.trim().isNotEmpty();
+            }
             if (q.key == library::Query::Key::fitsSong)
             {
                 const auto key = patterns::SongKey::of (state.getDocument().getSong());
@@ -162,6 +216,8 @@ void BrowserPanel::runQuery()
                 for (int st : key.steps()) q.songScale.push_back ((key.root + st) % 12);
             }
             sounds = index->search (q, 2000);
+            if (browsingFolder() && ! q.recursive)
+                subfolders = index->childFolders (q);
         }
     }
     selected = -1;
@@ -184,13 +240,19 @@ void BrowserPanel::rebuild()
             it.indent = indent;
             items.push_back (it);
         };
+        // A folder place, with its subfolders under it when it's open.
+        auto addFolderPlace = [&] (const library::Place& p, int indent)
+        {
+            addPlace (p.path, p.label, juce::String (p.sounds), indent);
+            addTreeChildren (p.path, {}, indent + 1);
+        };
         addPlace (everywhere, "Everywhere", index != nullptr ? juce::String (index->size()) : juce::String());
         addPlace (favouritesId, "Favourites", {});
         std::vector<library::Place> places;
         if (index != nullptr) places = index->places();
-        for (auto& p : places) if (p.kind == "kit") addPlace (p.path, p.label, juce::String (p.sounds));
+        for (auto& p : places) if (p.kind == "kit") addFolderPlace (p, 0);
         items.push_back ({ Item::note, "My folders", "", {}, {}, {} });
-        for (auto& p : places) if (p.kind == "user") addPlace (p.path, p.label, juce::String (p.sounds), 1);
+        for (auto& p : places) if (p.kind == "user") addFolderPlace (p, 1);
         if (index != nullptr)
         {
             Item add { Item::addFolder, "Add folder...", "", {}, {}, {} };
@@ -198,7 +260,7 @@ void BrowserPanel::rebuild()
             items.push_back (add);
         }
         addPlace (thisSong, "This song", juce::String ((int) song.getAudioFiles().size()));
-        for (auto& p : places) if (p.kind == "captures") addPlace (p.path, p.label, juce::String (p.sounds));
+        for (auto& p : places) if (p.kind == "captures") addFolderPlace (p, 0);
         addPlace (patternsPlace, "Patterns", juce::String ((int) song.getPatterns().size()));
         addPlace (pluginsPlace, "Plug-ins and presets", {});
     }
@@ -209,8 +271,31 @@ void BrowserPanel::rebuild()
                            juce::String ((int) sounds.size()), "results", {}, {} });
     }
     else
-        items.push_back ({ Item::heading, placeLabel (place).toUpperCase(), isLibraryPlace (place) ? juce::String ((int) sounds.size()) : juce::String(),
+    {
+        // In a folder, the count is everything in it and below it.
+        int count = (int) sounds.size();
+        for (auto& f : subfolders) count += f.sounds;
+        items.push_back ({ Item::heading, placeLabel (place).toUpperCase(), isLibraryPlace (place) ? juce::String (count) : juce::String(),
                            "results", {}, {} });
+    }
+
+    if (browsingFolder())
+    {
+        const auto ref = folderOf (place);
+        if (search.getText().trim().isNotEmpty())
+            items.push_back ({ Item::note, "Searching this folder and its subfolders", "", {}, {}, {} });
+        else
+        {
+            if (ref.folder.isNotEmpty())
+            {
+                const auto up = library::parentFolder (ref.folder);
+                items.push_back ({ Item::folderUp, "Up to " + (up.isEmpty() ? placeLabel (ref.placePath) : up.fromLastOccurrenceOf ("/", false, false)),
+                                   "", folderId (ref.placePath, up), {}, Pal::muted() });
+            }
+            for (auto& f : subfolders)
+                items.push_back ({ Item::folder, f.name, juce::String (f.sounds), folderId (ref.placePath, f.path), {}, Pal::yellow().withAlpha (0.7f) });
+        }
+    }
 
     if (similarPath.isNotEmpty() || isLibraryPlace (place))
     {
@@ -227,7 +312,7 @@ void BrowserPanel::rebuild()
             it.soundIndex = (int) i;
             items.push_back (it);
         }
-        if (sounds.empty())
+        if (sounds.empty() && subfolders.empty())
         {
             if (index == nullptr) items.push_back ({ Item::note, "The sound library isn't open", "", {}, {}, {} });
             else if (scanner != nullptr && scanner->isBusy()) items.push_back ({ Item::note, "Scanning... sounds appear as they're measured", "", {}, {}, {} });
@@ -270,6 +355,55 @@ void BrowserPanel::rebuild()
         items.push_back ({ Item::note, "Add a plug-in from a mixer slot", "", {}, {}, {} });
     }
     layoutChips();
+}
+
+void BrowserPanel::addTreeChildren (const juce::String& placePath, const juce::String& folder, int indent)
+{
+    // Called right after the folder's own row went in: that row gets its open/closed arrow.
+    if (index == nullptr || items.empty()) return;
+    library::Query q;   // the tree shows every folder with sounds, whatever the filters say
+    q.place = placePath;
+    q.folder = folder;
+    const auto kids = index->childFolders (q);
+    const auto id = folderId (placePath, folder);
+    const bool open = expanded.count (id) > 0;
+    items.back().expander = kids.empty() ? 0 : open ? 2 : 1;
+    if (! open || indent > 12) return;
+    for (auto& k : kids)
+    {
+        const auto kidId = folderId (placePath, k.path);
+        Item it { Item::place, k.name, juce::String (k.sounds), kidId, {}, place == kidId ? Pal::yellow() : Pal::muted() };
+        it.indent = indent;
+        items.push_back (it);
+        if (k.hasChildren) addTreeChildren (placePath, k.path, indent + 1);
+    }
+}
+
+void BrowserPanel::setExpanded (const juce::String& id, bool open)
+{
+    if (open) expanded.insert (id); else expanded.erase (id);
+    savePrefs();
+    rebuild();
+    repaint();
+}
+
+void BrowserPanel::toggleExpanded (const juce::String& id)
+{
+    setExpanded (id, expanded.count (id) == 0);
+}
+
+void BrowserPanel::goUp()
+{
+    if (! browsingFolder()) return;
+    const auto ref = folderOf (place);
+    if (ref.folder.isEmpty()) return;
+    selectPlace (folderId (ref.placePath, library::parentFolder (ref.folder)));
+}
+
+int BrowserPanel::expanderRight (const Item& it) const
+{
+    // Row text starts at 6 + 8 + indent * 12; the arrow takes the first 12 px of it.
+    return 6 + 8 + it.indent * 12 + 12;
 }
 
 // ---- layout and chips ----
@@ -429,9 +563,38 @@ void BrowserPanel::paint (juce::Graphics& g)
         }
         if (it.kind == Item::place)
         {
+            auto arrow = text.removeFromLeft (12).toFloat();
+            if (it.expander > 0)
+            {
+                juce::Path tri;
+                const auto c = arrow.getCentre().translated (-1.0f, 0.0f);
+                if (it.expander == 2) tri.addTriangle (c.x - 3.5f, c.y - 2.0f, c.x + 3.5f, c.y - 2.0f, c.x, c.y + 2.5f);
+                else                  tri.addTriangle (c.x - 2.0f, c.y - 3.5f, c.x - 2.0f, c.y + 3.5f, c.x + 2.5f, c.y);
+                g.setColour ((int) i == hover ? Pal::text() : Pal::muted());
+                g.fillPath (tri);
+            }
             g.setColour (place == it.id && similarPath.isEmpty() ? Pal::yellow() : Pal::muted());
             g.fillEllipse (text.removeFromLeft (6).withSizeKeepingCentre (6, 6).toFloat());
             text.removeFromLeft (7);
+        }
+        if (it.kind == Item::folder || it.kind == Item::folderUp)
+        {
+            auto icon = text.removeFromLeft (12).toFloat().withSizeKeepingCentre (11.0f, 9.0f);
+            g.setColour (it.colour);
+            if (it.kind == Item::folder)
+            {
+                // A small folder: tab on top, body below.
+                g.fillRoundedRectangle (icon.withWidth (5.0f).withHeight (3.0f), 1.0f);
+                g.fillRoundedRectangle (icon.withTrimmedTop (1.5f), 1.5f);
+            }
+            else
+            {
+                juce::Path up;
+                const auto c = icon.getCentre();
+                up.addTriangle (c.x - 4.0f, c.y + 2.0f, c.x + 4.0f, c.y + 2.0f, c.x, c.y - 3.0f);
+                g.fillPath (up);
+            }
+            text.removeFromLeft (6);
         }
         if (it.kind == Item::pattern || it.kind == Item::audio)
         {
@@ -534,6 +697,15 @@ void BrowserPanel::moveSelection (int delta)
 void BrowserPanel::selectPlace (const juce::String& id)
 {
     place = id;
+    // Open the tree down to a subfolder, so the places list shows where the sounds are.
+    const auto ref = folderOf (id);
+    if (ref.ok) expanded.insert (id);   // a folder opens in the tree when it's picked
+    if (ref.ok && ref.folder.isNotEmpty())
+        for (auto f = library::parentFolder (ref.folder);; f = library::parentFolder (f))
+        {
+            expanded.insert (folderId (ref.placePath, f));
+            if (f.isEmpty()) break;
+        }
     similarPath.clear();
     scroll = 0;
     savePrefs();
@@ -576,6 +748,14 @@ void BrowserPanel::mouseDown (const juce::MouseEvent& e)
             return;
         case Item::place:
             if (e.mods.isPopupMenu()) { showPlaceMenu (it); return; }
+            if (it.expander > 0 && e.x < expanderRight (it)) { toggleExpanded (it.id); return; }
+            selectPlace (it.id);
+            return;
+        case Item::folder:
+            if (e.mods.isPopupMenu()) { showPlaceMenu (it); return; }
+            selectPlace (it.id);
+            return;
+        case Item::folderUp:
             selectPlace (it.id);
             return;
         case Item::addFolder: addFolder(); return;
@@ -612,6 +792,8 @@ void BrowserPanel::mouseDoubleClick (const juce::MouseEvent& e)
 {
     const int i = itemAt (e.y);
     if (i >= 0 && items[(size_t) i].kind == Item::sound) play (items[(size_t) i].soundIndex);
+    if (i >= 0 && items[(size_t) i].kind == Item::place && items[(size_t) i].expander > 0 && e.x >= expanderRight (items[(size_t) i]))
+        toggleExpanded (items[(size_t) i].id);
 }
 
 void BrowserPanel::mouseDrag (const juce::MouseEvent& e)
@@ -652,6 +834,7 @@ bool BrowserPanel::keyPressed (const juce::KeyPress& key)
     if (key == juce::KeyPress::upKey)   { moveSelection (-1); return true; }
     if (key == juce::KeyPress::downKey) { moveSelection (1); return true; }
     if (key == juce::KeyPress::returnKey) { play (selected); return true; }
+    if (key == juce::KeyPress::backspaceKey && browsingFolder()) { goUp(); return true; }
     if (key == juce::KeyPress::escapeKey && similarPath.isNotEmpty()) { similarPath.clear(); runQuery(); return true; }
     return false;
 }
@@ -819,6 +1002,23 @@ void BrowserPanel::showSoundMenu (int si)
 void BrowserPanel::showPlaceMenu (const Item& it)
 {
     if (index == nullptr || ! isLibraryPlace (it.id) || it.id == everywhere || it.id == favouritesId) return;
+    const auto ref = folderOf (it.id);
+    if (ref.ok && ref.folder.isNotEmpty())
+    {
+        // A subfolder: it belongs to its place, so it can only be shown or opened here.
+        juce::PopupMenu m;
+        m.addItem (1, expanded.count (it.id) > 0 ? "Close in the tree" : "Open in the tree");
+        m.addItem (3, "Show in folder");
+        auto sp = juce::Component::SafePointer<BrowserPanel> (this);
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition(),
+            [sp, path = it.id] (int r)
+            {
+                if (sp == nullptr) return;
+                if (r == 1) sp->toggleExpanded (path);
+                if (r == 3) juce::File (path).revealToUser();
+            });
+        return;
+    }
     juce::PopupMenu m;
     m.addItem (1, "Scan again");
     bool user = false;
@@ -834,7 +1034,7 @@ void BrowserPanel::showPlaceMenu (const Item& it)
             if (r == 2)
             {
                 sp->index->removePlace (path);
-                if (sp->place == path) sp->place = everywhere;
+                if (sp->place == path || sp->folderOf (sp->place).placePath == path) sp->place = everywhere;
                 sp->savePrefs();
                 sp->say ("Removed " + juce::File (path).getFileName() + " from the library. The files are untouched.");
                 sp->runQuery();

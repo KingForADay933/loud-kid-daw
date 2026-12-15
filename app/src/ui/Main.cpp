@@ -15,6 +15,7 @@
 //                                  24 sound browser: search across the library with filters
 //                                  26 step grid: hat rolls on the Kit, a sliding 808 under it,
 //                                  27 the 808's panel (26 and 27 also save the song, for --bounce)
+//                                  28 sound browser: an added sample folder keeps its subfolders
 //                                  opens the demo, saves a picture of the window, then quits
 //   Campus --no-audio              runs without the audio engine (silent; the playhead still moves)
 //   Campus --bounce out.wav [--seconds N] [--pattern] [song.campus]
@@ -800,6 +801,31 @@ private:
                 copy.save (doc, "Campus screenshot");
                 std::printf ("Saved %s\n", copy.getSessionFile().getFullPathName().toRawUTF8());
             }
+        }
+        else if (scene == 28)
+        {
+            // An added sample folder shown as its own tree: the starter kit sorted into
+            // Drums/Kicks, Drums/Snares... in a temp folder, so the picture is the same on every PC.
+            auto samples = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("CampusScreenshotSamples").getChildFile ("My Samples");
+            samples.deleteRecursively();
+            const std::pair<const char*, const char*> layout[] {
+                { "kick", "Drums/Kicks" }, { "snare", "Drums/Snares" }, { "clap", "Drums/Claps" }, { "hat", "Drums/Hats/Closed" },
+                { "ohat", "Drums/Hats/Open" }, { "perc", "Drums/Percussion" }, { "808", "808s" }, { "keys", "Melodic/Keys" },
+            };
+            for (auto& f : kit::folder().findChildFiles (juce::File::findFiles, false, "*.wav"))
+                for (auto& [prefix, sub] : layout)
+                    if (f.getFileName().upToFirstOccurrenceOf ("-", false, false) == prefix)
+                    {
+                        auto to = samples.getChildFile (sub).getChildFile (f.getFileName());
+                        to.getParentDirectory().createDirectory();
+                        f.copyFileTo (to);
+                    }
+            main.addLibraryFolder (samples);
+            juce::Thread::sleep (100);
+            main.waitForLibrary (20000);
+            auto& b = main.getBrowser();
+            b.setExpanded (samples.getChildFile ("Melodic").getFullPathName(), true);
+            b.selectPlace (samples.getChildFile ("Drums").getFullPathName());
         }
         else if (scene == 23 || scene == 24)
         {
