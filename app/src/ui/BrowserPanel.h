@@ -4,11 +4,11 @@
 //   [Type: 808] [Key: Fits C minor] [BPM: any]
 //   [One-shots | Loops | All]
 //   PLACES: Everywhere, Favourites, Starter kit, My folders (+ Add folder...), This song,
-//           Captures, Patterns, Plug-ins. Folder places open into their subfolders as a tree.
-//   SOUNDS: in a folder, its subfolders first (click to go in, Backspace goes up), then the sounds
-//           directly in it; typing a search looks through the folder and everything below it.
-//           Everywhere searches the whole library. Each sound: name, type (grey = guessed), key,
-//           length, star
+//           Captures, Patterns, Plug-ins. Folder places open as a tree, like a file browser: an
+//           open folder lists its subfolders, then its own sounds, any depth (Backspace goes up).
+//   SOUNDS: typing a search in a folder lists matches from it and everything below it as one
+//           list; Everywhere and Favourites list across the whole library. Each sound: name,
+//           type (grey = guessed), key, length, star
 //   [Play] [Similar] [Auto-play]                      scan status
 //
 // Clicking a sound plays it (Auto-play); Up / Down move through the sounds and play each.
@@ -62,6 +62,8 @@ public:
     /** id: a place id, a folder place's path, or the full path of a subfolder inside one. */
     void selectPlace (const juce::String& id);
     void setExpanded (const juce::String& id, bool open);
+    /** Picks (selects) a listed sound by its file, as a click would, without playing it. */
+    void pickSound (const juce::String& path);
     void setSearchText (const juce::String&);
     void showSimilarTo (const juce::String& path);
     int numSounds() const { return (int) sounds.size(); }
@@ -69,7 +71,7 @@ public:
 private:
     struct Item
     {
-        enum Kind { heading, place, addFolder, sound, pattern, audio, plugin, note, action, capture, folder, folderUp } kind;
+        enum Kind { heading, place, addFolder, sound, pattern, audio, plugin, note, action, capture } kind;
         juce::String text, detail, id, trackId;
         juce::Colour colour;
         int indent = 0;
@@ -109,7 +111,13 @@ private:
     void addTreeChildren (const juce::String& placePath, const juce::String& folder, int indent);
     void toggleExpanded (const juce::String& id);
     void goUp();
-    void showResultsTop();
+    void addSoundItem (const library::Sound&, int indent);
+    /** The picked sound, if it's in the tree under openedFolder (empty = anywhere): highlight it, scroll to it. */
+    bool revealPicked (const juce::String& openedFolder);
+    /** Right-click > Show in the tree: opens the folders down to the sound and highlights it. */
+    void showInTree (const library::Sound&);
+    /** No search text and not Similar: folders show their sounds in the tree. */
+    bool treeMode() const;
     void clampScroll();
     int expanderRight (const Item&) const;
     void textEditorTextChanged (juce::TextEditor&) override;
@@ -127,10 +135,13 @@ private:
     bool autoPlay = true, similarAnyType = false, placesOpen = true;
     juce::String similarPath;           // "Similar" mode: sounds like this one
     std::set<juce::String> expanded;    // open folders in the places tree (ids = full paths)
-    std::vector<library::Folder> subfolders; // the current folder's subfolders (folder view)
-    std::vector<library::Sound> sounds; // the current results
-    std::vector<float> distances;       // Similar mode
+    library::Query filters;             // the chips' filters, song key resolved (runQuery)
+    std::vector<library::Sound> results;// the list under the tree (search, Everywhere, Similar)
+    std::vector<library::Sound> sounds; // every sound row shown, tree's then results', in order
+    std::vector<float> distances;       // Similar mode, alongside `results`
     int selected = -1;                  // into `sounds`
+    juce::String pickedPath;            // the picked sound's file, kept while its row is out of sight
+    int treeSounds = 0;                 // sounds[0, treeSounds) are rows in the tree, the rest results
     std::vector<Item> items;
     int hover = -1, scroll = 0;
     bool dragStarted = false;

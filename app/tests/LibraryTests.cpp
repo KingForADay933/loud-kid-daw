@@ -377,6 +377,27 @@ void testFolderTree()
     auto onlyKicks = index.childFolders (q);
     expect (onlyKicks.size() == 1 && onlyKicks.front().name == "kicks" && onlyKicks.front().sounds == 4, "Type: Kick leaves only kicks (4)");
 
+    // Any depth: a sound six folders down shows up level by level.
+    {
+        const auto deepDir = lib.getChildFile ("A/B/C/D/E/F");
+        deepDir.createDirectory();
+        kicks.getChildFile ("kick-2-boombap-knock.wav").copyFileTo (deepDir.getChildFile ("deep kick.wav"));
+        scanPlace (index, lib, fm);
+        Query d;
+        d.place = lib.getFullPathName();
+        juce::String walked;
+        for (auto folder : { "", "A", "A/B", "A/B/C", "A/B/C/D", "A/B/C/D/E" })
+        {
+            d.folder = folder;
+            auto kids = index.childFolders (d);
+            for (auto& k : kids)
+                if (k.path.startsWith ("A")) walked << k.name << (k.hasChildren ? "+" : "") << " ";
+        }
+        expect (walked.trim() == "A+ B+ C+ D+ E+ F", "six levels deep, each with an arrow but the last: " + walked);
+        d.folder = "A/B/C/D/E/F";
+        d.recursive = false;
+        expect (index.search (d).size() == 1, "the sound sits in F");
+    }
     expect (parentFolder ("Kit 2025/kicks/Hard") == "Kit 2025/kicks" && parentFolder ("Kit 2025").isEmpty(), "parentFolder");
 }
 
