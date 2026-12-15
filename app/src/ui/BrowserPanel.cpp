@@ -239,6 +239,13 @@ void BrowserPanel::rebuild()
     items.clear();
     auto song = state.getDocument().getSong();
     items.push_back ({ Item::heading, "PLACES", placesOpen ? "-" : "+", "places", {}, {} });
+    if (filtersOn())
+    {
+        // Filters are remembered between sessions, so say when they're hiding sounds.
+        items.push_back ({ Item::action, "Clear filters (" + filtersText() + ")", "", "clearFilters", {}, {} });
+    }
+    treeTable.clear();
+    if (placesOpen && index != nullptr) treeTable = index->folderTable (filters);
     if (placesOpen)
     {
         auto addPlace = [&] (const juce::String& id, const juce::String& label, const juce::String& detail, int indent = 0)
@@ -250,7 +257,17 @@ void BrowserPanel::rebuild()
         // A folder place, with its subfolders under it when it's open.
         auto addFolderPlace = [&] (const library::Place& p, int indent)
         {
-            addPlace (p.path, p.label, juce::String (p.sounds), indent);
+            juce::String detail (p.sounds);
+            if (filtersOn())
+            {
+                const auto t = treeTable.find (library::folderKey (p.path, {}));
+                const int matching = t != treeTable.end() ? t->second.matching : 0;
+                detail = juce::String (matching) + "/" + detail;
+                addPlace (p.path, p.label, detail, indent);
+                items.back().dim = matching == 0;
+            }
+            else
+                addPlace (p.path, p.label, detail, indent);
             addTreeChildren (p.path, {}, indent + 1);
         };
         addPlace (everywhere, "Everywhere", index != nullptr ? juce::String (index->size()) : juce::String());
@@ -362,33 +379,76 @@ void BrowserPanel::addTreeChildren (const juce::String& placePath, const juce::S
 {
     // Called right after the folder's own row went in: that row gets its open/closed arrow.
     // Open, it lists its subfolders (each openable the same way, any depth), then its own
-    // sounds, like a file browser. The filters (Type, Key, BPM, kind) apply to those sounds.
+    // sounds, like a file browser. The filters (Type, Key, BPM, kind) apply to those sounds;
+    // when they hide some, the counts say "matching/all" and a row says how many are hidden.
     if (index == nullptr || items.empty()) return;
-    library::Query q;   // the tree shows every folder with sounds, whatever the filters say
-    q.place = placePath;
-    q.folder = folder;
-    const auto kids = index->childFolders (q);
-    auto own = filters;
-    own.place = placePath;
-    own.folder = folder;
-    own.recursive = false;
-    const bool hasOwnSounds = ! index->search (own, 1).empty();
+    const auto found = treeTable.find (library::folderKey (placePath, folder));
+    if (found == treeTable.end()) { items.back().expander = 0; return; }
+    const auto& st = found->second;
     const auto id = folderId (placePath, folder);
     const bool open = expanded.count (id) > 0;
-    items.back().expander = kids.empty() && ! hasOwnSounds ? 0 : open ? 2 : 1;
+    items.back().expander = st.sounds > 0 ? (open ? 2 : 1) : 0;
     if (! open) return;
-    for (auto& k : kids)
+    const bool filtering = filtersOn();
+    for (auto& name : st.children)
     {
-        const auto kidId = folderId (placePath, k.path);
-        Item it { Item::place, k.name, juce::String (k.sounds), kidId, {}, place == kidId ? Pal::yellow() : Pal::muted() };
+        const auto path = folder.isEmpty() ? name : folder + "/" + name;
+        const auto kid = treeTable.find (library::folderKey (placePath, path));
+        const int all = kid != treeTable.end() ? kid->second.sounds : 0;
+        const int matching = kid != treeTable.end() ? kid->second.matching : 0;
+        const auto kidId = folderId (placePath, path);
+        Item it { Item::place, name, filtering ? juce::String (matching) + "/" + juce::String (all) : juce::String (all), kidId, {},
+                  place == kidId ? Pal::yellow() : Pal::muted() };
         it.indent = indent;
+        it.dim = filtering && matching == 0;
         items.push_back (it);
-        addTreeChildren (placePath, k.path, indent + 1);
+        addTreeChildren (placePath, path, indent + 1);
     }
     // The tree lists its sounds during a search too, so a sound picked from the results can be
     // found, highlighted, in its folder.
-    if (hasOwnSounds)
+    if (st.ownMatching > 0)
+    {
+        auto own = filters;
+        own.place = placePath;
+        own.folder = folder;
+        own.recursive = false;
         for (auto& s : index->search (own, 2000)) addSoundItem (s, indent);
+    }
+    if (st.ownSounds > st.ownMatching)
+    {
+        const int hidden = st.ownSounds - st.ownMatching;
+        Item it { Item::action, "Clear filters: " + juce::String (hidden) + " more " + (hidden == 1 ? "sound" : "sounds") + " here", "", "clearFilters", {}, {} };
+        it.indent = indent;
+        items.push_back (it);
+    }
+}
+
+bool BrowserPanel::filtersOn() const
+{
+    return query.type.isNotEmpty() || query.key != library::Query::Key::any || query.bpmHi > 0 || query.kind != library::Query::Kind::all;
+}
+
+juce::String BrowserPanel::filtersText() const
+{
+    juce::StringArray on;
+    if (query.type.isNotEmpty()) on.add (library::typeLabel (query.type));
+    if (query.key == library::Query::Key::fitsSong) on.add ("fits " + patterns::SongKey::of (state.getDocument().getSong()).name());
+    if (query.key == library::Query::Key::specific) on.add ("in " + query.specificKey);
+    if (query.bpmHi > 0) on.add (juce::String (query.bpmLo, 0) + "-" + juce::String (query.bpmHi, 0) + " BPM");
+    if (query.kind == library::Query::Kind::oneShots) on.add ("one-shots");
+    if (query.kind == library::Query::Kind::loops) on.add ("loops");
+    return on.joinIntoString (", ");
+}
+
+void BrowserPanel::clearFilters()
+{
+    query.type = {};
+    query.key = library::Query::Key::any;
+    query.specificKey = {};
+    query.bpmLo = query.bpmHi = 0;
+    query.kind = library::Query::Kind::all;
+    savePrefs();
+    runQuery();
 }
 
 void BrowserPanel::setExpanded (const juce::String& id, bool open)
@@ -649,8 +709,9 @@ void BrowserPanel::paint (juce::Graphics& g)
             g.drawText (it.detail, text, juce::Justification::centredRight);
             g.setFont (lkc::Fonts::body (12.0f, it.kind == Item::action || it.kind == Item::addFolder));
             g.setColour (it.kind == Item::note ? Pal::muted() : (it.kind == Item::action || it.kind == Item::addFolder) ? Pal::yellow() : Pal::text());
-            text.removeFromRight (30);
+            text.removeFromRight (juce::jmax (30, it.detail.length() * 6 + 6));
         }
+        if (it.dim) g.setColour (Pal::muted().withAlpha (0.7f));
         g.drawText (it.text, text, juce::Justification::centredLeft, true);
         y += h;
     }
@@ -804,7 +865,10 @@ void BrowserPanel::mouseDown (const juce::MouseEvent& e)
             }
             return;
         case Item::addFolder: addFolder(); return;
-        case Item::action: if (onImportAudio) onImportAudio(); return;
+        case Item::action:
+            if (it.id == "clearFilters") clearFilters();
+            else if (onImportAudio) onImportAudio();
+            return;
         case Item::sound:
         {
             const auto& s = sounds[(size_t) it.soundIndex];

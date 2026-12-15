@@ -485,6 +485,63 @@ std::vector<Sound> LibraryIndex::search (const Query& q, int limit) const
     return out;
 }
 
+FolderTable LibraryIndex::folderTable (const Query& filters) const
+{
+    auto q = filters;
+    q.place = {};
+    q.folder = {};
+    // Pass 1, over the sounds: counts for the folder each one sits in.
+    struct Own { juce::String place, folder; int all = 0, matching = 0; };
+    std::map<juce::String, Own> own;
+    {
+        const juce::ScopedLock sl (lock);
+        const Matcher m (q);
+        const Sound* last = nullptr;
+        Own* lastOwn = nullptr;
+        for (size_t i = 0; i < rows.size(); ++i)
+        {
+            const auto& s = rows[i];
+            if (s.missing || s.place.isEmpty()) continue;
+            Own* o = lastOwn;
+            if (last == nullptr || s.subfolders != last->subfolders || s.place != last->place)
+            {
+                o = &own[folderKey (s.place, s.subfolders)];
+                if (o->all == 0) { o->place = s.place; o->folder = s.subfolders; }
+            }
+            last = &s;
+            lastOwn = o;
+            ++o->all;
+            if (m.passes (s, haystacks[i])) ++o->matching;
+        }
+    }
+    // Pass 2, over the folders that hold sounds: add them to every folder above.
+    FolderTable table;
+    std::map<juce::String, std::set<juce::String>> kids;
+    for (auto& [key, o] : own)
+    {
+        auto& st = table[key];
+        st.ownSounds = o.all;
+        st.ownMatching = o.matching;
+        for (auto f = o.folder;; )
+        {
+            auto& up = table[folderKey (o.place, f)];
+            up.sounds += o.all;
+            up.matching += o.matching;
+            if (f.isEmpty()) break;
+            const auto parent = parentFolder (f);
+            kids[folderKey (o.place, parent)].insert (f.substring (parent.isEmpty() ? 0 : parent.length() + 1));
+            f = parent;
+        }
+    }
+    for (auto& [key, names] : kids)
+    {
+        auto& c = table[key].children;
+        for (auto& n : names) c.add (n);
+        c.sortNatural();
+    }
+    return table;
+}
+
 std::vector<Folder> LibraryIndex::childFolders (const Query& q) const
 {
     std::vector<Folder> out;
