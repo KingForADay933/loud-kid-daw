@@ -55,6 +55,10 @@ public:
 
     static juce::String savedBy() { return juce::String ("Campus ") + CAMPUS_VERSION; }
 
+    /** Undo journal: brings back the undo history written with the file whose SHA-256 this is
+        (the session file, or the autosave opened after a crash). True if it did. */
+    bool restoreUndoFor (const juce::String& openedFileHash);
+
     /** Clears the crash marker; called when the window closes normally. */
     void closeCleanly();
 
@@ -66,6 +70,10 @@ private:
     juce::String fixPoolRates();
     /** Copies pads' library sounds into Audio/ (audioimport::collectPadSounds). True if any changed. */
     bool collectPadSounds();
+    /** Undo/save.journal or Undo/autosave.journal in the song folder. */
+    juce::File journalFile (bool forAutosave) const;
+    /** Writes the undo steps next to the file just saved (or removes a journal that can't be). */
+    void writeUndoJournal (const juce::File& savedFile, bool forAutosave);
 
     std::unique_ptr<SongDocument> doc;
     std::optional<SongFolder> folder;

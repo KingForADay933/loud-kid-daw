@@ -440,7 +440,7 @@ static void testFileFormat()
         expect (back.result.wasOk() && notes.size() == 2 && notes[0].isMuted() && ! notes[1].isMuted()
                     && ! notes[1].state.hasProperty (P::muted),
                 "a muted note reads back muted; the other stays plain");
-        doc->getUndoManager().undo();
+        doc->undoLast();
         expect (! Pattern (doc->getSong().findPattern (pat)).getNotes()[0].isMuted(), "muting is one undo step");
     }
 
@@ -1428,6 +1428,117 @@ static void testSongFolder()
             "read-only song is never saved over");
 }
 
+static void testUndoJournal()
+{
+    section ("Undo journal: undo history survives a save and reopen");
+    auto parent = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("campus-undo-journal");
+    parent.deleteRecursively();
+    parent.createDirectory();
+    juce::File folderFile;
+    expect (SongFolder::create (parent, "Journal", folderFile).wasOk(), "song folder made");
+    SongFolder folder (folderFile);
+
+    auto doc = createNewSong ({ "Journal", 48000 });
+    expect (doc->getUndoJournal().empty(), "a new song has nothing to undo");
+    SongEditor ed (*doc);
+    auto s = doc->getSong();
+    const auto text = [] (SongDocument& d) { return SessionJson::write (d.getTree(), "Campus test"); };
+    std::vector<juce::String> states { text (*doc) };
+
+    ed.setTempo (96.0);                                                   states.push_back (text (*doc));
+    const auto bass = ed.addTrack (TrackType::instrument, "Bass");         states.push_back (text (*doc));
+    ed.renameTrack (bass, "Sub Bass");                                     states.push_back (text (*doc));
+    doc->beginGesture ("Fader");
+    for (double db = -1.0; db > -9.0; db -= 1.0) ed.setFader (bass, db);   // one step, many moves
+    doc->endGesture();                                                     states.push_back (text (*doc));
+    const auto kit = trackNamed (s, "Kit");
+    const auto beat = s.getPatterns().front().getId();
+    ed.setStep (beat, kit.getRows()[0].getId(), 4, true, 90);              states.push_back (text (*doc));
+    ed.addMarker (1920, "Hook");                                           states.push_back (text (*doc));
+    const auto gone = ed.addTrack (TrackType::audio, "Scratch");           states.push_back (text (*doc));
+    expect (ed.deleteTrack (gone).wasOk(), "a track can be deleted");     states.push_back (text (*doc));
+    ed.setFader (bass, -std::numeric_limits<double>::infinity());         states.push_back (text (*doc));
+
+    auto steps = doc->getUndoJournal();
+    expect (steps.size() == states.size() - 1, "one journal step per undo step: " + juce::String ((int) steps.size()));
+
+    // Save, write the journal for that file, and read both back as a fresh open would.
+    expect (folder.save (*doc, "Campus test").wasOk(), "saved");
+    const auto session = folder.getSessionFile();
+    const auto journalFile = folderFile.getChildFile ("Undo/save.journal");
+    expect (journal::writeFile (journalFile, steps, SongFolder::hashFile (session)).wasOk(), "journal written");
+    std::vector<journal::Step> back;
+    juce::String forHash;
+    expect (journal::readFile (journalFile, back, forHash).wasOk() && back.size() == steps.size()
+                && forHash == SongFolder::hashFile (session), "journal reads back, for that file");
+
+    auto opened = SongFolder::loadFile (session);
+    expect (opened.result.wasOk() && opened.doc != nullptr, "song opens");
+    if (opened.doc == nullptr) return;
+    auto& d2 = *opened.doc;
+    expect (! d2.getUndoManager().canUndo(), "nothing to undo before the journal");
+    expect (d2.restoreUndoJournal (back), "the journal matches the song and comes back");
+    expect (! d2.isDirty(), "bringing it back changes nothing in the song");
+    expect (d2.getUndoManager().getUndoDescriptions().size() == (int) steps.size(), "every step is in the undo list");
+
+    // Undo all the way back: each state matches the one before that step in the first session.
+    bool allMatch = true;
+    for (int i = (int) states.size() - 2; i >= 0; --i)
+    {
+        if (! d2.undoLast()) { allMatch = false; break; }
+        if (text (d2) != states[(size_t) i]) { allMatch = false; std::printf ("  state differs after undoing step %d\n", i + 1); break; }
+    }
+    expect (allMatch, "undoing after reopening walks back through every earlier state");
+    expect (! d2.undoLast(), "and then there is nothing left to undo");
+    expect (d2.redoLast() && text (d2) == states[1], "redo works on restored steps");
+    while (d2.redoLast()) {}
+    expect (text (d2) == states.back(), "redo all the way forward returns to the saved song");
+
+    // New edits after the restored ones keep journaling.
+    SongEditor ed2 (d2);
+    ed2.setTempo (120.0);
+    expect (d2.getUndoJournal().size() == steps.size() + 1, "a new edit adds a step after the restored ones");
+
+    // A journal for another state is refused and changes nothing.
+    auto other = SongFolder::loadFile (session);
+    SongEditor (*other.doc).setTempo (77.0);
+    other.doc->clearUndoHistory();
+    const auto before = text (*other.doc);
+    expect (! other.doc->restoreUndoJournal (back), "a journal that doesn't match the song is refused");
+    expect (text (*other.doc) == before && ! other.doc->getUndoManager().canUndo(), "the song and its (empty) undo are untouched");
+
+    // A damaged file is refused.
+    journalFile.replaceWithText ("not a journal");
+    expect (journal::readFile (journalFile, back, forHash).failed(), "a damaged journal is refused");
+
+    // Undo through the document keeps the journal in step; undoing to the start leaves nothing to write.
+    {
+        auto d3 = createNewSong();
+        SongEditor e3 (*d3);
+        e3.setTempo (100.0);
+        e3.setTempo (101.0);
+        d3->undoLast();
+        expect (d3->getUndoJournal().size() == 1, "an undone step is not journaled");
+        e3.setTempo (102.0);
+        auto j = d3->getUndoJournal();
+        expect (j.size() == 2 && j.back().ops.size() == 1, "a new edit after undo replaces the undone step");
+        d3->undoLast();
+        d3->undoLast();
+        expect (d3->getUndoJournal().empty(), "nothing undoable, nothing to write");
+    }
+    // Values JSON can't hold survive the file.
+    {
+        juce::var objVal (new juce::DynamicObject());
+        objVal.getDynamicObject()->setProperty ("x", 1.5);
+        juce::MemoryBlock mb ("abc", 3);
+        expect (journal::sameValue (-std::numeric_limits<double>::infinity(), -std::numeric_limits<double>::infinity())
+                    && journal::sameValue (3, 3.0) && journal::sameValue (juce::var (mb), juce::var (juce::MemoryBlock ("abc", 3)))
+                    && ! journal::sameValue (juce::var ("a"), juce::var ("b")),
+                "value comparison by content");
+    }
+    parent.deleteRecursively();
+}
+
 static int writeFixtures (const juce::File& dir)
 {
     auto v1 = dir.getChildFile ("format-v" + juce::String (currentFormatVersion));
@@ -1593,6 +1704,7 @@ int main (int argc, char** argv)
     testUnknownAndNewer();
     testMigrations();
     testUndo();
+    testUndoJournal();
     testClipPitch();
     testClipGainAndFx();
     testAutomation();

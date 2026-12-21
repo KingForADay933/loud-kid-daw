@@ -29,6 +29,10 @@ To change one, say the PR and number (for example "22.3: change").
 - Inputs are named `in1` / `in1+2` in the model, outputs `out1+2`. (#17)
 - Older Campus reads an unknown scale id as major; scale ids are lowercase words (`harmonic minor`, `major pentatonic`). (#31.1)
 - A render track remembers its source in an optional `renderedFrom` object, with no format bump. (#37.11)
+- The undo journal is written on every save and autosave (Undo/save.journal, Undo/autosave.journal) and read back only for the exact file it was written with. *(open)* (#50.6)
+- After reopening, undo comes back but redo starts empty; a journal that doesn't match the song is dropped without a message. *(open)* (#50.7)
+- If the journal ever loses track of the undo history, it stops writing until the history is cleared, rather than guess. *(open)* (#50.8)
+- Note "muted" is format 10 (no-op migration). *(open)* (#50.5)
 
 ## Audio engine and recording
 
@@ -93,6 +97,8 @@ To change one, say the PR and number (for example "22.3: change").
 - Keys: Alt+click, Alt+scroll and R (grid focused); R uses only rates that split the note evenly. (#38.13)
 - Swing moves a rolled note's hits together and never swings hits inside a roll. (#38.14)
 - Inner roll hits never slide; only the last hit glides into the next note when the note has Slide. (#38.15)
+- Mute tool (T) in the piano roll: click a note to mute or unmute it; a click on a selected note does the whole selection, all one way. No drag-across. *(open)* (#50.5)
+- Muted notes are drawn grey in the piano roll, step grid and clip thumbnails, and still count for chord names and ghost notes. *(open)* (#50.5)
 
 ## 808 generator
 
@@ -243,19 +249,23 @@ To change one, say the PR and number (for example "22.3: change").
 - Each launch rescans every place, measuring only changed files. (#36.15)
 - Browser filters, chosen place and Auto-play are saved per user in the library database. (#36.16)
 - Empty folders (no audio) don't show in the tree; filters hide folders with no matches. (#39)
+- Every save (not just the first) copies pads that still play a library file into Audio/, named like imports, as one undo step "Copy library sounds into the song". *(open)* (#50.4)
 
 ## Import
 
-- Conversion runs on the message thread with a wait cursor (a 3-minute beat freezes about 2 s). (#25.1)
+- Conversion runs on the message thread with a wait cursor (a 3-minute beat freezes about 2 s). (#25.1) **Later changed**: it runs on a worker thread with progress in the help strip. (#50.2)
 - M4A/AAC isn't supported yet; the error says which types work. (#25.2)
 - MP3 encoder delay (about 25 ms) is kept, not trimmed. (#25.3)
+- One import at a time; files dropped while one converts get a "Still importing" message. *(open)* (#50.2)
+- If another song is opened, or the song is saved somewhere else, while files convert, nothing is added; finished WAVs wait in the old Audio/ for "Clean up unused audio". *(open)* (#50.3)
+- A new track for an import is made only once a file has converted, so a failed import leaves no empty track. *(open)* (#50.3)
 
 ## Plug-ins (VST3) and plug-in windows
 
 - A song names a VST3 by JUCE's 32-bit hash of its class id (8 hex digits). (#24.2)
 - Changes in a VST3's own window are saved but not undo steps; built-ins still undo per parameter. (#24.4)
 - Bad output bypass is runtime only; plug-in window positions are remembered for the session. (#24.6)
-- The slow-plug-in CPU hint is not built yet. (#24.7)
+- The slow-plug-in CPU hint is not built yet. (#24.7) **Later changed**: built in #50 (#50.1).
 - Keys default to Campus, not the plug-in. (#28.1)
 - In Campus mode, keys Campus doesn't use still reach the plug-in. (#28.2)
 - One Keys setting for all plug-in windows, kept across runs. (#28.3)
@@ -265,6 +275,7 @@ To change one, say the PR and number (for example "22.3: change").
 - Arrow keys count as Campus shortcuts in Campus mode. (#28.7)
 - A new VST3 instrument track is named after the plug-in. *(open)* (#44.2)
 - The instrument editor waits about 4 s for the plug-in to load, then says it didn't. *(open)* (#44.3)
+- Slow plug-in hint: checked 4 times a second; late blocks are blamed on the VST3 with the slowest block since the last check; more than 10 in 2 s names it in the help strip, at most once per plug-in every 30 s. Built-in effects are never named. *(open)* (#50.1)
 
 ## Export and render in place
 

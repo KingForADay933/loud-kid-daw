@@ -13,6 +13,7 @@ target_sources(CampusModel INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/src/Automation.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/Model.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/SongDocument.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/UndoJournal.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/Editor.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/NewSong.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/Migration.cpp

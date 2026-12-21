@@ -49,7 +49,7 @@ juce::String SongSession::fixPoolRates()
     {
         // A repair, not an edit: nothing to undo back to, and saved now so the next open is quick
         // and doesn't convert again. The original files stay in Audio/.
-        doc->getUndoManager().clearUndoHistory();
+        doc->clearUndoHistory();
         folder->save (*doc, savedBy());
         const auto n = (int) report.fixed.size();
         const auto rate = juce::String (doc->getSong().getSampleRate() / 1000.0, doc->getSong().getSampleRate() % 1000 == 0 ? 0 : 1);
@@ -71,10 +71,46 @@ void SongSession::adopt (std::unique_ptr<SongDocument> d, std::optional<SongFold
 
 SongFolder::LoadResult SongSession::open (const juce::File& sessionFile)
 {
+    const auto hash = SongFolder::hashFile (sessionFile);   // before anything can save over it
     auto r = SongFolder::loadFile (sessionFile);
     if (r.result.wasOk() && r.doc != nullptr)
+    {
         replace (std::move (r.doc), SongFolder (sessionFile.getParentDirectory()));
+        restoreUndoFor (hash);
+    }
     return r;
+}
+
+// ---- Undo journal (model/src/UndoJournal.h) -----------------------------------------------------
+
+juce::File SongSession::journalFile (bool forAutosave) const
+{
+    return folder ? folder->getSubfolder ("Undo").getChildFile (forAutosave ? "autosave.journal" : "save.journal") : juce::File();
+}
+
+void SongSession::writeUndoJournal (const juce::File& savedFile, bool forAutosave)
+{
+    if (! folder) return;
+    const auto target = journalFile (forAutosave);
+    const auto steps = doc->getUndoJournal();
+    if (steps.empty()) { target.deleteFile(); return; }
+    // Best effort: a journal that can't be written only means no undo after the next open.
+    if (journal::writeFile (target, steps, SongFolder::hashFile (savedFile)).failed())
+        target.deleteFile();
+}
+
+bool SongSession::restoreUndoFor (const juce::String& openedFileHash)
+{
+    if (! folder || openedFileHash.isEmpty() || doc->isReadOnly()) return false;
+    for (const bool autosaved : { false, true })
+    {
+        std::vector<journal::Step> steps;
+        juce::String forHash;
+        if (journal::readFile (journalFile (autosaved), steps, forHash).wasOk() && forHash == openedFileHash
+            && doc->restoreUndoJournal (steps))
+            return true;
+    }
+    return false;
 }
 
 juce::Result SongSession::save()
@@ -83,6 +119,7 @@ juce::Result SongSession::save()
     if (onBeforeSave) onBeforeSave();
     collectPadSounds();
     auto r = folder->save (*doc, savedBy());
+    if (r.wasOk()) writeUndoJournal (folder->getSessionFile(), false);
     if (r.wasOk() && onTitleChanged) onTitleChanged();
     return r;
 }
@@ -124,6 +161,7 @@ juce::Result SongSession::saveAs (const juce::File& parent, const juce::String& 
     // The song has a folder now: pads playing library files get their copies, saved at once.
     if (collectPadSounds())
         if (auto r = folder->save (*doc, savedBy()); r.failed()) return r;
+    writeUndoJournal (folder->getSessionFile(), false);
     if (onTitleChanged) onTitleChanged();
     return juce::Result::ok();
 }
@@ -164,7 +202,9 @@ void SongSession::timerCallback()
     if (autosave.isDue (now, lastAutosave, doc->getChangeCount(), changeCountAtAutosave, isRecording && isRecording()))
     {
         if (onBeforeSave) onBeforeSave();
-        folder->writeAutosave (*doc, savedBy(), now);
+        juce::File written;
+        if (folder->writeAutosave (*doc, savedBy(), now, &written).wasOk())
+            writeUndoJournal (written, true);
         lastAutosave = now;
         changeCountAtAutosave = doc->getChangeCount();
     }

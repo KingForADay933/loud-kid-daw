@@ -1565,10 +1565,13 @@ void MainComponent::openFile (const juce::File& file)
             if (result == 1) load();
             if (result == 2)
             {
+                const auto hash = SongFolder::hashFile (autosave.file);
                 auto r = SongFolder::loadFile (autosave.file);
                 if (r.result.failed() || r.doc == nullptr) { showMessage ("Couldn't open the autosave", r.result.getErrorMessage()); return; }
                 r.doc->markDirty(); // it still has to be saved over the song
                 session.adopt (std::move (r.doc), SongFolder (file.getParentDirectory()));
+                // The undo steps up to that autosave come back too (undo journal).
+                if (session.restoreUndoFor (hash)) { state.transientMessage = "Opened the newest autosave, with its undo history."; messageShownAt = 0; state.changed(); }
             }
         });
 }
