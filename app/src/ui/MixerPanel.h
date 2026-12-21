@@ -18,7 +18,7 @@ namespace campus
 {
 class PluginKeyHook;
 
-class MixerPanel final : public juce::Component, private juce::Timer
+class MixerPanel final : public juce::Component, public juce::SettableTooltipClient, private juce::Timer
 {
 public:
     MixerPanel (TimelineState&, MixerAudio* audio);

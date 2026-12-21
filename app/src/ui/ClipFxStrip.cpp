@@ -127,6 +127,20 @@ void ClipFxStrip::mouseMove (const juce::MouseEvent& e)
     if (h != hoverSlot) { hoverSlot = h; repaint(); }
 }
 
+juce::String ClipFxStrip::getTooltip()
+{
+    const auto pos = getMouseXYRelative();
+    auto o = owner();
+    if (! o.isValid()) return {};
+    for (int i = 0; i < clipFxSlots; ++i)
+        if (slotArea (i).contains (pos))
+            return insertInSlot (o, i).isValid() ? "Click to open, the dot bypasses, right-click to change or remove"
+                                                 : "Click to add an effect to this clip";
+    if (tailArea().contains (pos)) return "Cut tail: stop reverbs and delays at the clip's end instead of letting them ring";
+    if (removeArea().contains (pos)) return o.hasType (NodeType::FxRange) ? juce::String ("Take these effects off, and the range with them") : juce::String ("Take all the effects off this clip");
+    return {};
+}
+
 void ClipFxStrip::mouseDown (const juce::MouseEvent& e)
 {
     auto o = owner();

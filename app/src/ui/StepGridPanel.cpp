@@ -102,7 +102,7 @@ void DragValueChip::mouseWheelMove (const juce::MouseEvent&, const juce::MouseWh
 
 // ---- Body: the rows ----------------------------------------------------------------------------
 
-class StepGridPanel::Body final : public juce::Component, public juce::DragAndDropTarget
+class StepGridPanel::Body final : public juce::Component, public juce::DragAndDropTarget, public juce::TooltipClient
 {
 public:
     explicit Body (PatternUi& u) : ui (u)
@@ -466,6 +466,31 @@ public:
         auto id = SongEditor (ui.state.getDocument()).addPattern (l.track.getId());
         ui.setCurrentPattern (l.track.getId(), id);
         return ui.song().findPattern (id);
+    }
+
+    /** Hover tips for the row's buttons and name; the steps themselves stay quiet. */
+    juce::String getTooltip() override
+    {
+        const auto pos = getMouseXYRelative();
+        const int li = lineAt (pos.y);
+        if (li < 0) return {};
+        const auto& l = lines[(size_t) li];
+        if (l.kind == Line::trackHeader) return "Click to edit this track's pattern";
+        if (l.kind == Line::noPattern) return "Click to start a pattern on this track";
+        if (l.kind == Line::addRow) return "Add a row: a sound from the kit, the library, or a note row";
+        if (l.kind != Line::rowLine) return {};
+        if (muteRect (l).contains (pos)) return "Mute this row";
+        if (soloRect (l).contains (pos)) return "Solo: hear only this row";
+        if (hasOutChip (l) && outRect (l).contains (pos)) return "Mixer channel this sound plays on: click to pick one";
+        if (pos.x < nameWidth)
+            return l.row.getKind() == RowKind::note ? "Click to hear it, double-click for the piano roll, right-click for more"
+                                                    : "Click to hear it, right-click for more. Alt+Up / Down swaps in a sound-alike";
+        if (l.row.getKind() == RowKind::note)
+        {
+            const int step = stepAt (l, (float) pos.x, true, (float) pos.y);
+            if (step >= 0 && (float) pos.y > cellRect (l, step).getBottom() + 1.0f) return "This step's note: click to pick another";
+        }
+        return {};
     }
 
     void mouseDown (const juce::MouseEvent& e) override
@@ -963,6 +988,19 @@ StepGridPanel::StepGridPanel (PatternUi& u) : ui (u), body (std::make_unique<Bod
     help (channelsButton, "Mixer channels: give every sound in this kit its own mixer channel (one click), or send them back to the kit's. "
                           "Each row's chip at the left picks its channel on its own.");
 
+    // Hover tips: short names and keys (the help strip has the long version).
+    patternButton.setTooltip ("The pattern being edited: click to pick another of this track's patterns");
+    newButton.setTooltip ("New empty pattern on this track, with the same rows");
+    cloneButton.setTooltip ("Clone: a copy of this pattern with its own notes (Ctrl+D)");
+    lengthButton.setTooltip ("Pattern length, 1 to 16 bars");
+    doubleButton.setTooltip ("Double the length; the new half starts as a copy (Ctrl+Shift+D)");
+    stepsButton.setTooltip ("Step size: 1/8, 1/16, 1/16 triplets or 1/32");
+    rollButton.setTooltip ("Roll brush for hi-hat rolls: painted steps play as rolls (R cycles it, Alt+click rolls one step)");
+    swing.setTooltip ("Swing: drag sideways or scroll; double-click resets");
+    linkButton.setTooltip ("Link: on, copies of a pattern clip share one pattern; off, each copy gets its own");
+    othersButton.setTooltip ("Show the other instrument tracks' patterns under this one, dimmed");
+    channelsButton.setTooltip ("Give every kit sound its own mixer channel, or send them all back to the kit's");
+
     patternButton.onClick = [this] { showPatternMenu(); };
     newButton.onClick = [this]
     {
@@ -1043,6 +1081,11 @@ void StepGridPanel::playheadMoved()
 }
 
 juce::Rectangle<int> StepGridPanel::dragHandleArea() const { return { 0, 0, Body::nameWidth, headerHeight }; }
+
+juce::String StepGridPanel::getTooltip()
+{
+    return dragHandleArea().contains (getMouseXYRelative()) ? "Drag this pattern onto the timeline to place it in the song" : juce::String();
+}
 
 void StepGridPanel::paint (juce::Graphics& g)
 {

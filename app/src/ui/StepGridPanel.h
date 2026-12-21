@@ -11,7 +11,7 @@
 namespace campus
 {
 /** A chip you drag sideways (or scroll) to set a number; double-click resets it. */
-class DragValueChip final : public juce::Component
+class DragValueChip final : public juce::Component, public juce::SettableTooltipClient
 {
 public:
     DragValueChip (juce::String label, double minimum, double maximum, double resetTo);
@@ -30,7 +30,7 @@ private:
     double lo, hi, reset, value = 0, dragStart = 0;
 };
 
-class StepGridPanel final : public juce::Component
+class StepGridPanel final : public juce::Component, public juce::TooltipClient
 {
 public:
     explicit StepGridPanel (PatternUi&);
@@ -41,6 +41,7 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
     bool keyPressed (const juce::KeyPress&) override;
+    juce::String getTooltip() override;
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
 

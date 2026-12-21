@@ -9,7 +9,7 @@
 
 namespace campus
 {
-class BottomPanel final : public juce::Component
+class BottomPanel final : public juce::Component, public juce::TooltipClient
 {
 public:
     BottomPanel();
@@ -37,11 +37,13 @@ public:
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
     void mouseDoubleClick (const juce::MouseEvent&) override;
+    /** A tab's name and key ("Step grid (F6)"), or the resize edge. */
+    juce::String getTooltip() override;
 
     static constexpr int tabHeight = 30, dragZone = 5, minHeight = 180;
 
 private:
-    struct Tab { juce::String name; juce::Component* content; juce::Rectangle<int> area; };
+    struct Tab { juce::String name; juce::Component* content; juce::Rectangle<int> area; juce::String tip; };
     std::vector<Tab> tabs;
     int current = 0, height = 400, dragStartHeight = 0;
     bool maximised = false, resizing = false;

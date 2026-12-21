@@ -92,6 +92,23 @@ ExportPanel::ExportPanel (Context c) : ctx (std::move (c))
     addChildComponent (copyButton);
     addChildComponent (showButton);
 
+    // Hover tips: the choices whose names don't say enough on their own.
+    auto tip = [] (juce::SettableTooltipClient& c, const juce::String& text) { c.setTooltip (text); };
+    tip (range, "What part of the song to export: the whole song, the loop range, or the selected time");
+    tip (what, "Master: the finished sound, through the master's inserts (Honor Roll). Mix only: before them, to master elsewhere");
+    tip (format, "24-bit suits most uses; 16-bit for CDs and older players; 32-bit float keeps every peak for more mixing");
+    tip (dither, "Dither smooths the step down to 16 or 24 bits. Leave it on unless the file goes back into a mix");
+    tip (tail, "Tail: extra time after the end so reverbs and delays ring out. Auto waits for silence");
+    tip (tailSeconds, "How long the fixed tail is, in seconds");
+    tip (speed, "Faster than real time is usual. Real time is for plug-ins that only work while playing");
+    tip (fileName, "The file's name (.wav is added)");
+    tip (chooseFolder, "Pick the folder to export to (Exports in the song folder unless you choose)");
+    tip (showInFolder, "Open the folder in Explorer when the export is done");
+    tip (exportButton, "Export the file with these settings");
+    tip (cancelButton, "Close without exporting, or stop an export in progress (deletes the partial file)");
+    tip (copyButton, "Copy the loudness report as text");
+    tip (showButton, "Show the exported file in Explorer");
+
     chooseFolder.onClick = [this]
     {
         chooser = std::make_unique<juce::FileChooser> ("Export to", targetFile().getParentDirectory());

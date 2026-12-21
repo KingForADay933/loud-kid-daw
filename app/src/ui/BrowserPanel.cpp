@@ -43,6 +43,7 @@ BrowserPanel::BrowserPanel (TimelineState& s) : state (s)
     search.setIndents (9, 6);
     search.addListener (this);
     search.setSelectAllWhenFocused (true);
+    search.setTooltip ("Search sounds by name or tag (Ctrl+F)");
     addAndMakeVisible (search);
     rebuild();
     startTimer (500);
@@ -833,6 +834,41 @@ void BrowserPanel::showSimilarTo (const juce::String& path)
     runQuery();
     if (! sounds.empty()) selected = -1;
     repaint();
+}
+
+juce::String BrowserPanel::getTooltip()
+{
+    const auto pos = getMouseXYRelative();
+    for (auto& c : chips)
+        if (c.area.contains (pos))
+        {
+            if (c.id == "type") return "Filter by type: kicks, snares, 808s, loops ...";
+            if (c.id == "key") return "Filter by key: any, the song's key, or one you pick";
+            if (c.id == "bpm") return "Filter loops by tempo";
+            if (c.id == "back") return "Back to the list you were browsing";
+            if (c.id == "sametype") return "Sound-alikes of the same type only";
+            if (c.id == "anytype") return "Sound-alikes of any type";
+            if (c.id.startsWith ("kind:")) return "Show one-shots, loops, or both";
+            if (c.id == "play") return "Play or stop the picked sound";
+            if (c.id == "similar") return "Find sounds like the picked one (Alt+Up / Down swaps a grid row's sound for them)";
+            if (c.id == "autoplay") return "Auto-play: hear each sound as you click it or step with Up / Down";
+            return {};
+        }
+    const int i = itemAt (pos.y);
+    if (i < 0) return {};
+    const auto& it = items[(size_t) i];
+    switch (it.kind)
+    {
+        case Item::place:     return it.expander > 0 && pos.x < expanderRight (it) ? "Open or close this folder"
+                                                                                    : "Click to browse it, right-click for more";
+        case Item::addFolder: return "Add a folder of your own sounds to the library";
+        case Item::sound:     return pos.x >= getWidth() - 32 ? "Favourite: star it to find it again under Favourites"
+                                                              : "Click to hear it, drag onto the timeline or a grid row, right-click for more";
+        case Item::pattern:   return "Click so Draw (P) places this pattern; or drag it onto the timeline";
+        case Item::audio:     return "Click so Draw (P) places this audio; or drag it onto the timeline";
+        case Item::heading: case Item::action: case Item::plugin: case Item::note: case Item::capture: return {};
+    }
+    return {};
 }
 
 void BrowserPanel::mouseDown (const juce::MouseEvent& e)

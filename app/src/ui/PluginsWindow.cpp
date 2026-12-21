@@ -57,6 +57,11 @@ PluginsPanel::PluginsPanel()
     blocked.setColour (juce::ListBox::backgroundColourId, juce::Colours::black);
     addAndMakeVisible (blocked);
     for (auto* b : { &addFolder, &removeFolder, &rescan, &skip, &tryAgain }) addAndMakeVisible (*b);
+    addFolder.setTooltip ("Add another folder of VST3 plug-ins to scan");
+    removeFolder.setTooltip ("Stop scanning the last folder in the list");
+    rescan.setTooltip ("Look through the folders again for new or updated plug-ins");
+    skip.setTooltip ("Skip the plug-in being scanned now (for one that hangs)");
+    tryAgain.setTooltip ("Unblock the selected plug-in and scan it again");
 
     addFolder.onClick = [this]
     {

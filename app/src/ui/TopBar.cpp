@@ -3,6 +3,7 @@
 #include "NameBox.h"
 #include "Keymap.h"
 #include "PatternLogic.h"
+#include "Tips.h"
 
 namespace campus
 {
@@ -68,6 +69,28 @@ TopBar::TopBar (TimelineState& s) : state (s)
     boothButton.onClick = [this] { if (onAddVocalBooth) onAddVocalBooth(); };
     mixerButton.onClick = [this] { if (onToggleMixer) onToggleMixer(); };
     help (mixerButton, "Show or hide the mixer (F9): strips, inserts, sends and routing (Spec 10).");
+
+    // Hover tips: the short name and keys (the help strip has the long version).
+    using tips::withKeys;
+    stopButton.setTooltip (withKeys ("Stop", Command::playStop) + ". When stopped, click to go back to the song start");
+    playButton.setTooltip (withKeys ("Play from the playhead", Command::playStop));
+    recordButton.setTooltip (withKeys ("Record the armed tracks", Command::record));
+    loopButton.setTooltip (withKeys ("Loop on / off", Command::toggleLoop));
+    captureButton.setTooltip (withKeys ("Capture what you just played, even if you weren't recording", Command::capture));
+    patternButton.setTooltip ("Pattern mode: Space plays the open pattern");
+    songButton.setTooltip ("Song mode: Space plays the timeline");
+    tempoButton.setTooltip ("Tempo in BPM: click to type a new one");
+    keyButton.setTooltip ("Song key: click to pick one (the piano roll and chords follow it)");
+    stayButton.setTooltip (withKeys ("Stay where stopped instead of going back", Command::stayWhereStopped));
+    snapButton.setTooltip (withKeys ("Snap to the grid on / off (hold Alt to drag without it)", Command::toggleSnap));
+    rollButton.setTooltip (withKeys ("Pre- and post-roll in bars: click to choose", Command::togglePrePostRoll));
+    punchButton.setTooltip (withKeys ("Punch markers: record only between the pink flags", Command::togglePunch));
+    loopRecButton.setTooltip (withKeys ("Loop record: each loop becomes a new take", Command::toggleLoopRecord));
+    midiButton.setTooltip ("MIDI keyboard recording: overdub or replace, quantize, and which keyboards Campus hears");
+    clickButton.setTooltip (withKeys ("Metronome on / off", Command::toggleMetronome));
+    autoButton.setTooltip ("Automation on / off for the whole song: click to hear it without automation");
+    mixerButton.setTooltip (withKeys ("Show or hide the mixer", Command::toggleMixer));
+    boothButton.setTooltip (withKeys ("Add vocal booth: a vocal track with mic, monitoring and VStrip set up in one step", Command::addVocalBooth));
 
     for (auto* b : { &stopButton, &playButton, &recordButton, &loopButton, &patternButton, &songButton, &tempoButton,
                      &keyButton, &stayButton, &snapButton, &mixerButton, &boothButton,

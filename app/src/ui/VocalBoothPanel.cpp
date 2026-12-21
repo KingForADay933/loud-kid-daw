@@ -69,6 +69,19 @@ VocalBoothPanel::VocalBoothPanel (TimelineState& s) : state (s)
     help (buffer, "The audio device's buffer for the whole app. Smaller = less delay in the singer's headphones, more work for the computer.");
     help (reuseBooth, "Doubles and ad-libs: a new vocal track on the same input, preset and headphones.");
 
+    // Hover tips: the short version of the help strip's text.
+    name.setTooltip ("The new vocal track's name");
+    input.setTooltip ("The interface input your mic is plugged into");
+    phones.setTooltip ("The interface outputs the singer's headphones are on");
+    directMonitor.setTooltip ("Tick if your interface's direct monitor is on, so you don't hear yourself twice");
+    preset.setTooltip ("VStrip preset: the built-in vocal chain on insert 1 (Off keeps it, bypassed)");
+    vpitchBox.setTooltip ("Add VPitch after VStrip for the hard-tune sound while you track");
+    buffer.setTooltip ("Smaller = less delay in the headphones, more work for the computer (whole app)");
+    armNow.setTooltip ("Arm the new track so Ctrl+Space records into it straight away");
+    reuseBooth.setTooltip ("For doubles and ad-libs: a new vocal track with the same input, preset and headphones");
+    createButton.setTooltip ("Add the vocal track (Enter)");
+    cancelButton.setTooltip ("Close without adding a track (Esc)");
+
     directMonitor.onClick = [this] { updateLatency(); };
     reuseBooth.onClick = [this] { reuseBoothChanged(); };
     buffer.onChange = [this]

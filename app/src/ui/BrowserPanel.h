@@ -25,7 +25,7 @@
 
 namespace campus
 {
-class BrowserPanel final : public juce::Component, private juce::TextEditor::Listener, private juce::Timer
+class BrowserPanel final : public juce::Component, public juce::TooltipClient, private juce::TextEditor::Listener, private juce::Timer
 {
 public:
     explicit BrowserPanel (TimelineState&);
@@ -48,6 +48,8 @@ public:
     void mouseDoubleClick (const juce::MouseEvent&) override;
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
     bool keyPressed (const juce::KeyPress&) override;
+    /** Tips for the filter chips, the buttons along the bottom, folders and each sound's star. */
+    juce::String getTooltip() override;
 
     std::function<void()> onImportAudio;
     /** The note of the step grid's selected note row, or -1 ("Preview at row note"). */

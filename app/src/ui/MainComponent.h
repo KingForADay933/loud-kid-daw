@@ -17,6 +17,7 @@
 #include "TunedClip.h"
 #include "LibraryScanner.h"
 #include "Renderer.h"
+#include "Tips.h"
 #include <deque>
 
 namespace campus
@@ -186,5 +187,7 @@ private:
     juce::String markerDigits;   // numpad period, number, period
     bool markerEntry = false;
     static constexpr int helpHeight = 24, browserWidth = 272, topHeight = 56;
+    /** Hover tips for every control in this window (each plug-in, Export and call-out window has its own). */
+    juce::TooltipWindow tipWindow { this, tips::delayMs };
 };
 } // namespace campus

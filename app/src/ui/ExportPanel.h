@@ -4,6 +4,7 @@
 #pragma once
 #include "CampusLook.h"
 #include "Exporter.h"
+#include "Tips.h"
 
 namespace campus
 {
@@ -61,5 +62,6 @@ private:
     std::unique_ptr<juce::FileChooser> chooser;
     std::unique_ptr<Exporter> exporter;
     juce::File lastFile;
+    juce::TooltipWindow tipWindow { this, tips::delayMs };   // the Export window is its own window
 };
 } // namespace campus

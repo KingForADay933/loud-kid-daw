@@ -2,6 +2,7 @@
 // Rescan, and the blocked list with the reason and "Try again". AGPLv3.
 #pragma once
 #include "CampusLook.h"
+#include "Tips.h"
 
 namespace campus
 {
@@ -28,5 +29,6 @@ private:
     juce::ListBox blocked;
     std::unique_ptr<juce::FileChooser> chooser;
     juce::String lastText;
+    juce::TooltipWindow tipWindow { this, tips::delayMs };   // its own window
 };
 } // namespace campus

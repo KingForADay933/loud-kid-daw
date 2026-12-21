@@ -31,7 +31,7 @@ juce::String lengthText (juce::int64 ticks)
 
 // ---- Canvas: ruler, keys, notes, velocity lane -------------------------------------------------
 
-class PianoRollPanel::Canvas final : public juce::Component
+class PianoRollPanel::Canvas final : public juce::Component, public juce::TooltipClient
 {
 public:
     Canvas (PianoRollPanel& p, PatternUi& u) : panel (p), ui (u)
@@ -40,6 +40,17 @@ public:
         setRows ({});
         help (*this, "Click to draw a note, drag right for its length. Drag a note to move it, its right edge to stretch it; "
                      "right-click deletes. Ctrl-drag selects, Shift-drag copies, Alt turns snap off. Double-click toggles slide.");
+    }
+
+    /** Hover tips for the edges (keys, chord strip, ruler, velocity); the notes area stays quiet. */
+    juce::String getTooltip() override
+    {
+        const auto pos = getMouseXYRelative();
+        if (pos.y < chordStripHeight) return "Chords: the names of the chords in this row";
+        if (pos.y < rulerHeight) return "Click or drag to move the playhead";
+        if (velocityArea().contains (pos)) return "Velocity: drag a bar up or down to set how hard that note plays";
+        if (pos.x < keysWidth) return "Click a key to hear it";
+        return {};
     }
 
     // The top 14 px of the ruler is the chord strip (Spec 15): names of the chords in the row.
@@ -863,6 +874,10 @@ public:
             b->setWantsKeyboardFocus (false);
             addAndMakeVisible (b);
         }
+        upButton.setTooltip ("Selected notes up one step in the key (Up; Shift+Up for an octave)");
+        downButton.setTooltip ("Selected notes down one step in the key (Down; Shift+Down for an octave)");
+        slideButton.setTooltip ("Slide: the note glides into the next one (double-click a note does it too)");
+        deleteButton.setTooltip ("Delete the selected notes (Delete)");
         upButton.onClick = [this] { panel.keyPressed (juce::KeyPress (juce::KeyPress::upKey)); };
         downButton.onClick = [this] { panel.keyPressed (juce::KeyPress (juce::KeyPress::downKey)); };
         deleteButton.onClick = [this] { panel.keyPressed (juce::KeyPress (juce::KeyPress::deleteKey)); };
@@ -963,6 +978,7 @@ PianoRollPanel::PianoRollPanel (PatternUi& u)
         b->setWantsKeyboardFocus (false);
         const auto t = tools[i];
         help (*b, nameOf (t) + " (" + juce::String::charToString ((juce::juce_wchar) keyFor (t)) + "). " + helpFor (t));
+        b->setTooltip (nameOf (t) + " tool (" + juce::String::charToString ((juce::juce_wchar) keyFor (t)) + ")");
         b->onClick = [this, t] { setChordTool (false); ui.state.tools.setCurrent (t); ui.state.changed(); };
         addAndMakeVisible (b);
     }
@@ -975,6 +991,22 @@ PianoRollPanel::PianoRollPanel (PatternUi& u)
     help (octDown, "Move the selection down an octave. Shift+Down");
     help (rowButton, "The note row being edited. Pick another of this track's note rows.");
     help (hearButton, "Hear notes as you draw or move them.");
+
+    // Hover tips: short names and keys (the help strip has the long version).
+    snapButton.setTooltip ("Snap for drawing and moving notes (hold Alt to drag without it)");
+    lengthButton.setTooltip ("Length of the next note you draw (follows the last one you drew or stretched)");
+    keyLabel.setTooltip ("The song key, set in the transport bar. Rows in the key are lighter");
+    keepButton.setTooltip ("Keep in key: notes snap to the song key, and Up / Down move by scale steps");
+    octUp.setTooltip ("Selected notes up an octave (Shift+Up)");
+    octDown.setTooltip ("Selected notes down an octave (Shift+Down)");
+    rowButton.setTooltip ("The note row being edited: click to pick another");
+    hearButton.setTooltip ("Hear notes as you draw or move them");
+    chordButton.setTooltip ("Chord tool (C): click a row to draw a chord in the song key with that row as its root");
+    sizeButton.setTooltip ("Triad (3 notes) or 7th chord (4 notes)");
+    inversionButton.setTooltip ("Chord inversion (I cycles it)");
+    qualityButton.setTooltip ("Chord quality: Auto follows the key; pick one for a borrowed chord");
+    ghostsButton.setTooltip ("Ghost notes: show other rows' notes faintly behind this one");
+    foldButton.setTooltip ("Fold: show only the rows in the key, or only rows with notes");
 
     snapButton.onClick = [this] { showSnapMenu(); };
     lengthButton.onClick = [this] { showLengthMenu(); };
