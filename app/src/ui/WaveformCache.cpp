@@ -32,29 +32,18 @@ std::shared_ptr<const WaveformCache::Peaks> WaveformCache::getPeaks (const juce:
         std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (file));
         if (reader != nullptr)
         {
-            peaks->fileSampleRate = reader->sampleRate;
             const auto total = reader->lengthInSamples;
-            const int channels = (int) juce::jmin<unsigned int> (2, reader->numChannels);
-            const int block = samplesPerBin * 64;
-            juce::AudioBuffer<float> buf (juce::jmax (1, channels), block);
+            const int channels = (int) juce::jlimit<unsigned int> (1, 2, reader->numChannels);
+            const int block = 1 << 16;
+            juce::AudioBuffer<float> buf (channels, block);
+            Peaks::Builder builder (channels);
             for (juce::int64 pos = 0; pos < total; pos += block)
             {
                 const int n = (int) juce::jmin<juce::int64> (block, total - pos);
                 reader->read (&buf, 0, n, pos, true, channels > 1);
-                for (int b = 0; b < n; b += samplesPerBin)
-                {
-                    float lo = 0, hi = 0;
-                    const int m = juce::jmin (samplesPerBin, n - b);
-                    for (int ch = 0; ch < channels; ++ch)
-                    {
-                        auto range = juce::FloatVectorOperations::findMinAndMax (buf.getReadPointer (ch, b), m);
-                        lo = juce::jmin (lo, range.getStart());
-                        hi = juce::jmax (hi, range.getEnd());
-                    }
-                    peaks->mins.push_back (lo);
-                    peaks->maxs.push_back (hi);
-                }
+                builder.add (buf.getArrayOfReadPointers(), n);
             }
+            *peaks = builder.finish (reader->sampleRate);
         }
         {
             const juce::ScopedLock sl (lock);

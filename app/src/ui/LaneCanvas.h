@@ -103,7 +103,14 @@ private:
     void drawClip (juce::Graphics&, const Clip&, const TimelineRow&, juce::Rectangle<float>, const Preview*, bool ghost,
                    const Take* take = nullptr);
     void drawPatternMiniature (juce::Graphics&, const Clip&, const Track&, juce::Rectangle<float>, juce::int64 start, juce::int64 end);
+    // Waveforms (LaneCanvasWave.cpp): drawn at the screen's real pixel size, peaks light and
+    // loudness (RMS) solid, left and right apart on tall clips.
     void drawWaveform (juce::Graphics&, const Clip&, juce::Rectangle<float>, juce::int64 start, juce::int64 end, juce::Colour);
+    void paintWave (juce::Graphics&, const wave::Peaks&, juce::Rectangle<float> body, float x0, float x1,
+                    const std::function<double (double x)>& fileSampleAt, const std::function<float (double x)>& gainAt,
+                    juce::Colour);
+    /** Song samples at a fractional tick (a pixel at deep zoom is less than two ticks). */
+    double samplesAtTick (double tick) const;
     void drawFades (juce::Graphics&, const Clip&, juce::Rectangle<float>, const Preview*);
     void drawComp (juce::Graphics&, const Track&, const TimelineRow&);
 

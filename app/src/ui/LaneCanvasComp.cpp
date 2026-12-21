@@ -39,42 +39,6 @@ juce::int64 LaneCanvas::sampleAt (float x, bool noSnap) const
     return state.map().ticksToSamples (juce::jmax<juce::int64> (0, tick));
 }
 
-void LaneCanvas::drawAudioWaveform (juce::Graphics& g, const juce::String& audioId, juce::Rectangle<float> r,
-                                    juce::int64 fileStartOnTimeline, juce::Colour colour, const Clip* withGain)
-{
-    // Spec 17: with the clip's gain and gain line applied when a clip is given.
-    const auto line = withGain != nullptr ? gain::fromVar (withGain->getGainLine()) : gain::Line {};
-    const double clipDb = withGain != nullptr ? withGain->getGainDb() : 0.0;
-    if (! resolveAudio) return;
-    auto song = state.getDocument().getSong();
-    auto peaks = waveforms.getPeaks (resolveAudio (song.findAudioFile (audioId)));
-    if (peaks == nullptr || peaks->maxs.empty()) return;
-    const auto map = state.map();
-    const double fileToSong = peaks->fileSampleRate / juce::jmax (1.0, (double) song.getSampleRate());
-    const float mid = r.getCentreY(), half = r.getHeight() * 0.46f;
-    const int x0 = juce::jmax (0, (int) r.getX()), x1 = juce::jmin (getWidth(), (int) r.getRight());
-    g.setColour (colour);
-    for (int x = x0; x < x1; ++x)
-    {
-        const auto sA = (double) (map.ticksToSamples ((juce::int64) state.view.xToTick ((double) x)) - fileStartOnTimeline) * fileToSong;
-        const auto sB = (double) (map.ticksToSamples ((juce::int64) state.view.xToTick ((double) x + 1.0)) - fileStartOnTimeline) * fileToSong;
-        if (sB < 0) continue;
-        auto b0 = juce::jlimit (0, (int) peaks->maxs.size() - 1, (int) (juce::jmax (0.0, sA) / WaveformCache::samplesPerBin));
-        auto b1 = juce::jlimit (b0, (int) peaks->maxs.size() - 1, (int) (sB / WaveformCache::samplesPerBin));
-        float lo = 0, hi = 0;
-        for (int b = b0; b <= b1; ++b) { lo = juce::jmin (lo, peaks->mins[(size_t) b]); hi = juce::jmax (hi, peaks->maxs[(size_t) b]); }
-        if (withGain != nullptr)
-        {
-            const auto fileSample = map.ticksToSamples ((juce::int64) state.view.xToTick ((double) x)) - fileStartOnTimeline;
-            const double db = clipDb + gain::valueAt (line, (double) fileSample);
-            const float k = db <= gain::minDb ? 0.0f : (float) std::pow (10.0, db / 20.0);
-            lo = juce::jmax (-1.0f, lo * k);
-            hi = juce::jmin (1.0f, hi * k);
-        }
-        g.fillRect ((float) x, mid - hi * half, 1.0f, juce::jmax (1.0f, (hi - lo) * half));
-    }
-}
-
 void LaneCanvas::drawComp (juce::Graphics& g, const Track& track, const TimelineRow& row)
 {
     auto song = state.getDocument().getSong();
@@ -105,7 +69,7 @@ void LaneCanvas::drawComp (juce::Graphics& g, const Track& track, const Timeline
                 auto piece = clipRect (row, map.samplesToTicks (a), map.samplesToTicks (b)).getIntersection (r);
                 juce::Graphics::ScopedSaveState clipSave (g);
                 g.reduceClipRegion (piece.toNearestInt());
-                drawAudioWaveform (g, c.getSource(), r.withTrimmedTop (14.0f), c.getStart() - c.getOffset(), Pal::ink().withAlpha (0.55f), &c);
+                drawAudioWaveform (g, c.getSource(), r.withTrimmedTop (14.0f), c.getStart() - c.getOffset(), Pal::ink(), &c);
             }
             g.setColour (Pal::ink());
             g.setFont (lkc::Fonts::body (11.0f, true));
