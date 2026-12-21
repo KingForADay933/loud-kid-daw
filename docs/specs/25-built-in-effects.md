@@ -1,6 +1,6 @@
 # LKA Campus Spec 25: Built-in Effects
 
-Status: draft for owner review, 15 Dec 2026. Phase 3 spec; no code until approved.
+Status: approved 15 Dec 2026 (PR 46). Character modes added 21 Dec 2026 at the owner's request; that section is a draft for owner review.
 
 ## Goal
 
@@ -11,14 +11,14 @@ Every song can be mixed with Campus alone. Campus 1.0 ships the 22 built-in effe
 | # | Effect | Built from | Build |
 | --- | --- | --- | --- |
 | 1 | Reverb | ReverbModule | Wrap |
-| 2 | Delay | DelayModule (tape, digital, ping-pong, lo-fi) | Wrap |
+| 2 | Delay | DelayModule | Wrap |
 | 3 | EQ | EqModule with Learn | Wrap |
-| 4 | Compressor | CompressorModule (clean, punchy, smooth styles) | Wrap |
-| 5 | Gate | GateModule (gate, expander, breath) | Wrap |
+| 4 | Compressor | CompressorModule | Wrap |
+| 5 | Gate | GateModule | Wrap |
 | 6 | De-esser | DeEsserModule | Wrap |
 | 7 | Limiter | LimiterModule (true peak) | Wrap |
 | 8 | Clipper | Honor Roll clipper stage | Wrap |
-| 9 | Saturation | SaturationModule (tube, tape, console) | Wrap |
+| 9 | Saturation | SaturationModule | Wrap |
 | 10 | Filter | New on LoudKidCore biquads: LP/HP/BP, LFO, envelope, tempo sync | New DSP |
 | 11 | Utility | New: gain, pan, width, mono below, phase, mid/side | New DSP |
 | 12 | Chorus / Double | DoublerModule + VScream chorus | Wrap |
@@ -34,6 +34,40 @@ Every song can be mixed with Campus alone. Campus 1.0 ships the 22 built-in effe
 | 22 | Transient | New: attack and sustain shaper | New DSP |
 
 1 to 14 are the plan's must-haves and gate 1.0; 15 to 22 ship in 1.0 if ready and otherwise in the first 1.x builds (question 79). VScream, Hall Monitor and Pocket Protector ship free inside Campus and stay on sale as standalone plug-ins (owner, 14 Dec 2026).
+
+## Character modes
+
+Most effects have a **Mode** switch, so one effect covers the sounds users would otherwise buy several plug-ins for: a fast FET-style compressor for aggressive vocals, a slow opto-style one for smooth leveling, a warm tube-style one for colour (owner, 21 Dec 2026). 16 of the 22 effects get modes, 68 in all. 36 already exist in LoudKidCore or LKA plug-ins; 32 are new.
+
+| # | Effect | Modes (new in italics) | What the modes are for |
+| --- | --- | --- | --- |
+| 1 | Reverb | Plate, Hall, Room, Spring, *Chamber*, *Ambience*, *Vintage Digital* | Plate for vocals, Hall for pads, Room and Ambience for drums and dry-sounding space, Chamber in between, Spring for character, Vintage Digital for a grainy, lo-res tail |
+| 2 | Delay | Tape, Digital, Ping-Pong, Lo-fi, *Analog*, *Dub*, *Reverse* | Analog: darker repeats that soften as they fade, with gentle wobble. Dub: feedback through a sweepable filter that can build without running away. Reverse: each repeat plays backward, for vocal swells |
+| 3 | EQ | Clean, *Console*, *Passive*, *Linear Phase* | Clean: exact, no colour. Console: bandwidth narrows as gain rises, with light saturation. Passive: broad, gentle shelves where boost and cut on the same band interact, with a warm output stage. Linear Phase: no phase shift, for mastering (adds latency) |
+| 4 | Compressor | Clean, FET, Opto, Smooth, Glue, Crush, *Tube* | Clean (VCA): neutral. FET: fast, aggressive, bright, for rap vocals and drums. Opto: slow, program-dependent leveling with a warm output stage. Smooth: two-stage auto release. Glue: gentle bus compression whose detector listens to its own output (from Honor Roll). Crush: extreme squash for parallel use (from VStrip). Tube: ratio rises with level, thick and warm |
+| 5 | Gate | Gate, Expander, Breath | As in VStrip; no new modes |
+| 6 | De-esser | Split, Wide, *Band* | Band: a narrow dynamic cut at the ess frequency only, for bright singers where Split dulls the top |
+| 7 | Limiter | Clean, Soft Clip, Master, *Punchy* | Master: Honor Roll's limiter with auto release. Punchy: fast release that keeps drum hits |
+| 8 | Clipper | Hard, Soft, *Warm* | Warm: an uneven curve that adds even harmonics, for 808s and drum buses |
+| 9 | Saturation | Tube, Tape, Console, *Transformer*, *Transistor* | Transformer: adds weight to the low end and leaves the top clean. Transistor: crisp odd harmonics that help an 808 come through on phones |
+| 10 | Filter | *Clean*, *Ladder*, *Vowel* | Clean: transparent sweeps. Ladder: 24 dB per octave, resonant, warm, can self-oscillate. Vowel: talking "ah-ee-oo" sweeps |
+| 12 | Chorus / Double | Double, Quad, Wide, Chorus, *Ensemble*, *Vibrato* | Ensemble: many-voice lush chorus for pads. Vibrato: pitch wobble only, no dry signal |
+| 13 | Duck | Sidechain, *Pump* | Pump: a tempo-synced ducking shape with no sidechain needed |
+| 19 | Multiband | Down, *Up*, *Both* | Up: lifts quiet detail per band. Both: up and down together for dense, loud textures |
+| 20 | Lo-fi | *Bitcrush*, *Sampler*, *Tape*, *Vinyl*, *Phone* | Bitcrush: harsh bit and rate reduction. Sampler: the soft grit of early 12-bit samplers. Tape: hiss and wobble. Vinyl: crackle and slow warble. Phone: band-limited and boxy |
+| 21 | Phaser / Flanger | Phaser, Flanger, *Jet* | Jet: through-zero flanging, for sweeps that fully cancel |
+| 22 | Transient | *Full*, *Low*, *High* | Low works only below about 150 Hz (808 and kick thump). High works only above about 2 kHz (snare snap and hat click) |
+
+Utility, Meter, VPitch, VScream, Hall Monitor and Pocket Protector keep their own controls and have no Mode switch.
+
+**Rules for modes**
+
+- **Where the switch is.** Mode sits at the top of the shell, beside the preset bar, in both Simple and Advanced, so it is the first choice a user sees.
+- **Switching keeps settings.** Controls that mean the same thing in both modes keep their values. The change goes through the module's short dip (`EffectBlock::addSwitch`), so it never clicks. Undo covers a mode change.
+- **Mode-only controls.** Advanced shows only the controls the current mode uses. Compressor also gets a **Color** control in every mode (output-stage harmonics, 0 to 100 %); its default is 0 in Clean, about 30 in Opto and Tube, and in between for the rest. Defaults are guesses, to be tuned by ear.
+- **Presets per mode.** Each mode ships at least two factory presets, named after what they do ("Rap Lead FET", "Smooth Opto Leveler"). A preset stores its mode.
+- **Clean-room names.** Mode names describe a circuit type or what the mode does (FET, Opto, Tube, Tape, Ladder). They never name a product, model number, brand or artist, in the UI, presets, docs or code. Settings come from LKA's own listening, never from matching a product.
+- **Modules first.** New modes go into the LoudKidCore module (for example Tube in `ProfileCompressor`), so VStrip, racks and the single-module line get them too. Old VStrip sessions must load unchanged: new modes append to the end of each mode list.
 
 ## One family
 
@@ -53,7 +87,7 @@ Once Reverb and Delay exist, Spec 10's rule changes: new songs start with two FX
 
 ## Work needed in the plug-in repo first
 
-In `loud-kid-audio`: source lists for each module so Campus can build single-module wrappers (the same pattern as `VPITCH_DSP_SOURCES`); the four new DSP modules; factory presets as generated source. One PR per batch of effects, Reverb and Delay first.
+In `loud-kid-audio`: source lists for each module so Campus can build single-module wrappers (the same pattern as `VPITCH_DSP_SOURCES`); the four new DSP modules; the 32 new character modes, added to their modules; factory presets as generated source. One PR per batch of effects, Reverb and Delay first.
 
 ## Open questions
 
@@ -62,3 +96,6 @@ In `loud-kid-audio`: source lists for each module so Campus can build single-mod
 - [ ] **80. FX buses in new songs.** Default: A Reverb and B Delay, sends at -inf; new vocals get -18 dB to A.
 - [ ] **81. Simple / Advanced.** Default: every built-in opens in Simple.
 - [ ] **82. Preset files.** Default: readable `.lkapreset` JSON in Documents/Loud Kid Audio/Campus/Presets.
+- [ ] **121. Modes ship with their effect.** Default: every mode in the table ships with its effect, so a must-have effect is not done until its modes are; existing modes are wired first.
+- [ ] **122. Compressor Color control.** Default: on every mode, 0 % in Clean, about 30 % in Opto and Tube.
+- [ ] **123. Mode list.** Default: the 68 modes in the Character modes table.
