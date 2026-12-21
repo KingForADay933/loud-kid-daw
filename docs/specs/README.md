@@ -67,7 +67,7 @@ Not in Phase 3 on purpose, because the owner has them planned as separate work: 
 | [22. Sketch pad](22-sketch-pad.md) | The Scenes tab, Sketch mode beside Pattern and Song, launching slots and scenes, Commit scene and Record to timeline |
 | [23. Tempo changes and tempo-following audio](23-tempo-following-audio.md) | Many tempo and time-signature points, the warped lock mode, warp markers, stretch modes, in-tempo browser preview |
 | [24. Vocal timing in the pitch editor](24-vocal-timing.md) | Moving and stretching sung notes in time on the take, quantize, align doubles to a guide |
-| [25. Built-in effects](25-built-in-effects.md) | The 22 effects of the stock effects plan as one family, presets, the picker, Reverb and Delay FX buses in new songs |
+| [25. Built-in effects](25-built-in-effects.md) | The 22 effects of the stock effects plan as one family, 68 character modes, presets, the picker, Reverb and Delay FX buses in new songs |
 | [26. Built-in instruments and note generators](26-built-in-generators.md) | Synth, Keys, Drum Synth and Arp (Talent Show, 808 and Rolls already exist) |
 | [27. Racks, macros and track templates](27-racks-and-macros.md) | Grouping inserts into racks with parallel chains and macros, saved racks, track and song templates |
 | [28. Transform menu](28-transform-menu.md) | Strum, Arpeggiate, Humanize, Chop and Reverse on selected notes (behavior study M3) |
