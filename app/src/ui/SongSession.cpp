@@ -81,9 +81,22 @@ juce::Result SongSession::save()
 {
     if (! folder) return juce::Result::fail ("This song has no folder yet.");
     if (onBeforeSave) onBeforeSave();
+    collectPadSounds();
     auto r = folder->save (*doc, savedBy());
     if (r.wasOk() && onTitleChanged) onTitleChanged();
     return r;
+}
+
+bool SongSession::collectPadSounds()
+{
+    // Spec 20 gap: a library sound given to a pad before the first save played from the library
+    // forever. Every save now copies such sounds into Audio/ (Spec 2: a song folder holds its audio).
+    if (! folder) return false;
+    juce::StringArray failed;
+    const int changed = audioimport::collectPadSounds (*doc, *folder, failed);
+    if (! failed.isEmpty() && onNotice)
+        onNotice ("Couldn't copy into the song: " + failed.joinIntoString ("; ") + ".");
+    return changed > 0;
 }
 
 juce::Result SongSession::saveAs (const juce::File& parent, const juce::String& name)
@@ -108,6 +121,9 @@ juce::Result SongSession::saveAs (const juce::File& parent, const juce::String& 
         folder = SongFolder (newFolder);
         folder->markOpen();
     }
+    // The song has a folder now: pads playing library files get their copies, saved at once.
+    if (collectPadSounds())
+        if (auto r = folder->save (*doc, savedBy()); r.failed()) return r;
     if (onTitleChanged) onTitleChanged();
     return juce::Result::ok();
 }
@@ -121,13 +137,19 @@ juce::Result SongSession::importAudio (const juce::File& source, juce::String& a
     if (auto r = audioimport::importInto (source, folder->getSubfolder ("Audio"), doc->getSong().getSampleRate(), imported);
         r.failed())
         return r;
+    audioIdOut = addImportedAudio (imported);
+    return audioIdOut.isNotEmpty() ? juce::Result::ok() : juce::Result::fail ("The song is read-only.");
+}
+
+juce::String SongSession::addImportedAudio (const audioimport::Imported& imported)
+{
+    if (! folder) return {};
     RecordedFile rf;
     rf.file = folder->relativePathOf (imported.file);
     rf.hash = SongFolder::hashFile (imported.file);
     rf.channels = imported.channels;
     rf.length = imported.length;
-    audioIdOut = SongEditor (*doc).addAudioFile (rf);
-    return audioIdOut.isNotEmpty() ? juce::Result::ok() : juce::Result::fail ("The song is read-only.");
+    return SongEditor (*doc).addAudioFile (rf);
 }
 
 void SongSession::closeCleanly()

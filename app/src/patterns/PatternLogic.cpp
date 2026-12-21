@@ -178,6 +178,7 @@ std::vector<StepCell> rowCells (const Pattern& p, const juce::String& rowId)
             c.rollHits = rollHits (n.getLengthTicks(), c.rollTicks);
             c.rollVelocity = n.getRollVelocity();
             c.rollPitch = n.getRollPitch();
+            c.muted = n.isMuted();
         }
         else
         {

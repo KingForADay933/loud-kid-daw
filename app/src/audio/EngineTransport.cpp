@@ -248,6 +248,14 @@ void EngineTransport::followSongRate()
     else saveDeviceSettings();
 }
 
+uint64_t EngineTransport::takeLateBlocks()
+{
+    const auto now = engine.core().stats.lateCallbacks.load();
+    const auto late = now >= lateSeen ? now - lateSeen : 0;
+    lateSeen = now;
+    return late;
+}
+
 juce::String EngineTransport::getStatusText() const
 {
     // The top bar repaints often; the device status is cheap but not free.

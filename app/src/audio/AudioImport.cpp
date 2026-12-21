@@ -1,5 +1,6 @@
 // LKA Campus: bringing an audio file into a song's Audio/ folder. AGPLv3.
 #include "AudioImport.h"
+#include <map>
 #include <cmath>
 #include <vector>
 
@@ -77,7 +78,7 @@ juce::String chooserPattern()
 }
 
 bool resample (juce::AudioFormatReader& reader, juce::AudioFormatWriter& writer, double outRate,
-               const std::function<void (double)>& progress)
+               const std::function<void (double)>& progress, const std::function<bool()>& stop)
 {
     const double inRate = reader.sampleRate;
     const int nCh = juce::jmax (1, (int) reader.numChannels);
@@ -171,12 +172,14 @@ bool resample (juce::AudioFormatReader& reader, juce::AudioFormatWriter& writer,
             base += (juce::int64) drop;
         }
         if (progress) progress ((double) (j0 + n) / (double) outLen);
+        if (stop && stop()) return false;
     }
     return true;
 }
 
 juce::Result importInto (const juce::File& source, const juce::File& audioFolder, double songRate,
-                         Imported& out, const std::function<void (double)>& progress)
+                         Imported& out, const std::function<void (double)>& progress,
+                         const std::function<bool()>& stop)
 {
     const auto name = source.getFileName();
     if (! source.existsAsFile()) return juce::Result::fail (name + " is not there any more.");
@@ -235,8 +238,13 @@ juce::Result importInto (const juce::File& source, const juce::File& audioFolder
             return juce::Result::fail ("Could not write a WAV for " + name + ".");
         }
         const bool ok = rateOk ? writer->writeFromAudioReader (*reader, 0, -1)
-                               : resample (*reader, *writer, songRate, progress);
+                               : resample (*reader, *writer, songRate, progress, stop);
         writer.reset();
+        if (! ok && stop && stop())
+        {
+            dest.deleteFile();
+            return juce::Result::fail ("Importing " + name + " was stopped.");
+        }
         if (! ok)
         {
             dest.deleteFile();
@@ -313,4 +321,95 @@ PoolRateReport convertPoolToSongRate (SongDocument& doc, const SongFolder& folde
     }
     return report;
 }
+int collectPadSounds (SongDocument& doc, const SongFolder& folder, juce::StringArray& failed)
+{
+    struct Change { juce::String trackId, pad; juce::var entry; };
+    std::vector<Change> changes;
+    std::map<juce::String, juce::String> copied;   // library path -> "song:<path>"
+    const auto audio = folder.getSubfolder ("Audio");
+    const double rate = doc.getSong().getSampleRate();
+
+    for (auto& t : doc.getSong().getTracks())
+    {
+        auto* pads = t.getInstrument().getExtra().getProperty ("pads", {}).getDynamicObject();
+        if (pads == nullptr) continue;
+        for (auto& p : pads->getProperties())
+        {
+            const auto file = p.value.getProperty ("file", {}).toString();
+            if (file.isEmpty() || file.startsWith ("song:") || file.startsWith ("starter:") || ! juce::File::isAbsolutePath (file))
+                continue;
+            const juce::File src (file);
+            if (! src.existsAsFile()) continue;   // missing: it stays named, as any missing file
+            auto it = copied.find (file);
+            if (it == copied.end())
+            {
+                Imported im;
+                if (auto r = importInto (src, audio, rate, im); r.failed())
+                {
+                    failed.add (src.getFileName() + ": " + r.getErrorMessage());
+                    continue;
+                }
+                it = copied.emplace (file, "song:" + folder.relativePathOf (im.file)).first;
+            }
+            auto entry = p.value.clone();
+            if (auto* o = entry.getDynamicObject())
+            {
+                o->setProperty ("file", it->second);
+                if (o->getProperty ("source").toString().isEmpty()) o->setProperty ("source", file);
+            }
+            changes.push_back ({ t.getId(), p.name.toString(), entry });
+        }
+    }
+    if (changes.empty()) return 0;
+    ScopedCommand cmd (doc, "Copy library sounds into the song");
+    SongEditor ed (doc);
+    for (auto& c : changes) ed.setInstrumentPad (c.trackId, c.pad, c.entry);
+    return (int) changes.size();
+}
+
+// ---- BackgroundImport -------------------------------------------------------------------------
+
+BackgroundImport::BackgroundImport (juce::StringArray f, juce::File folder, double rate)
+    : juce::Thread ("Campus import"), files (std::move (f)), audioFolder (std::move (folder)), songRate (rate)
+{
+}
+
+BackgroundImport::~BackgroundImport()
+{
+    // The resampler checks between blocks, so this is quick; a plain copy just finishes.
+    stopThread (10000);
+}
+
+juce::String BackgroundImport::currentName() const
+{
+    const juce::ScopedLock sl (nameLock);
+    return name;
+}
+
+std::vector<BackgroundImport::Item> BackgroundImport::takeResults()
+{
+    if (! isDone()) return {};
+    return std::move (results);
+}
+
+void BackgroundImport::run()
+{
+    const int n = files.size();
+    for (int i = 0; i < n && ! threadShouldExit(); ++i)
+    {
+        Item item;
+        item.source = juce::File (files[i]);
+        {
+            const juce::ScopedLock sl (nameLock);
+            name = item.source.getFileName();
+        }
+        item.result = importInto (item.source, audioFolder, songRate, item.imported,
+                                  [this, i, n] (double p) { progress.store (((double) i + juce::jlimit (0.0, 1.0, p)) / (double) n); },
+                                  [this] { return threadShouldExit(); });
+        progress.store ((double) (i + 1) / (double) n);
+        results.push_back (std::move (item));
+    }
+    done.store (true, std::memory_order_release);
+}
+
 } // namespace campus::audioimport

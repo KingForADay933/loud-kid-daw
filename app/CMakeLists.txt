@@ -26,6 +26,7 @@ target_sources(CampusTimeline INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/src/transport/StubTransport.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/mixer/MixerLogic.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/mixer/PluginWindowLogic.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/mixer/SlowPluginWatch.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/export/ExportLogic.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/vocal/VocalLogic.cpp)
 target_include_directories(CampusTimeline INTERFACE

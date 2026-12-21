@@ -69,6 +69,7 @@ std::map<juce::String, std::vector<Field>> buildTable()
         { P::row, K::string }, { P::tick, K::integer }, { P::lengthTicks, K::integer },
         { P::velocity, K::integer }, { P::note, K::integer }, { P::slide, K::boolean },
         { P::rollTicks, K::integer }, { P::rollVelocity, K::integer }, { P::rollPitch, K::integer },
+        { P::muted, K::boolean },
     };
 
     t[N::Track.toString()] = {

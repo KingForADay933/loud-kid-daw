@@ -18,6 +18,8 @@
 #include "LibraryScanner.h"
 #include "Renderer.h"
 #include "Tips.h"
+#include "AudioImport.h"
+#include "SlowPluginWatch.h"
 #include <deque>
 
 namespace campus
@@ -118,6 +120,13 @@ private:
     void openWithChooser();
     void importWithChooser();
     void importFiles (const juce::StringArray&, juce::String laneId, juce::int64 tick);
+    void pumpImport();
+    void finishImport (std::vector<audioimport::BackgroundImport::Item>&);
+    std::unique_ptr<audioimport::BackgroundImport> importJob;   // converting on a worker thread
+    juce::String importLane;
+    juce::int64 importTick = 0;
+    juce::File importFolder;
+    const SongDocument* importDoc = nullptr;
     void showMessage (const juce::String& title, const juce::String& text);
     void pushCurrentPatterns();
     void zoomTo (juce::int64 start, juce::int64 end);
@@ -184,6 +193,10 @@ private:
     bool browserOpen = true;
     juce::String lastHelp;
     juce::uint32 messageShownAt = 0;
+    /** Spec 11: names a VST3 that keeps making the audio fall behind. */
+    mixer::SlowPluginWatch slowPlugins;
+    int slowPluginTick = 0;
+    void watchSlowPlugins();
     juce::String markerDigits;   // numpad period, number, period
     bool markerEntry = false;
     static constexpr int helpHeight = 24, browserWidth = 272, topHeight = 56;

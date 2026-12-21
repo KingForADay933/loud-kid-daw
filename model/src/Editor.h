@@ -37,12 +37,13 @@ struct NoteData
     int rollTicks = 0;      // step-grid roll (format 8): 0 = none; see Note::getRollTicks
     int rollVelocity = 0;   // -100..100
     int rollPitch = 0;      // semitones, note rows only
+    bool muted = false;     // format 10: kept and drawn, never played (the piano roll's Mute tool)
 
     static NoteData from (const Note&);
     bool operator== (const NoteData& o) const
     {
         return row == o.row && tick == o.tick && length == o.length && velocity == o.velocity && note == o.note && slide == o.slide
-            && rollTicks == o.rollTicks && rollVelocity == o.rollVelocity && rollPitch == o.rollPitch;
+            && rollTicks == o.rollTicks && rollVelocity == o.rollVelocity && rollPitch == o.rollPitch && muted == o.muted;
     }
 };
 

@@ -134,7 +134,7 @@ struct Field
 const std::vector<Field>* fieldsFor (const juce::Identifier& nodeType);
 
 /** The current session format version (Spec 2, "Versioning and migration"). */
-inline constexpr int currentFormatVersion = 9; // 2: take names, comp fades, punch markers (Spec 8)
+inline constexpr int currentFormatVersion = 10; // 2: take names, comp fades, punch markers (Spec 8)
                                                 // 3: takes hold clips (free take lanes)
                                                 // 4: clip "pitch" (inline VPitch edits, Spec 14)
                                                 // 5: clip "gainLine", "clipFx", "cutTail"; track "clipFx" ranges (Spec 17)
@@ -142,6 +142,7 @@ inline constexpr int currentFormatVersion = 9; // 2: take names, comp fades, pun
                                                 // 7: song "passes"; a take's colour comes from its pass (Spec 19)
                                                 // 8: note "rollTicks", "rollVelocity", "rollPitch" (step-grid rolls)
                                                 // 9: row "output" (a kit sound on its own mixer channel)
+                                                // 10: note "muted" (the piano roll's Mute tool)
 inline constexpr const char* formatName = "campus-song";
 
 /** Ticks per quarter note for beat-locked positions (Spec 1). */

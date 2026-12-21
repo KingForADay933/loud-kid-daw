@@ -226,6 +226,98 @@ void testSpeed()
     dir.deleteRecursively();
 }
 
+void testBackgroundImport()
+{
+    std::printf ("Import: files convert on a worker thread, and stopping cleans up\n");
+    auto dir = tempDir ("campus-import-background");
+    auto a = writeSine (dir.getChildFile ("Beat.wav"), 44100, 220, 20.0, 2, 16);
+    auto b = writeSine (dir.getChildFile ("Vox.wav"), 48000, 440, 0.5, 1);
+    {
+        BackgroundImport job ({ a.getFullPathName(), b.getFullPathName(), dir.getChildFile ("gone.mp3").getFullPathName() },
+                              dir.getChildFile ("Audio"), 48000);
+        expect (! job.isDone() && job.takeResults().empty(), "nothing before it starts");
+        job.start();
+        double seen = 0;
+        bool grew = true;
+        const auto t0 = juce::Time::getMillisecondCounterHiRes();
+        while (! job.isDone() && juce::Time::getMillisecondCounterHiRes() - t0 < 30000)
+        {
+            const auto p = job.getProgress();
+            grew = grew && p >= seen;
+            seen = p;
+            juce::Thread::sleep (2);
+        }
+        expect (job.isDone(), "finishes");
+        expect (grew && juce::exactlyEqual (job.getProgress(), 1.0), "progress only goes up, to 1");
+        auto res = job.takeResults();
+        expect (res.size() == 3, "one result per file");
+        if (res.size() == 3)
+        {
+            expect (res[0].result.wasOk() && res[0].imported.converted && res[0].imported.length == 20 * 48000,
+                    "the 44.1 kHz beat is converted: " + res[0].result.getErrorMessage());
+            expect (res[1].result.wasOk() && ! res[1].imported.converted, "the 48 kHz vocal is copied");
+            expect (res[2].result.failed(), "a missing file fails on its own");
+        }
+    }
+    {
+        auto audio = dir.getChildFile ("Stopped");
+        auto big = writeSine (dir.getChildFile ("Long.wav"), 44100, 220, 180.0, 2, 16);
+        {
+            BackgroundImport job ({ big.getFullPathName() }, audio, 48000);
+            job.start();
+            const auto t0 = juce::Time::getMillisecondCounterHiRes();
+            while (job.getProgress() <= 0.0 && juce::Time::getMillisecondCounterHiRes() - t0 < 10000) juce::Thread::sleep (1);
+            // Deleting the job mid-way stops it.
+        }
+        expect (audio.findChildFiles (juce::File::findFiles, false, "*.wav").isEmpty(), "a stopped import leaves no half-written WAV");
+    }
+    dir.deleteRecursively();
+}
+
+void testCollectPadSounds()
+{
+    std::printf ("Save: library sounds on pads are copied into the song\n");
+    auto parent = tempDir ("campus-collect-pads");
+    auto library = parent.getChildFile ("Library");
+    library.createDirectory();
+    auto kick = writeSine (library.getChildFile ("Kick.wav"), 44100, 60, 0.3, 1);
+    juce::File folderFile;
+    expect (SongFolder::create (parent, "Fresh", folderFile).wasOk(), "song folder made");
+    SongFolder folder (folderFile);
+
+    auto doc = createNewSong();
+    SongEditor ed (*doc);
+    const auto drums = ed.addTrack (TrackType::instrument, "Drums");
+    auto pad = [] (const juce::String& file)
+    {
+        auto* o = new juce::DynamicObject();
+        o->setProperty ("file", file);
+        o->setProperty ("gainDb", -6.0);
+        return juce::var (o);
+    };
+    ed.setInstrumentPad (drums, "1", pad (kick.getFullPathName()));
+    ed.setInstrumentPad (drums, "2", pad (kick.getFullPathName()));
+    ed.setInstrumentPad (drums, "3", pad ("starter:kick-1-trap-punch.wav"));
+    ed.setInstrumentPad (drums, "4", pad (library.getChildFile ("Gone.wav").getFullPathName()));
+
+    juce::StringArray failed;
+    const int n = collectPadSounds (*doc, folder, failed);
+    expect (n == 2 && failed.isEmpty(), "the two library pads change: " + juce::String (n));
+    auto pads = doc->getSong().findTrack (drums).getInstrument().getExtra().getProperty ("pads", {});
+    const auto f1 = pads.getProperty ("1", {}).getProperty ("file", {}).toString();
+    const auto f2 = pads.getProperty ("2", {}).getProperty ("file", {}).toString();
+    expect (f1 == "song:Audio/Kick.wav" && f2 == f1, "both play one copy in Audio/: " + f1 + ", " + f2);
+    expect (pads.getProperty ("1", {}).getProperty ("source", {}).toString() == kick.getFullPathName(), "the library path is kept as its source");
+    expect (juce::exactlyEqual ((double) pads.getProperty ("1", {}).getProperty ("gainDb", 0.0), -6.0), "the pad's other settings stay");
+    expect (pads.getProperty ("3", {}).getProperty ("file", {}).toString() == "starter:kick-1-trap-punch.wav", "starter kit pads stay as they are");
+    expect (pads.getProperty ("4", {}).getProperty ("file", {}).toString().endsWith ("Gone.wav"), "a missing file is left named");
+    auto copy = folderFile.getChildFile ("Audio/Kick.wav");
+    expect (copy.existsAsFile() && juce::exactlyEqual (fileSampleRate (copy), 48000.0), "the copy is a WAV at the song's rate");
+    expect (folderFile.getChildFile ("Audio").findChildFiles (juce::File::findFiles, false, "*.wav").size() == 1, "copied once");
+    expect (collectPadSounds (*doc, folder, failed) == 0, "the next save changes nothing");
+    parent.deleteRecursively();
+}
+
 /** A song saved before imports were converted: a 44.1 kHz WAV in a 48 kHz song's pool, its pool
     length scaled to 48 kHz. The engine played it sample for sample, so a click 1 s into the file
     sounded at 0.919 s on the timeline while the waveform drew it at 1 s. */
@@ -298,6 +390,8 @@ void runImportTests (int& checks, int& failures)
     testWavOtherRateIsConverted();
     testDownsampleNoAliasing();
     testMp3();
+    testBackgroundImport();
+    testCollectPadSounds();
     testBadFiles();
     testSpeed();
     testOldSongPoolIsRepaired();

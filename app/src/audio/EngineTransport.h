@@ -49,6 +49,7 @@ public:
     bool getMetronome() const override { return engine.getMetronome(); }
 
     juce::String getStatusText() const override;
+    uint64_t takeLateBlocks() override;
 
     void setAutomationOverride (const juce::String& laneId, bool active, float value, int glideSamples) override
     {
@@ -118,6 +119,7 @@ private:
     std::vector<Held> held;   // preview notes waiting for their note-off
     juce::String rateTriedFor;   // "<device>@<rate>" we last tried to switch, so a refusal is said once
     mutable juce::String cachedStatus;
+    uint64_t lateSeen = 0;
     mutable juce::uint32 statusAt = 0;
 
     // MIDI keyboard: the MIDI thread reads these.

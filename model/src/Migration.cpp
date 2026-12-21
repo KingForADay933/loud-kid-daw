@@ -131,6 +131,9 @@ const std::vector<MigrationStep>& shippedMigrations()
         // 8 -> 9 (kit sounds on their own mixer channels): adds the optional row key "output"
         // only. Nothing to change.
         { 8, [] (juce::var&) { return juce::Result::ok(); } },
+        // 9 -> 10 (the piano roll's Mute tool): adds the optional note key "muted" only.
+        // Nothing to change.
+        { 9, [] (juce::var&) { return juce::Result::ok(); } },
     };
     return steps;
 }
