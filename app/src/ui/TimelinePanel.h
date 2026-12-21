@@ -20,7 +20,7 @@ private:
 };
 
 /** Bars and beats; loop range in the top half, markers in the bottom half; click moves the playhead. */
-class Ruler final : public juce::Component
+class Ruler final : public juce::Component, public juce::TooltipClient
 {
 public:
     explicit Ruler (TimelineState&);
@@ -29,6 +29,7 @@ public:
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
     void mouseMove (const juce::MouseEvent&) override;
+    juce::String getTooltip() override;
 
 private:
     TimelineState& state;
@@ -37,7 +38,7 @@ private:
 };
 
 /** Track headers: swatch, name, arm / mute / solo, height dividers, group folding, add track. */
-class TrackHeaders final : public juce::Component
+class TrackHeaders final : public juce::Component, public juce::TooltipClient
 {
 public:
     explicit TrackHeaders (TimelineState&);
@@ -48,6 +49,8 @@ public:
     void mouseUp (const juce::MouseEvent&) override;
     void mouseDoubleClick (const juce::MouseEvent&) override;
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
+    /** The tip for the button or part under the mouse (R, M, S, A, Mon, input, stars ...). */
+    juce::String getTooltip() override;
 
     void showAddTrackMenu();
     void addVst3InstrumentTrack (const PluginRef&);

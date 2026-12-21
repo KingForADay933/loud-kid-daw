@@ -4,6 +4,7 @@
 #include "MixerLogic.h"
 #include "Processor.h"
 #include "PluginPicker.h"
+#include "Tips.h"
 
 namespace campus
 {
@@ -44,12 +45,16 @@ TimelineToolbar::TimelineToolbar (TimelineState& s) : state (s)
         b->setSmallText (juce::String::charToString ((juce::juce_wchar) keyFor (t)));
         b->setWantsKeyboardFocus (false);
         help (*b, helpFor (t) + " Tap the letter to switch; hold it to borrow the tool.");
+        b->setTooltip (nameOf (t) + " tool (" + juce::String::charToString ((juce::juce_wchar) keyFor (t)) + "; hold the key to borrow it)");
         b->onClick = [this, t] { state.tools.setCurrent (t); state.changed(); };
         addAndMakeVisible (b);
     }
     help (snapSize, "Snap size. Auto follows zoom: bars when zoomed out, down to 1/16 when zoomed in.");
     help (pageButton, "Follow: Page. The view turns a page when the playhead reaches the edge.");
     help (smoothButton, "Follow: Smooth. The playhead stays in the middle and the song scrolls under it.");
+    snapSize.setTooltip ("Snap size: click to pick one. Auto follows the zoom");
+    pageButton.setTooltip ("Follow by page: the view jumps a page when the playhead reaches the edge");
+    smoothButton.setTooltip ("Follow smoothly: the playhead stays in the middle and the song scrolls");
     snapSize.setFilledWhenOn (false);
     snapSize.onClick = [this]
     {
@@ -226,6 +231,14 @@ int punchFlagAt (TimelineState& state, float x)
     return 0;
 }
 } // namespace
+
+juce::String Ruler::getTooltip()
+{
+    const auto pos = getMouseXYRelative();
+    if (punchFlagAt (state, (float) pos.x) != 0) return "Punch flag: drag it to change where punch recording starts or ends";
+    if (pos.y < getHeight() / 2) return "Loop range: drag to set it, drag its ends to change it. Click moves the playhead";
+    return "Click to move the playhead. Shift-drag sets punch markers; M adds a marker";
+}
 
 void Ruler::mouseMove (const juce::MouseEvent& e)
 {
@@ -699,6 +712,53 @@ void TrackHeaders::paint (juce::Graphics& g)
 juce::Rectangle<int> TrackHeaders::renderBarFor (const TimelineRow& r, int y) const
 {
     return { 8, y + r.mainHeight - 20, getWidth() - 16, 16 };
+}
+
+juce::String TrackHeaders::getTooltip()
+{
+    const auto pos = getMouseXYRelative();
+    if (addButtonArea().contains (pos)) return "Add a track: audio, vocal, instrument (Talent Show, 808 or VST3), bus or group";
+    for (auto& r : state.layoutRows())
+    {
+        const int y = r.y - state.verticalScroll;
+        if (pos.y < y || pos.y >= y + r.height) continue;
+        if (! r.isGroup && std::abs (pos.y - (y + r.mainHeight)) <= 3) return "Drag to resize this track (Ctrl+drag resizes them all)";
+        if (! r.isGroup && state.rendering.count (r.track.getId()) > 0 && renderBarFor (r, y).contains (pos))
+            return pos.x >= renderBarFor (r, y).getRight() - 54 ? "Cancel this render" : "Rendering in place";
+        if (auto* lane = r.takeLaneAt (pos.y + state.verticalScroll))
+        {
+            auto p = takePartsFor (*lane, lane->y - state.verticalScroll);
+            for (auto& star : p.stars)
+                if (star.contains (pos)) return "Rate this take (or press 1 to 5); click the same star again to clear it";
+            if (p.listen.contains (pos)) return "Listen: hear this take on its own instead of the comp";
+            if (p.swatch.contains (pos)) return "Take options: colour, rename, reveal the file and more (or right-click)";
+            if (p.name.contains (pos)) return "Double-click to rename this take";
+            return {};
+        }
+        if (auto* lane = r.autoLaneAt (pos.y + state.verticalScroll))
+        {
+            auto p = autoPartsFor (lane->y - state.verticalScroll);
+            if (p.remove.contains (pos)) return "Remove this automation lane";
+            if (p.mode.contains (pos)) return "Automation mode: Off, Read, Touch, Latch or Write";
+            if (p.name.contains (pos)) return "The control this lane moves: click to pick another";
+            return {};
+        }
+        auto b = buttonsFor (r, y);
+        if (b.automation.contains (pos)) return "Show or hide this track's automation lanes (a dot means it has some)";
+        if (b.arm.contains (pos)) return "Record arm: Ctrl+Space records into armed tracks";
+        if (b.mute.contains (pos)) return tips::withKeys ("Mute", Command::muteTrack);
+        if (b.solo.contains (pos)) return "Solo: hear only this track and others soloed";
+        if (b.fold.contains (pos)) return "Fold or unfold this group";
+        if (b.takesFold.contains (pos)) return "Show or hide this track's take lanes";
+        if (b.tune.contains (pos)) return tips::withKeys ("Tune the comp in the pitch editor", Command::showPitch);
+        if (b.filter.contains (pos)) return "Which take lanes to show (the comp is unchanged): click to cycle";
+        if (b.monitor.contains (pos)) return "Input monitoring: Auto, On or Off (Off when your interface's direct monitor is on)";
+        if (b.input.contains (pos)) return "The interface input this track records from: click to change it";
+        if (pos.y < y + 28) return "Click to select, double-click to rename, right-click for more";
+        if (r.track.getType() == TrackType::instrument && ! r.isGroup && pos.y < y + 42) return "Double-click to open the instrument";
+        return {};
+    }
+    return {};
 }
 
 void TrackHeaders::mouseMove (const juce::MouseEvent& e)

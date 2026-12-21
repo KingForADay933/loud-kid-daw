@@ -7,6 +7,7 @@ BottomPanel::BottomPanel()
 {
     maxButton.setWantsKeyboardFocus (false);
     maxButton.getProperties().set ("help", "Maximise gives this panel the whole window below the transport bar; Restore puts it back. F11");
+    maxButton.setTooltip ("Maximise this panel, or restore it (F11)");
     maxButton.onClick = [this] { setMaximised (! maximised); };
     addAndMakeVisible (maxButton);
     getProperties().set ("help", "Drag the top edge to make the panel taller or shorter. Double-click the tabs to maximise.");
@@ -14,7 +15,8 @@ BottomPanel::BottomPanel()
 
 void BottomPanel::addTab (const juce::String& name, juce::Component& content, const juce::String& help)
 {
-    tabs.push_back ({ name, &content, {} });
+    // The tab's tip is the help text's opening, "Step grid (F6)", before the colon.
+    tabs.push_back ({ name, &content, {}, help.containsChar (':') ? help.upToFirstOccurrenceOf (":", false, false) : name });
     content.getProperties().set ("help", help);
     addChildComponent (content);
     showTab (current);
@@ -118,5 +120,13 @@ void BottomPanel::mouseUp (const juce::MouseEvent&) { resizing = false; }
 void BottomPanel::mouseDoubleClick (const juce::MouseEvent& e)
 {
     if (e.y >= dragZone && e.y < tabHeight) setMaximised (! maximised);
+}
+juce::String BottomPanel::getTooltip()
+{
+    const auto pos = getMouseXYRelative();
+    if (! maximised && pos.y < dragZone) return "Drag to make the panel taller or shorter";
+    for (auto& t : tabs)
+        if (t.area.contains (pos)) return t.tip + ". Double-click to maximise";
+    return {};
 }
 } // namespace campus

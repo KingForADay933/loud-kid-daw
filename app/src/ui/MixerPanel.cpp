@@ -8,7 +8,9 @@
 #include "PluginKeyHook.h"
 #include "PluginPicker.h"
 #include "Vst3Insert.h"
+#include "Tips.h"
 #include <cmath>
+#include <map>
 
 namespace campus
 {
@@ -24,6 +26,30 @@ float gainToMeterPos (float gain)
     // Meters share the fader's scale so a strip reads straight across (0 dBFS at 0.8).
     const double db = juce::Decibels::gainToDecibels ((double) gain, -100.0);
     return (float) dbToFaderPos (db <= -100.0 ? -std::numeric_limits<double>::infinity() : juce::jmin (db, faderMaxDb));
+}
+
+/** Hover tips for Duck's and 808's knobs (by parameter id). Double-click resets any of them. */
+juce::String knobTip (const juce::String& id, bool isKnob = true)
+{
+    static const std::map<juce::String, juce::String> tips {
+        { "threshold", "Threshold: how loud the sidechain must get before this strip ducks" },
+        { "ratio",     "Ratio: how hard it ducks once past the threshold" },
+        { "attack",    "Attack: how fast it ducks when the sidechain hits" },
+        { "release",   "Release: how fast it comes back up after" },
+        { "depth",     "Depth: the most it will duck, however loud the sidechain" },
+        { "level",     "Level: the 808's volume" },
+        { "length",    "Length: how long a note rings, to silence" },
+        { "glide",     "Glide: how long a slide takes to reach the next note" },
+        { "punch",     "Punch: how far the pitch drops at each hit, in semitones" },
+        { "punchTime", "Punch time: how fast that drop settles" },
+        { "drive",     "Drive: distortion, for an 808 that cuts through on small speakers" },
+        { "tone",      "Tone: a low-pass filter; lower is rounder, higher is brighter" },
+        { "velocity",  "Velocity: how much harder hits play louder (0 % = all the same)" },
+        { "cut",       "Cut at note end: stop at the note's end instead of ringing out" },
+    };
+    auto it = tips.find (id);
+    if (it == tips.end()) return {};
+    return isKnob ? it->second + ". Double-click resets it." : it->second;
 }
 
 /** Gesture helper: one undo step per drag (fader, pan, send). */
@@ -53,6 +79,7 @@ public:
             s->setValue (duck->getParameter (par.id), juce::dontSendNotification);
             s->setDoubleClickReturnValue (true, par.def);
             const juce::String id (par.id);
+            s->setTooltip (knobTip (id));
             s->onDragStart = [this] { panel.doc().beginGesture ("Duck"); };
             s->onDragEnd = [this] { panel.doc().endGesture(); };
             s->onValueChange = [this, id, sl = s.get()]
@@ -140,6 +167,7 @@ public:
             if (i == Bass808::cut)
             {
                 cut.setButtonText (par.name);
+                cut.setTooltip (knobTip (id, false));
                 cut.setToggleState (bass->getParameter (id) >= 0.5, juce::dontSendNotification);
                 cut.onClick = [this, id] { SongEditor (panel.doc()).setInstrumentParam (trackId, id, cut.getToggleState() ? 1.0 : 0.0); };
                 addAndMakeVisible (cut);
@@ -155,6 +183,7 @@ public:
             s->setTextValueSuffix (juce::String (" ") + par.unit);
             s->setValue (bass->getParameter (id), juce::dontSendNotification);
             s->setDoubleClickReturnValue (true, par.def);
+            s->setTooltip (knobTip (id));
             s->onDragStart = [this] { panel.doc().beginGesture ("808"); };
             s->onDragEnd = [this] { panel.doc().endGesture(); };
             s->onValueChange = [this, id, sl = s.get()] { SongEditor (panel.doc()).setInstrumentParam (trackId, id, sl->getValue()); };
@@ -239,6 +268,8 @@ public:
         addAndMakeVisible (keys);
         addAndMakeVisible (*editor);
         editor->addComponentListener (this);
+        // Hover tips for Pin, Keys and Campus-made editors; an LKA editor brings its own window.
+        tipWindow = tips::windowFor (*this);
         fitToEditor();
     }
     ~PluginFrame() override { editor->removeComponentListener (this); }
@@ -275,6 +306,7 @@ public:
     bool resizableEditor = false;
     ChipButton pin { "Pin" }, keys { "Keys: Campus", Pal::tangerine() };
     std::unique_ptr<juce::Component> editor;
+    std::unique_ptr<juce::TooltipWindow> tipWindow;
 
 private:
     void fitToEditor() { setSize (juce::jmax (minWidth, editor->getWidth()), editor->getHeight() + headerHeight); }
@@ -981,6 +1013,14 @@ public:
             if (l.fader.expanded (6, 0).contains (e.getPosition())) tip = "Fader: double-click for 0 dB, Ctrl-drag for fine moves, right-click for automation";
             if (l.pan.contains (e.getPosition())) tip = "Pan: drag, double-click to centre, right-click for automation";
             if (modeChip (l).contains (e.getPosition())) tip = "Automation mode for this track's lanes: Read plays them; Touch, Latch and Write record your moves";
+            if (l.meter.contains (e.getPosition())) tip = "Level meter (red at the top = it clipped): click to clear the clip light";
+            if (! isSoloSafe (t))
+            {
+                auto [mr, sr] = muteSoloRects (l);
+                if (mr.contains (e.getPosition())) tip = "Mute this strip (right-click for automation)";
+                if (sr.contains (e.getPosition())) tip = "Solo: hear only this strip and the ones soloed with it";
+            }
+            if (l.output.contains (e.getPosition()) && ! isMaster()) tip = "Output: where this strip goes (the master or a bus). Click to change it";
         }
         setTooltip (tip);
         if (hot != panel.hoveredSend)
@@ -1056,6 +1096,8 @@ MixerPanel::MixerPanel (TimelineState& s, MixerAudio* a) : state (s), audio (a)
         selectStrip (addPlainBus (doc()));
         say ("Bus added. Route strips to it with their output box, or click its arrow after selecting a strip.");
     };
+    addFxButton.setTooltip ("Add an FX bus (reverb, delay): every strip gets a send knob for it");
+    addBusButton.setTooltip ("Add a bus: route strips to it with their output box to mix them together");
     for (auto* b : { &addFxButton, &addBusButton })
         addAndMakeVisible (*b);
 
@@ -1297,6 +1339,15 @@ void MixerPanel::mouseMove (const juce::MouseEvent& e)
         if (a.area.expanded (4).contains (e.getPosition()))
             overArrow = true;
     setMouseCursor (overArrow ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
+    juce::String tip;
+    for (auto& a : arrows())
+        if (a.area.expanded (4).contains (e.getPosition()))
+        {
+            const auto name = doc().getSong().findTrack (a.target).getName();
+            tip = a.sidechainOnly ? "Right-click: sidechain to " + name
+                                  : "Send to " + name + " at 0 dB. Ctrl+click routes the output there; right-click sidechains";
+        }
+    setTooltip (tip);
 }
 
 void MixerPanel::mouseExit (const juce::MouseEvent&) { setMouseCursor (juce::MouseCursor::NormalCursor); }

@@ -5,10 +5,11 @@
 // "Cut tail at clip end" switch. The slots use the mixer's insert menu and plug-in windows.
 #pragma once
 #include "MixerPanel.h"
+#include "Tips.h"
 
 namespace campus
 {
-class ClipFxStrip final : public juce::Component, private juce::Timer
+class ClipFxStrip final : public juce::Component, public juce::TooltipClient, private juce::Timer
 {
 public:
     /** ownerId: an audio clip on an Audio track, or a comp FX range. */
@@ -22,6 +23,7 @@ public:
     void paint (juce::Graphics&) override;
     void mouseDown (const juce::MouseEvent&) override;
     void mouseMove (const juce::MouseEvent&) override;
+    juce::String getTooltip() override;
 
     static constexpr int width = 260, rowHeight = 26;
 
@@ -36,5 +38,6 @@ private:
     const juce::String ownerId;
     juce::String lastState;
     int hoverSlot = -1;
+    juce::TooltipWindow tipWindow { this, tips::delayMs };   // the call-out is its own window
 };
 } // namespace campus

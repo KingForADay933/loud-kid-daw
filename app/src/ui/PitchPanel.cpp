@@ -351,6 +351,10 @@ public:
         setUp (drift, 0.0, 100.0, 1.0, " %", Param::drift);
         setUp (formant, -6.0, 6.0, 0.1, " st", Param::formant);
         setUp (transition, 0.0, 120.0, 1.0, " ms", Param::transition);
+        correct.setTooltip ("Correct: how far this note is pulled onto the pitch (100 % = right on it)");
+        drift.setTooltip ("Drift: flattens slow wandering inside the note but keeps vibrato (0 % keeps it as sung)");
+        formant.setTooltip ("Formant: moves the vowel colour without moving the pitch, in semitones");
+        transition.setTooltip ("Transition: how long the glide into this note takes");
     }
 
     void update()
@@ -436,6 +440,13 @@ PitchPanel::PitchPanel (TimelineState& s, PitchAnalyses& a) : state (s), analyse
     keepButton.setClickingTogglesState (true);
     keepButton.setToggleState (keepInKey, juce::dontSendNotification);
     keepButton.onClick = [this] { keepInKey = keepButton.getToggleState(); };
+    selectTool.setTooltip ("Select tool: click or drag notes to select and move them");
+    splitToolButton.setTooltip ("Split tool: click a note to split it in two (Alt-click with Select does it too; J joins)");
+    keyLabel.setTooltip ("The song key, set in the transport bar");
+    keepButton.setTooltip ("Keep in key: moved notes land on the song key's notes");
+    showButton.setTooltip ("Which to tune: the comp or one take");
+    correctSlider.setTooltip ("Correct for Tune selected: how far notes are pulled onto the pitch");
+    driftSlider.setTooltip ("Drift for Tune selected: flattens slow wandering, keeps vibrato");
     tuneButton.setTooltip ("Ctrl+T: the Correct and Drift amounts on the selected notes, or on every note");
     tuneButton.onClick = [this] { tuneSelected(); };
     resetButton.setTooltip ("Back to as sung: the selected notes, or the whole clip");
