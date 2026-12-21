@@ -1,12 +1,14 @@
 // LKA Campus: waveform overviews, built off the message thread (Spec 9, "Feel"). AGPLv3.
 //
 // The timeline never reads audio files while drawing. Each file is read once by a background
-// job into min/max peaks (one pair per 256 samples); drawing aggregates those for the zoom.
+// job into a pyramid of peaks and loudness per channel (wave::Peaks, from every 16 samples up);
+// drawing asks it for one column at a time.
 // The engine's background workers (Spec 3) can take this over later; the drawing code only
 // needs getPeaks().
 #pragma once
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <juce_events/juce_events.h>
+#include "WavePeaks.h"
 #include <map>
 #include <memory>
 #include <set>
@@ -16,13 +18,7 @@ namespace campus
 class WaveformCache : private juce::AsyncUpdater
 {
 public:
-    static constexpr int samplesPerBin = 256;
-
-    struct Peaks
-    {
-        double fileSampleRate = 48000.0;
-        std::vector<float> mins, maxs; // mono mix of all channels
-    };
+    using Peaks = wave::Peaks;
 
     WaveformCache();
     ~WaveformCache() override;

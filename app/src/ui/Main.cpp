@@ -20,6 +20,8 @@
 //                                  30 the mixer with those channels
 //                                  31 sound browser: a sound picked from search, highlighted in its folder
 //                                  32 sound browser: Type: Kick on, the tree shows what it hides
+//                                  33 detailed waveforms on tall tracks (stereo pad left over right),
+//                                  34 detailed waveforms zoomed all the way in on the vocal
 //                                  opens the demo, saves a picture of the window, then quits
 //   Campus --no-audio              runs without the audio engine (silent; the playhead still moves)
 //   Campus --bounce out.wav [--seconds N] [--pattern] [song.campus]
@@ -871,6 +873,41 @@ private:
                 main.getMixer().setDemoMeters (true);
                 main.setMixerOpen (true, true);
                 main.getMixer().selectStrip (kickBus);
+            }
+        }
+        else if (scene == 33 || scene == 34)
+        {
+            // Detailed waveforms. 33: tall tracks, a stereo pad (left over right), the guitar
+            // and the vocal showing peaks and loudness. 34: zoomed all the way in on the vocal.
+            auto& doc = s.getDocument();
+            SongEditor ed (doc);
+            main.getBottomPanel().setPanelHeight (0);   // as small as it goes: room for the lanes
+            main.resized();
+            juce::String padAudio;
+            const auto pad = kit::folder().getChildFile ("keys-3-trap-pad.wav");
+            if (pad.existsAsFile() && main.getSession().importAudio (pad, padAudio).wasOk())
+            {
+                const auto t = ed.addTrack (TrackType::audio, "Pad (stereo)");
+                const auto lane = doc.getSong().findTrack (t).getLanes().front().getId();
+                for (int i = 0; i < 3; ++i) ed.addAudioClip (lane, padAudio, map.ticksToSamples (bar * 2 * i), LockMode::time);
+            }
+            for (auto& r : s.layoutRows())
+            {
+                const auto name = r.track.getName();
+                const bool tall = name == "Pad (stereo)" || name == "Guitar loop" || name == "Vocal 1";
+                s.foldedTakes.insert (r.track.getId());
+                s.trackHeights[r.track.getId()] = scene == 34 ? (name == "Vocal 1" ? 300 : 34) : (tall ? 130 : 34);
+            }
+            if (scene == 34)
+            {
+                // About 1/8 note across the window: one column is a few dozen samples.
+                s.view.setPixelsPerTick (TimelineView::maxPixelsPerTick);
+                s.view.setScrollTick ((double) (bar * 4 + ticksPerQuarter));
+                s.setPlayheadTick (bar * 4 + ticksPerQuarter + ticksPerQuarter / 2);
+            }
+            else
+            {
+                s.view.showBars (8, bar, 0);
             }
         }
         else if (scene == 23 || scene == 24)

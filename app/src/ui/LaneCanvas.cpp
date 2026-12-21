@@ -382,7 +382,7 @@ void LaneCanvas::drawClip (juce::Graphics& g, const Clip& c, const TimelineRow& 
     const auto ink = c.isMuted() ? Pal::muted() : Pal::ink();
     auto body = r.withTrimmedTop (take != nullptr ? nameBarHeight : 16.0f);
     if (c.getKind() == ClipKind::pattern) drawPatternMiniature (g, c, row.track, body.reduced (0, 2), start, end);
-    else if (! missing) drawWaveform (g, c, body, start, end, ink.withAlpha (0.55f));
+    else if (! missing) drawWaveform (g, c, body, start, end, ink);
     else
     {
         g.setColour (Pal::ink().withAlpha (0.3f));
@@ -467,51 +467,6 @@ void LaneCanvas::drawPatternMiniature (juce::Graphics& g, const Clip& c, const T
             const float nw = juce::jmax (2.0f, (float) ((double) n.getLengthTicks() * ppt) - 1.0f);
             g.fillRect (x, r.getY() + (float) ri * rowH, nw, juce::jmax (1.5f, rowH - 1.0f));
         }
-    }
-}
-
-void LaneCanvas::drawWaveform (juce::Graphics& g, const Clip& c, juce::Rectangle<float> r, juce::int64 start, juce::int64 end,
-                               juce::Colour colour)
-{
-    if (! resolveAudio) return;
-    auto song = state.getDocument().getSong();
-    auto audio = song.findAudioFile (c.getSource());
-    auto peaks = waveforms.getPeaks (resolveAudio (audio));
-    if (peaks == nullptr || peaks->maxs.empty()) return;
-    const auto map = state.map();
-    const double songRate = (double) song.getSampleRate();
-    const double fileToSong = peaks->fileSampleRate / juce::jmax (1.0, songRate);
-    const auto startSamples = map.ticksToSamples (start);
-    // While trimming the left edge, the audio under the clip stays where it is on the timeline.
-    const auto spanStart = spanOf (c, map).start;
-    const bool trimmingLeft = drag == Drag::trimStart && previews.count (c.getId()) > 0;
-    const auto offset = c.getOffset() + (trimmingLeft ? map.ticksToSamples (start) - map.ticksToSamples (spanStart) : 0);
-    const float mid = r.getCentreY(), half = r.getHeight() * 0.48f;
-    const int x0 = juce::jmax (0, (int) r.getX()), x1 = juce::jmin (getWidth(), (int) r.getRight());
-    // Spec 17: drawn with the clip's gain and gain line applied, so a levelled vocal looks level.
-    const auto line = gain::fromVar (c.getGainLine());
-    const double clipDb = c.getGainDb();
-    g.setColour (colour);
-    for (int x = x0; x < x1; ++x)
-    {
-        const auto tA = state.view.xToTick ((double) x), tB = state.view.xToTick ((double) x + 1.0);
-        const auto sA = (double) (map.ticksToSamples ((juce::int64) tA) - startSamples + offset) * fileToSong;
-        const auto sB = (double) (map.ticksToSamples ((juce::int64) tB) - startSamples + offset) * fileToSong;
-        auto b0 = (int) (sA / WaveformCache::samplesPerBin), b1 = (int) (sB / WaveformCache::samplesPerBin);
-        b0 = juce::jlimit (0, (int) peaks->maxs.size() - 1, b0);
-        b1 = juce::jlimit (b0, (int) peaks->maxs.size() - 1, juce::jmax (b0, b1));
-        float lo = 0, hi = 0;
-        for (int b = b0; b <= b1; ++b)
-        {
-            lo = juce::jmin (lo, peaks->mins[(size_t) b]);
-            hi = juce::jmax (hi, peaks->maxs[(size_t) b]);
-        }
-        const double db = clipDb + gain::valueAt (line, (double) (map.ticksToSamples ((juce::int64) tA) - startSamples + offset));
-        const float k = db <= gain::minDb ? 0.0f : (float) std::pow (10.0, db / 20.0);
-        lo = juce::jmax (-1.0f, lo * k);
-        hi = juce::jmin (1.0f, hi * k);
-        if ((double) x >= state.view.tickToX ((double) end)) break;
-        g.fillRect ((float) x, mid - hi * half, 1.0f, juce::jmax (1.0f, (hi - lo) * half));
     }
 }
 
