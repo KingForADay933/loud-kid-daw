@@ -548,6 +548,7 @@ void runRenderTests (int& checks, int& failures); // RenderTests.cpp (Spec 21)
 void runInstrumentTests (int& checks, int& failures); // InstrumentTests.cpp (808, rolls)
 void runTrackOrderTests (int& checks, int& failures); // TrackOrderTests.cpp (dragging headers)
 void runWaveTests (int& checks, int& failures); // WaveTests.cpp (detailed waveforms)
+void runEdgePanelTests (int& checks, int& failures); // EdgePanelTests.cpp (auto-hide browser)
 
 int main()
 {
@@ -571,6 +572,7 @@ int main()
     runRenderTests (checks, failures);
     runInstrumentTests (checks, failures);
     runWaveTests (checks, failures);
+    runEdgePanelTests (checks, failures);
     runTrackOrderTests (checks, failures);
     std::printf ("\n%d checks, %d failed\n", checks, failures);
     return failures == 0 ? 0 : 1;

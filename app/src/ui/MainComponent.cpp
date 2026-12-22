@@ -39,6 +39,7 @@ MainComponent::MainComponent (std::unique_ptr<Transport> t)
     addAndMakeVisible (browser);
     addAndMakeVisible (timeline);
     addAndMakeVisible (bottom);
+    addChildComponent (edgeStrip);
 
     // The step grid and piano roll, docked under the timeline (Specs 6, 13).
     bottom.addTab ("Step grid", grid, "Step grid (F6): left-click steps on, right-click off, drag to paint, scroll for velocity. Ctrl+D clones, Ctrl+Shift+D doubles.");
@@ -148,6 +149,10 @@ MainComponent::MainComponent (std::unique_ptr<Transport> t)
                 }
     };
     browser.onImportAudio = [this] { importWithChooser(); };
+    browser.onToggleAutoHide = [this] { perform (Command::toggleBrowserAutoHide); };
+    edgeStrip.onPress = [this] { showBrowser (false); };
+    edgeStrip.setTooltip (tips::withKeys ("Sound browser", Command::toggleBrowser));
+    edgeStrip.getProperties().set ("help", "Sound browser: rest the mouse here to open it. F8 opens it too, Shift+F8 or its pin keeps it open.");
     openLibrary();
     topBar.onAddVocalBooth = [this] { showBoothPanel(); };
     topBar.onCommand = [this] (Command c) { perform (c); };
@@ -316,6 +321,7 @@ void MainComponent::openLibrary()
     libraryScanner->onProgress = [this] { libraryRefresher.triggerAsyncUpdate(); };
     libraryScanner->rescanAll();
     browser.setLibrary (&libraryIndex, libraryScanner.get());
+    setBrowserAutoHide (libraryIndex.pref ("browser.autoHide") == "1");
     browser.selectedRowNote = [this] { return grid.selectedRowNote(); };
     patternUi.library = &libraryIndex;
     patternUi.padFileFor = [this] (const juce::File& f, juce::String& error) { return padFileFor (f, error); };
@@ -398,11 +404,9 @@ void MainComponent::resized()
     auto r = getLocalBounds();
     if (state.helpStripOn) r.removeFromBottom (helpHeight);
     topBar.setBounds (r.removeFromTop (topHeight));
-    browser.setVisible (browserOpen);
     // Maximise gives the bottom panel the whole window below the transport bar (Specs 6, 13).
     const bool maxed = bottom.isMaximised();
-    browser.setVisible (browserOpen && ! maxed);
-    if (browserOpen && ! maxed) browser.setBounds (r.removeFromLeft (browserWidth));
+    layoutBrowser (r);
     timeline.setVisible (! maxed);
     if (maxed) { bottom.setBounds (r); return; }
     const int h = juce::jlimit (BottomPanel::minHeight, juce::jmax (BottomPanel::minHeight, r.getHeight() - 160), bottom.getPanelHeight());
@@ -411,6 +415,95 @@ void MainComponent::resized()
     if (booth.isVisible())
         booth.setBounds (juce::Rectangle<int> (VocalBoothPanel::panelWidth, VocalBoothPanel::panelHeight)
                              .withCentre (getLocalBounds().getCentre()).withY (topHeight + 40));
+}
+
+void MainComponent::layoutBrowser (juce::Rectangle<int>& r)
+{
+    edgeStrip.setVisible (browserAutoHide);
+    if (! browserAutoHide)
+    {
+        // Docked: a column of its own, except under a maximised bottom panel.
+        const bool show = browserOpen && ! bottom.isMaximised();
+        browser.setVisible (show);
+        if (show) browser.setBounds (r.removeFromLeft (browserWidth));
+        return;
+    }
+    // Auto-hide: only the strip takes room; the open browser lies over what is beside it, also
+    // over a maximised step grid, so sounds can be dragged onto its rows.
+    browser.setBounds (r.withWidth (browserWidth).withX (browserOpen ? r.getX() : r.getX() - browserWidth));
+    edgeStrip.setBounds (r.removeFromLeft (edgeWidth));
+    // A sound being dragged comes from the browser, so it moves out of the window but stays
+    // visible until the drop.
+    browser.setVisible (browserOpen || isDragAndDropActive());
+    if (browserOpen)
+    {
+        browser.toFront (false);
+        if (booth.isVisible()) booth.toFront (false);
+    }
+}
+
+void MainComponent::setBrowserAutoHide (bool on)
+{
+    if (on != browserAutoHide)
+    {
+        browserAutoHide = on;
+        libraryIndex.setPref ("browser.autoHide", on ? "1" : "0");
+        browser.setAutoHide (on);
+        // Turned on from its own pin, the mouse is on it: it goes when the mouse does.
+        if (on && browser.isMouseOver (true)) browserEdge.show (false);
+        else browserEdge.hide();
+        browserOpen = on ? browserEdge.isOpen() : true;
+    }
+    resized();
+}
+
+void MainComponent::showBrowser (bool stay)
+{
+    if (browserAutoHide) browserEdge.show (stay);
+    if (! browserOpen) { browserOpen = true; resized(); }
+}
+
+void MainComponent::hideBrowser()
+{
+    browserEdge.hide();
+    if (browser.hasKeyboardFocus (true)) grabKeyboardFocus();   // shortcuts keep working
+    browserOpen = false;
+    resized();
+}
+
+void MainComponent::updateBrowserEdge()
+{
+    if (! browserAutoHide) return;
+    if (! browserOpen && browser.isVisible() && ! isDragAndDropActive()) resized();   // the drop is done
+    EdgePanel::Input in;
+    in.overEdge = edgeStrip.isMouseOver();
+    in.dragging = isDragAndDropActive();
+    // During a drag the mouse belongs to the browser wherever it is, so ask where it is.
+    in.overPanel = browserOpen && (in.dragging ? browser.getLocalBounds().contains (browser.getMouseXYRelative()) : browser.isMouseOver (true));
+    in.mouseDown = juce::ModifierKeys::currentModifiers.isAnyMouseButtonDown();
+    in.clicks = juce::Desktop::getInstance().getMouseButtonClickCounter();
+    in.menuOpen = juce::ModalComponentManager::getInstance()->getNumModalComponents() > 0;
+    in.typing = browser.isTyping();
+    in.nowMs = juce::Time::getMillisecondCounter();
+    if (! browserEdge.update (in)) return;
+    if (browserEdge.isOpen()) showBrowser (false);
+    else hideBrowser();
+}
+
+void MainComponent::EdgeStrip::paint (juce::Graphics& g)
+{
+    const bool over = isMouseOver();
+    g.fillAll (over ? Pal::raised() : Pal::surface());
+    g.setColour (Pal::outline());
+    g.fillRect (getWidth() - 1, 0, 1, getHeight());
+    // An arrow half way down says something opens here.
+    const auto c = getLocalBounds().toFloat().getCentre().translated (-0.5f, 0.0f);
+    juce::Path arrow;
+    arrow.startNewSubPath (c.x - 1.5f, c.y - 5.0f);
+    arrow.lineTo (c.x + 1.5f, c.y);
+    arrow.lineTo (c.x - 1.5f, c.y + 5.0f);
+    g.setColour (over ? Pal::yellow() : Pal::muted());
+    g.strokePath (arrow, juce::PathStrokeType (1.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 }
 
 void MainComponent::showBoothPanel()
@@ -940,6 +1033,7 @@ void MainComponent::timerCallback()
     pumpImport();
     updateMidiTarget();
     updateCapture();
+    updateBrowserEdge();
     midiTick();
     // Spec 18: writes automation passes and saves them when playback stops.
     state.getAutomation().tick();
@@ -1045,6 +1139,11 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
             markerEntry = true;
         }
         markerDigits.clear();
+        return true;
+    }
+    if (key == juce::KeyPress::escapeKey && browserAutoHide && browserOpen && browser.hasKeyboardFocus (true))
+    {
+        hideBrowser();
         return true;
     }
     if (markerEntry)
@@ -1380,7 +1479,12 @@ void MainComponent::perform (Command c)
                 zoomTo (s, e);
             }
             break;
-        case Command::toggleBrowser: browserOpen = ! browserOpen; resized(); break;
+        case Command::toggleBrowser: if (browserOpen) hideBrowser(); else showBrowser(); break;
+        case Command::toggleBrowserAutoHide:
+            setBrowserAutoHide (! browserAutoHide);
+            say (browserAutoHide ? "The browser now hides at the left edge: rest the mouse there, or press F8, to open it."
+                                 : "The browser stays open.");
+            break;
         case Command::toggleHelp: state.helpStripOn = ! state.helpStripOn; resized(); repaint(); break;
         case Command::toggleMixer: setMixerOpen (bottom.getCurrentTab() != mixerTab, bottom.isMaximised()); break;
         case Command::toggleSnap: state.snap.enabled = ! state.snap.enabled; break;
@@ -1424,7 +1528,7 @@ void MainComponent::perform (Command c)
         case Command::renderInPlace: renderSelection (false); break;
         case Command::consolidate: renderSelection (true); break;
         case Command::findSound:
-            if (! browserOpen) { browserOpen = true; resized(); }
+            showBrowser();
             browser.focusSearch();
             break;
         case Command::soundAlikeNext: grid.swapRowSound (1); break;
@@ -1740,6 +1844,7 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
             item (Command::stayWhereStopped, true, state.stayWhereStopped); m.addSeparator();
             item (Command::toggleSnap, true, state.snap.enabled);
             item (Command::toggleGainLine, true, state.showGainLine);
+            item (Command::toggleBrowserAutoHide, true, browserAutoHide);
             item (Command::toggleBrowser, true, browserOpen);
             item (Command::showStepGrid, true, bottom.getCurrentTab() == 0);
             item (Command::showPianoRoll, true, bottom.getCurrentTab() == 1);

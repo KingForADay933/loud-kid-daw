@@ -65,6 +65,7 @@ std::vector<KeyBinding> makeKeymap()
         { Command::zoomSong,         "Zoom to whole song",       "Shift+4, Alt+A",   "FL Studio / Pro Tools", { key ('4', shift), key ('$', shift), key ('A', alt) } },
         { Command::zoomSelection,    "Zoom to selection",        "Shift+5, Alt+F",   "FL Studio / Pro Tools", { key ('5', shift), key ('%', shift), key ('F', alt) } },
         { Command::toggleBrowser,    "Sound browser",            "F8",               "FL Studio", { key (K::F8Key) } },
+        { Command::toggleBrowserAutoHide, "Auto-hide sound browser", "Shift+F8",     "Campus", { key (K::F8Key, shift) } },
         { Command::toggleHelp,       "Help strip",               "F1",               "Campus", { key (K::F1Key) } },
         { Command::toggleMixer,      "Mixer",                    "F9",               "FL Studio", { key (K::F9Key) } },
         { Command::toggleSnap,       "Snap on / off",            "Ctrl+Shift+N",     "Campus", { key ('N', ctrl | shift) } },
