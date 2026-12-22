@@ -287,6 +287,13 @@ void testPluginWindows()
     ca.endPress();
     expect (! ca.swallowReopen ("ins2"), "a later click (menu > Open) opens it again");
 
+    // the window of a plug-in just put in a slot
+    expect (afterLoad (true, true, false, 40) == AfterLoad::wait, "a plug-in that is still loading: wait for it");
+    expect (afterLoad (true, true, true, 40) == AfterLoad::open, "loaded: its window opens");
+    expect (afterLoad (true, true, false, 0) == AfterLoad::open, "it never loaded: stop waiting and say so");
+    expect (afterLoad (true, false, false, 40) == AfterLoad::open, "not on this PC: say so at once");
+    expect (afterLoad (false, false, true, 40) == AfterLoad::forget, "undone or replaced meanwhile: no window");
+
     // Windows keys -> the JUCE key press the main window would have seen
     auto k = [] (int v, juce::ModifierKeys m, juce::juce_wchar c = 0) { return keyFromVirtualKey (v, m, c, false); };
     expect (k (vk::space, none) == K (K::spaceKey), "Space");
