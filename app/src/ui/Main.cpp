@@ -20,6 +20,7 @@
 //                                  30 the mixer with those channels
 //                                  31 sound browser: a sound picked from search, highlighted in its folder
 //                                  32 sound browser: Type: Kick on, the tree shows what it hides
+//                                  35 pre- and post-roll in the ruler around a selection
 //                                  33 detailed waveforms on tall tracks (stereo pad left over right),
 //                                  34 detailed waveforms zoomed all the way in on the vocal
 //                                  opens the demo, saves a picture of the window, then quits
@@ -925,19 +926,37 @@ private:
                 s.view.showBars (8, bar, 0);
             }
         }
-        else if (scene == 35 || scene == 36)
+        else if (scene == 40 || scene == 41)
         {
-            // Take lane sizes. 35: Hook Vox's top take made tall for editing, the others small.
-            // 36: every lane locked to Medium (the padlock on the track).
+            // Take lane sizes. 40: Hook Vox's top take made tall for editing, the others small.
+            // 41: every lane locked to Medium (the padlock on the track).
             main.getBottomPanel().setPanelHeight (0);
             for (auto& r : s.layoutRows())
             {
                 if (r.track.getName() != "Hook Vox") { s.trackSizes.setTrackHeight (r.track.getId(), 34); s.foldedTakes.insert (r.track.getId()); continue; }
                 s.selectedTracks = { r.track.getId() };
-                if (scene == 36) s.trackSizes.lockLanes (r.track.getId(), "medium");
+                if (scene == 41) s.trackSizes.lockLanes (r.track.getId(), "medium");
                 else if (! r.takeLanes.empty()) s.trackSizes.setLaneHeight (r.track.getId(), r.takeLanes.front().takeId, 160);
             }
             s.view.showRange (bar * 3 + ticksPerQuarter * 2, bar * 9);
+            main.resized();
+        }
+        else if (scene == 35)
+        {
+            // Pre- and post-roll in the ruler (Spec 4): Hook Vox armed, two bars selected,
+            // dashed lines out to where a press of record would start and stop playback.
+            main.getBottomPanel().setPanelHeight (BottomPanel::minHeight);
+            for (auto& r : s.layoutRows())
+                if (r.track.getName() == "Hook Vox")
+                {
+                    SongEditor (s.getDocument()).setArmed (r.track.getId(), true);
+                    s.selectedTracks = { r.track.getId() };
+                    s.range.trackIds = { r.track.getId() };
+                }
+            s.view.showRange (bar, bar * 9);
+            s.setPlayheadTick (bar * 4);
+            s.range.start = bar * 4;
+            s.range.end = bar * 6;
             main.resized();
         }
         else if (scene == 23 || scene == 24)

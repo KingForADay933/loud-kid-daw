@@ -14,6 +14,7 @@
 //   - "Stop returns to where playback started" (Spec 9) is done by the window, not the engine:
 //     the window calls setPositionSamples() after stop() when that setting is on.
 #pragma once
+#include "Roll.h"
 #include "SongDocument.h"
 #include <optional>
 #include <vector>
@@ -51,6 +52,12 @@ public:
     virtual void setLoopRecord (bool) {}
     /** Ctrl+Period: stops and keeps the pass as an unused take (Spec 8). */
     virtual void discardPass() {}
+    /** Plays a planned pass without recording audio (a MIDI pass): from its start, after its
+        count-in, straight through a loop that would cut it. */
+    virtual void playRoll (const RollPlan& planSamples) { setPositionSamples (planSamples.start); play(); }
+    /** Which part of the roll around an audio recording is playing now (none while punched in). */
+    enum class RollPhase { none, countIn, preRoll, postRoll };
+    virtual RollPhase getRollPhase() const { return RollPhase::none; }
     /** True while a QuickPunch is punched in (Spec 8, R2). */
     virtual bool isPunchedIn() const { return false; }
 

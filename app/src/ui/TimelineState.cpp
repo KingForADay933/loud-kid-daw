@@ -245,9 +245,49 @@ void TimelineState::togglePlay()
     {
         playStartedAt = transport.getPositionSamples();
         followPaused = false;
+        activeRoll.reset();
         transport.play();
     }
     changed();
+}
+
+void TimelineState::beginRoll (const RollPlan& plan)
+{
+    activeRoll = plan;
+    rollPlayed = false;
+    rollAskedAt = juce::Time::getMillisecondCounter();
+}
+
+bool TimelineState::rollEnded()
+{
+    if (! activeRoll) return false;
+    if (transport.isPlaying()) { rollPlayed = true; return false; }
+    if (! rollPlayed && juce::Time::getMillisecondCounter() - rollAskedAt < 2000) return false;
+    activeRoll.reset();
+    return true;
+}
+
+std::optional<RollPlan> TimelineState::shownRoll() const
+{
+    if (transport.isPlaying()) return activeRoll;
+    const auto song = doc->getSong();
+    if (! roll.enabled || song.getPlayMode() != PlayMode::song || ! vocal::anyArmed (song)) return std::nullopt;
+    const auto m = map();
+    auto r = vocal::recordRange (song, { range.start, range.end });
+    if (const auto loop = doc->getTree().getChildWithName (NodeType::Loop); ! r && loopRecord && loop.isValid() && (bool) loop[P::enabled])
+        return vocal::rollPlan (std::nullopt, (juce::int64) loop[P::start], roll, m.ticksPerBar());
+    return vocal::rollPlan (r, playheadTick(), roll, m.ticksPerBar());
+}
+
+Transport::RollPhase TimelineState::rollPhase() const
+{
+    using Phase = Transport::RollPhase;
+    if (const auto p = transport.getRollPhase(); p != Phase::none) return p;
+    if (! midiRecording || ! activeRoll || ! transport.isPlaying()) return Phase::none;
+    if (transport.isCountingIn()) return Phase::countIn;
+    const auto now = playheadTick();
+    if (now < activeRoll->in) return Phase::preRoll;
+    return activeRoll->out >= 0 && now >= activeRoll->out ? Phase::postRoll : Phase::none;
 }
 
 void TimelineState::setPlayheadTick (juce::int64 tick)
