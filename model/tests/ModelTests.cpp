@@ -1614,6 +1614,90 @@ static void testKitChannels()
     expect ((int) doc2->getSong().getTracks().size() == n2 && cleared, "one Ctrl+Z undoes the whole split");
 }
 
+static void testMoveTracks()
+{
+    section ("Reordering tracks (playlist headers, mixer strips)");
+    auto doc = createNewSong();
+    SongEditor ed (*doc);
+    auto s = doc->getSong();
+    const auto a = ed.addTrack (TrackType::audio, "A"), b = ed.addTrack (TrackType::audio, "B"),
+               c = ed.addTrack (TrackType::audio, "C"), d = ed.addTrack (TrackType::audio, "D"),
+               bus = ed.addTrack (TrackType::bus, "Bus");
+    // The names of the tracks, without the mix bus and master (which must stay last).
+    auto names = [&]
+    {
+        juce::StringArray n;
+        for (auto& t : s.getTracks())
+            if (t.getType() != TrackType::master && t.getBusKind() != BusKind::mix) n.add (t.getName());
+        return n.joinIntoString (" ");
+    };
+    auto pinnedLast = [&]
+    {
+        auto t = s.getTracks();
+        const auto n = t.size();
+        return n >= 2 && (t[n - 1].getType() == TrackType::master || t[n - 1].getBusKind() == BusKind::mix)
+                      && (t[n - 2].getType() == TrackType::master || t[n - 2].getBusKind() == BusKind::mix);
+    };
+    const auto start = names();
+    expect (start.endsWith ("A B C D Bus") && pinnedLast(), "new tracks go before the mix bus: " + start);
+    const auto before = start.upToLastOccurrenceOf ("A B C D Bus", false, false);
+    auto is = [&] (const juce::String& want) { return names() == before + want && pinnedLast(); };
+
+    expect (ed.moveTracks ({ d }, b, false) && is ("A D B C Bus"), "up: " + names());
+    doc->undoLast();
+    expect (is ("A B C D Bus"), "one Ctrl+Z puts it back");
+    doc->redoLast();
+    expect (is ("A D B C Bus"), "redo");
+    expect (ed.moveTracks ({ d }, c, true) && is ("A B C D Bus"), "down");
+    expect (! ed.moveTracks ({ b }, b, false) && ! ed.moveTracks ({ b }, a, true) && ! ed.moveTracks ({ b }, c, false), "dropped where it was: no change");
+    expect (ed.moveTracks ({ d, a }, c, false) && is ("B A D C Bus"), "several move together, in song order: " + names());
+    expect (ed.moveTracks ({ a, d }, b, false) && is ("A D B C Bus"), "and back up");
+    expect (ed.moveTracks ({ a, b }, b, false) && is ("D A B C Bus"), "dropped on one of themselves they gather there: " + names());
+    expect (ed.moveTracks ({ d }, c, true) && is ("A B C D Bus"), "back: " + names());
+
+    const auto mix = s.getMixBus().getId(), master = s.getMaster().getId();
+    expect (! ed.moveTracks ({ mix }, a, false) && ! ed.moveTracks ({ master }, a, false), "the mix bus and master stay put");
+    expect (ed.moveTracks ({ a }, master, true) && is ("B C D Bus A"), "nothing goes past the mix bus: " + names());
+    expect (ed.moveTracks ({ a }, b, false) && is ("A B C D Bus"), "back to the top");
+
+    // Groups.
+    const auto group = ed.groupTracks ({ b, c }, "G");
+    expect (is ("A G B C D Bus"), "grouped");
+    expect (ed.moveTracks ({ group }, d, true) && is ("A D G B C Bus"), "a group takes its tracks along: " + names());
+    expect (ed.moveTracks ({ a }, group, true) && is ("D G B C A Bus"), "after a group = after its tracks: " + names());
+    ed.setOutput (group, bus);
+    expect (ed.moveTracks ({ a }, c, false, group) && is ("D G B A C Bus"), "into the group: " + names());
+    expect (s.findTrack (a).getGroupId() == group && s.findTrack (a).getOutput() == group, "it joins and feeds the group");
+    expect (ed.moveTracks ({ a }, d, false, juce::String()) && is ("A D G B C Bus"), "out of the group");
+    expect (s.findTrack (a).getGroupId().isEmpty() && s.findTrack (a).getOutput() == bus, "it leaves the group and feeds what the group fed");
+    doc->undoLast();
+    expect (is ("D G B A C Bus") && s.findTrack (a).getGroupId() == group && s.findTrack (a).getOutput() == group, "one Ctrl+Z: place, group and output");
+    ed.setOutput (b, mix);
+    ed.moveTracks ({ b }, d, false, juce::String());
+    expect (s.findTrack (b).getOutput() == mix && s.findTrack (b).getGroupId().isEmpty(), "leaving keeps an output of its own");
+    ed.moveTracks ({ c }, d, false);
+    expect (s.findTrack (c).getGroupId() == group, "order only (the mixer): the group stays");
+    const auto other = ed.groupTracks ({ d }, "H");
+    ed.moveTracks ({ other }, a, false, group);
+    expect (s.findTrack (other).getGroupId().isEmpty() && s.findTrack (d).getGroupId() == other, "groups never go inside groups");
+
+    // A split kit's channels follow the kit while they sit beside it.
+    auto doc2 = createNewSong();
+    SongEditor ed2 (*doc2);
+    auto s2 = doc2->getSong();
+    juce::String kit;
+    for (auto& t : s2.getTracks()) if (kit.isEmpty() && t.getType() == TrackType::instrument) kit = t.getId();
+    const int made = ed2.splitKitToChannels (kit);
+    const auto last = ed2.addTrack (TrackType::audio, "Last");
+    expect (made > 0 && ed2.moveTracks ({ kit }, last, true), "kit moved");
+    auto tracks = s2.getTracks();
+    size_t at = 0;
+    while (at < tracks.size() && tracks[at].getId() != kit) ++at;
+    bool follow = at > 0 && tracks[at - 1].getId() == last;
+    for (int i = 0; i < made; ++i) follow = follow && s2.findTrack (kit).getRows()[(size_t) i].getOutput() == tracks[at + 1 + (size_t) i].getId();
+    expect (follow, "its channels came along, in order");
+}
+
 static void testPatternEditing()
 {
     section ("Grid and piano roll commands (Specs 6, 13)");
@@ -1716,6 +1800,7 @@ int main (int argc, char** argv)
     testTimeAndClips();
     testMixerAndTracks();
     testKitChannels();
+    testMoveTracks();
     testSongFolder();
 
     std::printf ("\n%d checks, %d failed\n", checks, failures);

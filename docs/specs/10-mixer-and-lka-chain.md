@@ -62,6 +62,7 @@ Routing is shown, not hidden in menus: selecting a strip draws its cables (owner
 | Small arrow on another strip | The selected strip may send there. Strips that would make a loop show no arrow |
 
 - **Click an arrow** to add a send to that strip at 0 dB. **Ctrl-click** it to make that strip the output instead. **Right-click** it for "Sidechain to this".
+- **Dragging a strip's name sideways** reorders the strips, and the playlist's tracks with them (one shared order). It never changes routing or groups. The mix bus and master stay pinned.
 - **Hovering a send knob** lights its cable, in the mixer or in a track header.
 - With the mixer closed, the selected track's cables show as thin lines beside the track headers.
 

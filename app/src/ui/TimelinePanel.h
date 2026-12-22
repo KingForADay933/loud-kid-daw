@@ -1,6 +1,7 @@
 // LKA Campus timeline panel: tool bar, ruler, track headers, lanes and overview strip (Spec 9). AGPLv3.
 #pragma once
 #include "LaneCanvas.h"
+#include "TrackOrder.h"
 
 namespace campus
 {
@@ -37,7 +38,8 @@ private:
     juce::int64 anchor = 0;
 };
 
-/** Track headers: swatch, name, arm / mute / solo, height dividers, group folding, add track. */
+/** Track headers: swatch, name, arm / mute / solo, height dividers, group folding, add track.
+    Dragging a header reorders tracks (the mixer shows the same order). */
 class TrackHeaders final : public juce::Component, public juce::TooltipClient
 {
 public:
@@ -88,6 +90,15 @@ private:
     juce::String resizing;
     int resizeStartHeight = 0, resizeStartY = 0;
     bool resizeAll = false;
+
+    // Dragging a header to reorder: armed by a press on it, live after a few pixels.
+    juce::StringArray moving;
+    bool moveStarted = false;
+    juce::String collapseTo;      // pressed one of several selected tracks: a plain click selects it alone
+    order::Drop drop;
+    static constexpr int moveThreshold = 5;
+    order::Drop dropAt (int mouseY) const;
+    void dragHeaders (const juce::MouseEvent&);
     std::unique_ptr<juce::TextEditor> nameEditor;
 };
 

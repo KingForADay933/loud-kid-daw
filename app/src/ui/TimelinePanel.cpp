@@ -332,7 +332,7 @@ void Ruler::mouseUp (const juce::MouseEvent&)
 
 TrackHeaders::TrackHeaders (TimelineState& s) : state (s)
 {
-    help (*this, "Track: click to select (Ctrl or Shift adds). Double-click the name to rename. Drag the line under a track to resize it; Ctrl+drag resizes every track.");
+    help (*this, "Track: click to select (Ctrl or Shift adds). Double-click the name to rename. Drag it up or down to reorder. Drag the line under a track to resize it; Ctrl+drag resizes every track.");
 }
 
 TrackHeaders::Buttons TrackHeaders::buttonsFor (const TimelineRow& r, int y) const
@@ -696,6 +696,25 @@ void TrackHeaders::paint (juce::Graphics& g)
         g.drawText ("Cancel", area.withTrimmedLeft (area.getWidth() - 54), juce::Justification::centred);
     }
 
+    // Reordering: the moving headers dim and a line shows where they land (indented = in a group).
+    if (moveStarted)
+    {
+        for (auto& r : state.layoutRows())
+            if (moving.contains (r.track.getId()) || moving.contains (r.track.getGroupId()))
+            {
+                g.setColour (Pal::surface().withAlpha (0.6f));
+                g.fillRect (0, r.y - state.verticalScroll, getWidth(), r.height);
+            }
+        if (drop.valid)
+        {
+            const int x = drop.group.isNotEmpty() ? 20 : 0;
+            const int ly = juce::jlimit (1, juce::jmax (1, getHeight() - 2), drop.lineY - state.verticalScroll);
+            g.setColour (Pal::yellow());
+            g.fillRect (x, ly - 1, getWidth() - x, 3);
+            g.fillEllipse ((float) x, (float) ly - 3.5f, 8.0f, 8.0f);
+        }
+    }
+
     auto add = addButtonArea();
     g.setColour (Pal::raised());
     g.fillRoundedRectangle (add.toFloat(), 7.0f);
@@ -754,7 +773,8 @@ juce::String TrackHeaders::getTooltip()
         if (b.filter.contains (pos)) return "Which take lanes to show (the comp is unchanged): click to cycle";
         if (b.monitor.contains (pos)) return "Input monitoring: Auto, On or Off (Off when your interface's direct monitor is on)";
         if (b.input.contains (pos)) return "The interface input this track records from: click to change it";
-        if (pos.y < y + 28) return "Click to select, double-click to rename, right-click for more";
+        if (pos.y < y + 28) return r.isBusRow ? (r.track.getType() == TrackType::master || r.track.getBusKind() == BusKind::mix ? juce::String() : juce::String ("Drag up or down to reorder the buses"))
+                                               : juce::String ("Click to select, drag up or down to reorder, double-click to rename, right-click for more");
         if (r.track.getType() == TrackType::instrument && ! r.isGroup && pos.y < y + 42) return "Double-click to open the instrument";
         return {};
     }
@@ -777,6 +797,9 @@ void TrackHeaders::mouseMove (const juce::MouseEvent& e)
 
 void TrackHeaders::mouseDown (const juce::MouseEvent& e)
 {
+    moving.clear();
+    moveStarted = false;
+    collapseTo.clear();
     if (addButtonArea().contains (e.getPosition())) { showAddTrackMenu(); return; }
     SongEditor editor (state.getDocument());
     for (auto& r : state.layoutRows())
@@ -810,6 +833,7 @@ void TrackHeaders::mouseDown (const juce::MouseEvent& e)
         {
             if (b.mute.contains (e.getPosition())) editor.setMute (id, ! r.track.isMuted());
             else if (b.solo.contains (e.getPosition())) editor.setSolo (id, ! r.track.isSoloed());
+            else if (! e.mods.isPopupMenu() && e.y < y + r.mainHeight) moving = { id };
             return;
         }
         if (b.takesFold.contains (e.getPosition()))
@@ -937,10 +961,15 @@ void TrackHeaders::mouseDown (const juce::MouseEvent& e)
             if (state.selectedTracks.contains (id)) state.selectedTracks.removeString (id);
             else state.selectedTracks.add (id);
         }
+        else if (state.selectedTracks.size() > 1 && state.selectedTracks.contains (id))
+        {
+            collapseTo = id;   // may be the start of dragging them all; a plain click selects this one
+        }
         else
         {
             state.selectedTracks = { id };
         }
+        if (e.y < y + r.mainHeight && state.selectedTracks.contains (id)) moving = state.selectedTracks;
         state.changed();
         return;
     }
@@ -950,7 +979,7 @@ void TrackHeaders::mouseDown (const juce::MouseEvent& e)
 
 void TrackHeaders::mouseDrag (const juce::MouseEvent& e)
 {
-    if (resizing.isEmpty()) return;
+    if (resizing.isEmpty()) { dragHeaders (e); return; }
     const int h = juce::jlimit (TimelineState::minTrackHeight, TimelineState::maxTrackHeight, resizeStartHeight + e.y - resizeStartY);
     if (resizeAll)
         for (auto& r : state.layoutRows())
@@ -962,7 +991,60 @@ void TrackHeaders::mouseDrag (const juce::MouseEvent& e)
     state.changed();
 }
 
-void TrackHeaders::mouseUp (const juce::MouseEvent&) { resizing.clear(); }
+order::Drop TrackHeaders::dropAt (int mouseY) const
+{
+    std::vector<order::Row> rows;
+    for (auto& r : state.layoutRows())
+        rows.push_back ({ r.track.getId(), r.depth > 0 ? r.track.getGroupId() : juce::String(), r.isGroup, r.isBusRow,
+                          r.track.getType() == TrackType::master || r.track.getBusKind() == BusKind::mix, r.y, r.height });
+    return order::planDrop (rows, moving, mouseY + state.verticalScroll);
+}
+
+void TrackHeaders::dragHeaders (const juce::MouseEvent& e)
+{
+    if (moving.isEmpty()) return;
+    if (! moveStarted)
+    {
+        if (std::abs (e.getDistanceFromDragStartY()) < moveThreshold) return;
+        moveStarted = true;
+        setMouseCursor (juce::MouseCursor::DraggingHandCursor);
+    }
+    beginDragAutoRepeat (40);   // keeps scrolling while the mouse is held at the edge
+    const int edge = 24, over = e.y < edge ? e.y - edge : e.y > getHeight() - edge ? e.y - (getHeight() - edge) : 0;
+    if (over != 0)
+    {
+        const int last = juce::jmax (0, state.contentHeight() + addRowHeight + 20 - getHeight());
+        state.verticalScroll = juce::jlimit (0, last, state.verticalScroll + juce::jlimit (-24, 24, over));
+        state.changed();
+    }
+    drop = dropAt (e.y);
+    repaint();
+}
+
+void TrackHeaders::mouseUp (const juce::MouseEvent& e)
+{
+    resizing.clear();
+    const auto ids = moving;
+    const auto alone = collapseTo;
+    const bool dragged = moveStarted;
+    moving.clear();
+    collapseTo.clear();
+    moveStarted = false;
+    if (dragged)
+    {
+        setMouseCursor (juce::MouseCursor::NormalCursor);
+        moving = ids;
+        const auto d = dropAt (e.y);   // the rows as they are now
+        moving.clear();
+        if (d.valid) SongEditor (state.getDocument()).moveTracks (ids, d.targetId, d.after, d.group);
+        state.changed();
+    }
+    else if (alone.isNotEmpty())
+    {
+        state.selectedTracks = { alone };
+        state.changed();
+    }
+}
 
 void TrackHeaders::mouseDoubleClick (const juce::MouseEvent& e)
 {
