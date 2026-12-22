@@ -72,9 +72,43 @@ ClipZone zoneAt (juce::Rectangle<float> clip, juce::Point<float> p, bool hasFade
     return dy < clip.getHeight() * 0.5f ? ClipZone::upperHalf : ClipZone::lowerHalf;
 }
 
+float fadeHandleX (juce::Rectangle<float> clip, bool fadeIn, float fadeWidth)
+{
+    return juce::jlimit (clip.getX(), juce::jmax (clip.getX(), clip.getRight()),
+                         fadeIn ? clip.getX() + fadeWidth : clip.getRight() - fadeWidth);
+}
+
+std::optional<ClipZone> fadeHandleAt (juce::Rectangle<float> clip, juce::Point<float> p, FadeWidths fades)
+{
+    // Low lanes keep their lower half for the body; narrow clips get narrower handles.
+    const float depth = juce::jmin (ZoneSizes::fadeHandleDepthPx, clip.getHeight() * 0.5f);
+    if (! clip.contains (p) || p.y - clip.getY() > depth) return std::nullopt;
+    const float reach = ZoneSizes::fadeHandleHalfWidthPx * juce::jmin (1.0f, clip.getWidth() / ZoneSizes::narrowClipPx);
+
+    const float inX = fadeHandleX (clip, true, fades.in), outX = fadeHandleX (clip, false, fades.out);
+    const float toIn = std::abs (p.x - inX), toOut = std::abs (p.x - outX);
+    const bool onIn = fades.in > 0.0f && toIn <= reach;
+    const bool onOut = fades.out > 0.0f && toOut <= reach;
+    if (onIn && onOut)
+    {
+        // The nearer one. Where the two meet exactly, each is grabbed from its own fade's side.
+        if (juce::approximatelyEqual (toIn, toOut)) return p.x < inX ? ClipZone::fadeIn : ClipZone::fadeOut;
+        return toIn < toOut ? ClipZone::fadeIn : ClipZone::fadeOut;
+    }
+    if (onIn) return ClipZone::fadeIn;
+    if (onOut) return ClipZone::fadeOut;
+    return std::nullopt;
+}
+
+ClipZone zoneAt (juce::Rectangle<float> clip, juce::Point<float> p, FadeWidths fades)
+{
+    if (auto handle = fadeHandleAt (clip, p, fades)) return *handle;
+    return zoneAt (clip, p, true);
+}
+
 ClipAction actionOnClip (Tool t, ClipZone z)
 {
-    // Rules that hold in every tool: edges trim, top corners fade.
+    // Rules that hold in every tool: edges trim, top corners and fade handles fade.
     switch (z)
     {
         case ClipZone::trimStart: return ClipAction::trimStart;

@@ -149,6 +149,22 @@ LaneCanvas::Hit LaneCanvas::hitTestClip (juce::Point<float> p) const
     return h;
 }
 
+FadeWidths LaneCanvas::fadeWidths (const Clip& c) const
+{
+    const auto map = state.map();
+    auto width = [&] (const Fade& f)
+    {
+        return f.isValid() ? (float) (map.samplesToTicks (f.getLength()) * state.view.getPixelsPerTick()) : 0.0f;
+    };
+    return { width (c.getFadeIn()), width (c.getFadeOut()) };
+}
+
+ClipZone LaneCanvas::zoneOf (const Hit& h, juce::Point<float> p) const
+{
+    const Clip c (h.clip);
+    return c.getKind() == ClipKind::audio ? zoneAt (h.rect, p, fadeWidths (c)) : zoneAt (h.rect, p, false);
+}
+
 bool LaneCanvas::hitsCurveDot (const Hit& h, juce::Point<float> p, bool& isFadeIn) const
 {
     if (! h.isValid()) return false;
@@ -524,12 +540,12 @@ void LaneCanvas::drawFades (juce::Graphics& g, const Clip& c, juce::Rectangle<fl
                 g.drawEllipse (gx - 3.5f, gy - 3.5f, 7.0f, 7.0f, 1.0f);
             }
         }
-        // Fade handle in the top corner, shown on hover and on selected clips.
+        // The length handle at the top of the fade (the corner when there is none), shown on hover and on selected clips.
         if (c.getId() == hoverClipId || state.selectedClips.count (c.getId()) > 0)
         {
-            const float hx = side == 0 ? r.getX() + w : r.getRight() - w;
+            const float hx = fadeHandleX (r, side == 0, w);
             g.setColour (Pal::text());
-            g.fillRect (juce::Rectangle<float> (6.0f, 6.0f).withCentre ({ juce::jlimit (r.getX() + 3.0f, r.getRight() - 3.0f, hx), r.getY() + 3.0f }));
+            g.fillRect (juce::Rectangle<float> (8.0f, 8.0f).withCentre ({ juce::jlimit (r.getX() + 4.0f, juce::jmax (r.getX() + 4.0f, r.getRight() - 4.0f), hx), r.getY() + 4.0f }));
         }
     }
 }
@@ -563,7 +579,7 @@ void LaneCanvas::updateCursorAndHelp (juce::Point<float> p, const juce::Modifier
         }
         else
         {
-            const auto zone = zoneAt (hit.rect, p, Clip (hit.clip).getKind() == ClipKind::audio);
+            const auto zone = zoneOf (hit, p);
             switch (zone)
             {
                 case ClipZone::trimStart:
@@ -574,7 +590,7 @@ void LaneCanvas::updateCursorAndHelp (juce::Point<float> p, const juce::Modifier
                 case ClipZone::fadeIn:
                 case ClipZone::fadeOut:
                     newCursor = juce::MouseCursor::UpDownLeftRightResizeCursor;
-                    help = "Fade: drag the corner to set its length. Alt-click resets the clip's fades.";
+                    help = "Fade: drag sideways to set its length. Alt-click resets the clip's fades.";
                     break;
                 case ClipZone::upperHalf:
                 case ClipZone::lowerHalf:
@@ -733,7 +749,6 @@ void LaneCanvas::mouseDown (const juce::MouseEvent& e)
     if (hit.isValid())
     {
         Clip c (hit.clip);
-        const bool audio = c.getKind() == ClipKind::audio;
         bool curveIn = false;
         if (hitsCurveDot (hit, e.position, curveIn))
         {
@@ -744,7 +759,7 @@ void LaneCanvas::mouseDown (const juce::MouseEvent& e)
             previews[clipId] = { spanOf (c, state.map()).start, spanOf (c, state.map()).end, hit.row };
             return;
         }
-        const auto zone = zoneAt (hit.rect, e.position, audio);
+        const auto zone = zoneOf (hit, e.position);
         auto action = actionOnClip (tool, zone);
         // A take lane clip's name bar moves it in the tools that move or select (its body swipes).
         if (hit.take && hit.inNameBar (e.position)
@@ -770,6 +785,10 @@ void LaneCanvas::mouseDown (const juce::MouseEvent& e)
             case ClipAction::fadeOut:
                 if (e.mods.isAltDown()) { edits.resetFades (clipId); return; }
                 drag = action == ClipAction::fadeIn ? Drag::fadeIn : Drag::fadeOut;
+                // An existing fade moves with the mouse from where it is, without a jump.
+                fadeGrabX = 0.0f;
+                if (const auto widths = fadeWidths (c); fadeHandleAt (hit.rect, e.position, widths) == zone)
+                    fadeGrabX = fadeHandleX (hit.rect, zone == ClipZone::fadeIn, zone == ClipZone::fadeIn ? widths.in : widths.out) - e.position.x;
                 previews[clipId] = { span.start, span.end, hit.row };
                 return;
             case ClipAction::selectRange:
@@ -1096,7 +1115,7 @@ void LaneCanvas::mouseDrag (const juce::MouseEvent& e)
         case Drag::fadeOut:
         {
             auto& pv = previews[anchorClipId];
-            const auto t = tickAt (e.position.x);
+            const auto t = tickAt (e.position.x + fadeGrabX);
             const double len = drag == Drag::fadeIn ? (double) (t - pv.start) : (double) (pv.end - t);
             (drag == Drag::fadeIn ? pv.fadeIn : pv.fadeOut) = juce::jlimit (0.0, (double) (pv.end - pv.start), len);
             break;

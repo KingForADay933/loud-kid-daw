@@ -87,6 +87,9 @@ private:
     juce::Rectangle<float> clipRect (const TimelineRow&, juce::int64 start, juce::int64 end) const;
     Hit hitTestClip (juce::Point<float>) const;
     bool hitsCurveDot (const Hit&, juce::Point<float>, bool& isFadeIn) const;
+    FadeWidths fadeWidths (const Clip&) const;
+    /** Which part of the clip the mouse is on, its fades' length handles included. */
+    ClipZone zoneOf (const Hit&, juce::Point<float>) const;
     juce::int64 tickAt (float x) const { return (juce::int64) std::llround (state.view.xToTick (x)); }
 
     void beginMoveDrag (const Hit&, bool copy);
@@ -232,6 +235,7 @@ private:
     juce::String paintSource, paintLane;
     juce::int64 paintAnchor = 0, paintLength = 0;
     double curveAtDown = 0;
+    float fadeGrabX = 0;                                   // from the mouse to the fade handle grabbed
     std::set<juce::String> selectionAtDown;
     juce::Rectangle<float> dragRect;
     juce::int64 dropTick = -1;
