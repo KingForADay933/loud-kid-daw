@@ -174,10 +174,10 @@ To change one, say the PR and number (for example "22.3: change").
 - Trimming a heard edge outwards extends the comp; trimming inwards leaves it alone. (#29.7)
 - A slice line or Ctrl+E across a vocal row splits every take lane. (#29.8)
 - Several clips moved onto a vocal row together share one new take lane. (#29.9)
-- Size presets for tracks and take lanes: Mini 34, Small 52, Medium 70, Large 120, Extra large 200, Jumbo 300 px. *(open)* (#PR.1)
-- Take lanes start at Small (52 px; they were fixed at 38). *(open)* (#PR.2)
-- Locked lanes refuse a drag; unlocking brings each lane's own size back. *(open)* (#PR.3)
-- Track and take lane sizes are remembered with the song folder, but are not undo steps and don't mark the song unsaved. *(open)* (#PR.4)
+- Size presets for tracks and take lanes: Mini 34, Small 52, Medium 70, Large 120, Extra large 200, Jumbo 300 px. *(open)* (#61.1)
+- Take lanes start at Small (52 px; they were fixed at 38). *(open)* (#61.2)
+- Locked lanes refuse a drag; unlocking brings each lane's own size back. *(open)* (#61.3)
+- Track and take lane sizes are remembered with the song folder, but are not undo steps and don't mark the song unsaved. *(open)* (#61.4)
 
 ## VPitch (Spec 14)
 
