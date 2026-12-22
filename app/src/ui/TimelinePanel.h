@@ -123,6 +123,10 @@ class TimelinePanel final : public juce::Component, private juce::ScrollBar::Lis
 public:
     TimelinePanel (TimelineState&, WaveformCache&);
     void refresh();
+    /** Redraws after a scroll or zoom, without touching the toolbar's controls unless the zoom
+        changed (returns true then). Headers only redraw when they moved, or with `headersToo`
+        (playback: automation values move). */
+    bool refreshView (bool headersToo = false);
     void resized() override;
     void paint (juce::Graphics&) override;
 
@@ -139,5 +143,8 @@ private:
     LaneCanvas canvas;
     OverviewStrip overview;
     juce::ScrollBar vScroll { true };
+    void syncScrollBar();
+    double shownZoom = 0.0;   // pixels per tick and scroll when last refreshed
+    int shownScroll = 0;
 };
 } // namespace campus

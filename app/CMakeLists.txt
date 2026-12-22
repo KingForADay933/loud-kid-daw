@@ -155,6 +155,7 @@ if(CAMPUS_APP)
         src/ui/LaneCanvasAuto.cpp
         src/ui/MainComponent.cpp
         src/ui/DemoSong.cpp
+        src/ui/PanCheck.cpp
         src/ui/BottomPanel.cpp
         src/ui/StepGridPanel.cpp
         src/ui/PianoRollPanel.cpp

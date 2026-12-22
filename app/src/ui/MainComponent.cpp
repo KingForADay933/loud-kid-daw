@@ -30,6 +30,7 @@ MainComponent::MainComponent (std::unique_ptr<Transport> t)
       mixer (state, dynamic_cast<MixerAudio*> (transport.get()))
 {
     refresher.fn = [this] { refreshAll(); };
+    viewRefresher.fn = [this] { refreshView(); };
     juce::LookAndFeel::setDefaultLookAndFeel (&look.laf);
     setLookAndFeel (&look.laf);
     setWantsKeyboardFocus (true);
@@ -92,6 +93,7 @@ MainComponent::MainComponent (std::unique_ptr<Transport> t)
     };
 
     state.onChanged = [this] { refresher.triggerAsyncUpdate(); };
+    state.onViewChanged = [this] { viewRefresher.triggerAsyncUpdate(); };
     session.onSongReplaced = [this] { songReplaced(); };
     session.onSongClosing = [this] { importJob.reset(); transport->setSong (nullptr); };
     session.onNotice = [this] (const juce::String& text)
@@ -375,6 +377,11 @@ void MainComponent::refreshAll()
     repaint (0, getHeight() - helpHeight, getWidth(), helpHeight);
 }
 
+void MainComponent::refreshView()
+{
+    if (timeline.refreshView()) topBar.refresh();   // zoomed: the Snap button names the grid
+    repaint (0, getHeight() - helpHeight, getWidth(), helpHeight);
+}
 
 // ---- Layout and painting -----------------------------------------------------------------------
 
@@ -954,7 +961,7 @@ void MainComponent::timerCallback()
     {
         followPlayhead();
         topBar.refresh();
-        timeline.refresh();
+        timeline.refreshView (true);
     }
     grid.playheadMoved();
     piano.playheadMoved();

@@ -44,6 +44,7 @@ public:
     void showBoothPanel();
     TimelineState& getState() { return state; }
     PatternUi& getPatternUi() { return patternUi; }
+    TimelinePanel& getTimeline() { return timeline; }
     BottomPanel& getBottomPanel() { return bottom; }
     PianoRollPanel& getPianoRoll() { return piano; }
     BrowserPanel& getBrowser() { return browser; }
@@ -111,9 +112,11 @@ private:
         std::function<void()> fn;
         void handleAsyncUpdate() override { if (fn) fn(); }
     };
-    Refresher refresher;
+    Refresher refresher, viewRefresher;
     void songReplaced();
     void refreshAll();
+    /** After a scroll or zoom: the timeline, and what shows its zoom or grid. */
+    void refreshView();
     void followPlayhead();
     void saveAs (std::function<void()> then = {});
     void save (std::function<void()> then = {});
