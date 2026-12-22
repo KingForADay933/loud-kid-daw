@@ -276,6 +276,9 @@ To change one, say the PR and number (for example "22.3: change").
 - A new VST3 instrument track is named after the plug-in. *(open)* (#44.2)
 - The instrument editor waits about 4 s for the plug-in to load, then says it didn't. *(open)* (#44.3)
 - Slow plug-in hint: checked 4 times a second; late blocks are blamed on the VST3 with the slowest block since the last check; more than 10 in 2 s names it in the help strip, at most once per plug-in every 30 s. Built-in effects are never named. *(open)* (#51.1)
+- Plug-in scan: a file that passes 30 s gets a second try with a 5-minute limit after the others; Skip during that try blocks it. *(open)* (#54.1)
+- A file with more than 8 plug-ins, or named WaveShell, is listed without starting its plug-ins. *(open)* (#54.2)
+- A plug-in that crashes Campus while loading is blocked at the next launch without asking; Try again is in Options > Plug-ins. *(open)* (#54.3)
 
 ## Export and render in place
 

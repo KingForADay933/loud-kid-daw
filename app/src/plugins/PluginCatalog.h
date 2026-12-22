@@ -6,7 +6,9 @@
 //
 // Scanning happens in CampusScan.exe, one plug-in file at a time (helperScanner), so a plug-in
 // that crashes while being scanned takes down the helper, not Campus. A file that crashes the
-// helper or takes longer than 30 seconds goes on the blocked list, with "Try again".
+// helper goes on the blocked list, with "Try again". A file that takes longer than 30 seconds is
+// put aside, and tried once more with a 5-minute limit after all the others: big shells (Waves)
+// can be that slow the first time. Only then is it blocked as "timed out".
 //
 // Message thread only, except PluginScanner's own thread, which never touches the catalog.
 #pragma once
@@ -42,22 +44,25 @@ struct BlockedFile
 {
     FileStamp stamp;
     juce::String reason;   // "crashed while scanning", "timed out"
+    juce::String classId, name;   // set when only this plug-in in the file is blocked
 };
 
 /** What scanning one file found. */
 struct ScanOutcome
 {
-    enum class Status { ok, crashed, timedOut };
+    enum class Status { ok, crashed, timedOut, cancelled };   // cancelled: says nothing about the file
     Status status = Status::ok;
     std::vector<juce::PluginDescription> found;   // may be empty: a file with no usable plug-in
     juce::String detail;
 };
-using ScanFunction = std::function<ScanOutcome (const juce::String& file)>;
+/** Asked while a scan runs; true ends it early with Status::cancelled. May be empty. */
+using ScanCancelled = std::function<bool()>;
+using ScanFunction = std::function<ScanOutcome (const juce::String& file, const ScanCancelled&)>;
+
+constexpr int scanTimeoutMs = 30000, slowScanTimeoutMs = 300000;
 
 /** Scans a file in CampusScan (the helper next to Campus.exe), killing it after timeoutMs. */
-ScanFunction helperScanner (const juce::File& helperExe, int timeoutMs = 30000, juce::StringArray extraArgs = {});
-/** Scans in this process. Only the helper itself calls this. */
-ScanOutcome scanHere (const juce::String& file);
+ScanFunction helperScanner (const juce::File& helperExe, int timeoutMs = scanTimeoutMs, juce::StringArray extraArgs = {});
 /** The helper's file of results. */
 juce::Result writeScanResult (const juce::File&, const std::vector<juce::PluginDescription>&);
 std::vector<juce::PluginDescription> readScanResult (const juce::File&);
@@ -102,12 +107,16 @@ public:
     /** Forgets plug-ins whose files are gone. */
     void forgetMissing (const std::vector<FileStamp>& onDisk);
     void applyScan (const FileStamp&, const ScanOutcome&);
-    /** "Try again": the file is scanned on the next scan. */
-    void unblock (const juce::String& file);
+    /** Blocks the plug-ins with this name, leaving the rest of their files alone. */
+    void blockPlugin (const juce::String& name, const juce::String& reason);
+    /** "Try again": the file is scanned on the next scan. With a class id, only that plug-in comes back. */
+    void unblock (const juce::String& file, const juce::String& classId = {});
 
     std::function<void()> onChanged;
 
 private:
+    bool isPluginBlocked (const juce::PluginDescription&) const;
+
     juce::File cacheFile;
     juce::StringArray extraFolders, recent;
     std::vector<FileStamp> scanned;
@@ -123,27 +132,33 @@ private:
 class PluginScanner : private juce::Thread
 {
 public:
-    PluginScanner (ScanFunction scan, std::vector<FileStamp> files);
+    /** slowScan, if given, is the second try for files that time out, after all the others. */
+    PluginScanner (ScanFunction scan, std::vector<FileStamp> files, ScanFunction slowScan = {});
     ~PluginScanner() override;
 
     /** The plug-in files under the folders. */
     static std::vector<FileStamp> listFiles (const juce::FileSearchPath&);
 
     void start() { startThread (juce::Thread::Priority::low); }
-    /** The Skip button: stops after the file being scanned now. */
-    void skip() { signalThreadShouldExit(); }
+    /** The Skip button: stops after the file being scanned now. During a second try it stops that
+        file at once and blocks it as "timed out". */
+    void skip() { skipPressed = true; signalThreadShouldExit(); }
     bool isRunning() const { return isThreadRunning(); }
     int getTotal() const { return (int) files.size(); }
 
     std::function<void (const FileStamp&, const ScanOutcome&)> onFileScanned;    // message thread
-    std::function<void (int done, int total, const juce::String& file)> onProgress; // message thread
+    std::function<void (int done, int total, const juce::String& file, bool slow)> onProgress; // message thread; slow = second try
     std::function<void (bool skipped)> onFinished;                                 // message thread
 
 private:
     void run() override;
 
-    ScanFunction scan;
+    void report (const FileStamp&, const ScanOutcome&);
+    void reportProgress (int done, const juce::String& file, bool slow);
+
+    ScanFunction scan, slowScan;
     std::vector<FileStamp> files;
+    std::atomic<bool> skipPressed { false };
     std::shared_ptr<std::atomic<bool>> alive = std::make_shared<std::atomic<bool>> (true);
 };
 } // namespace campus::plugins

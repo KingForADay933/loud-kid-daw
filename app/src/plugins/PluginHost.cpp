@@ -10,6 +10,8 @@ PluginHost::PluginHost() : catalog (PluginCatalog::defaultCacheFile())
     current = this;
     catalog.load();
     lastCrash = CrashMarker::get().open (settingsFolder());
+    if (lastCrash.isNotEmpty() && lastCrashWasLoading())
+        block (lastCrash, "crashed Campus while loading");
     catalog.onChanged = [this] { changed(); };
 }
 
@@ -54,9 +56,9 @@ int PluginHost::startScan()
         changed();
         return 0;
     }
-    scanner = std::make_unique<PluginScanner> (helperScanner (helperExe()), stamps);
+    scanner = std::make_unique<PluginScanner> (helperScanner (helperExe()), stamps, helperScanner (helperExe(), slowScanTimeoutMs));
     progress = { 0, (int) stamps.size(), {} };
-    scanner->onProgress = [this] (int done, int total, const juce::String& f) { progress = { done, total, f }; changed(); };
+    scanner->onProgress = [this] (int done, int total, const juce::String& f, bool slow) { progress = { done, total, f, slow }; changed(); };
     scanner->onFileScanned = [this] (const FileStamp& s, const ScanOutcome& o) { catalog.applyScan (s, o); };
     scanner->onFinished = [this] (bool skipped)
     {
@@ -70,17 +72,9 @@ int PluginHost::startScan()
     return (int) stamps.size();
 }
 
-void PluginHost::block (const juce::String& pluginName)
+void PluginHost::block (const juce::String& pluginName, const juce::String& reason)
 {
-    for (auto& p : catalog.getPlugins())
-        if (p.desc.name == pluginName)
-        {
-            ScanOutcome o;
-            o.status = ScanOutcome::Status::crashed;
-            o.detail = "crashed Campus twice";
-            catalog.applyScan (FileStamp::of (juce::File (p.desc.fileOrIdentifier)), o);
-            break;
-        }
+    catalog.blockPlugin (pluginName, reason);
     catalog.save();
 }
 

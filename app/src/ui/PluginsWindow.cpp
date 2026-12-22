@@ -99,7 +99,9 @@ PluginsPanel::PluginsPanel()
         auto* host = PluginHost::instance();
         const int row = blocked.getSelectedRow();
         if (host == nullptr || ! juce::isPositiveAndBelow (row, (int) host->getCatalog().getBlocked().size())) return;
-        host->getCatalog().unblock (host->getCatalog().getBlocked()[(size_t) row].stamp.file);
+        const auto b = host->getCatalog().getBlocked()[(size_t) row];
+        host->getCatalog().unblock (b.stamp.file, b.classId);
+        host->getCatalog().save();
         host->startScan();
         refresh();
     };
@@ -127,7 +129,7 @@ void PluginsPanel::refresh()
     {
         const auto p = host->getProgress();
         text << "Scanning " << juce::String (p.done + 1) << " of " << juce::String (p.total) << ": "
-             << juce::File (p.file).getFileName() << "  (in CampusScan, 30 s limit per file)";
+             << juce::File (p.file).getFileName() << (p.slow ? "  (a slow one, second try: 5 min limit)" : "  (in CampusScan, 30 s limit per file)");
     }
     else
     {
@@ -156,7 +158,7 @@ void PluginsPanel::paintListBoxItem (int row, juce::Graphics& g, int w, int h, b
     if (selected) { g.setColour (Pal::raised()); g.fillRect (0, 0, w, h); }
     g.setColour (Pal::text());
     g.setFont (font (13.0f));
-    g.drawText (juce::File (b.stamp.file).getFileName(), 8, 0, w / 2, h, juce::Justification::centredLeft, true);
+    g.drawText (b.name.isNotEmpty() ? b.name : juce::File (b.stamp.file).getFileName(), 8, 0, w / 2, h, juce::Justification::centredLeft, true);
     g.setColour (Pal::tangerine());
     g.drawText (b.reason, w / 2, 0, w / 2 - 8, h, juce::Justification::centredRight, true);
 }

@@ -15,6 +15,7 @@
  #include <windows.h>
 #endif
 #include "PluginCatalog.h"
+#include "Vst3Listing.h"
 
 int main (int argc, char* argv[])
 {
@@ -36,8 +37,8 @@ int main (int argc, char* argv[])
         return 2;
     }
     juce::MessageManager::getInstance();   // VST3 plug-ins expect a message thread
-    const auto outcome = campus::plugins::scanHere (args[scanAt + 1]);
-    const int code = campus::plugins::writeScanResult (juce::File (args[outAt + 1]), outcome.found).wasOk() ? 0 : 3;
+    const auto found = campus::plugins::listVst3 (args[scanAt + 1]);
+    const int code = campus::plugins::writeScanResult (juce::File (args[outAt + 1]), found).wasOk() ? 0 : 3;
     juce::MessageManager::deleteInstance();
     juce::DeletedAtShutdown::deleteAll();
     return code;

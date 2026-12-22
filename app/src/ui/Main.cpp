@@ -221,6 +221,17 @@ private:
     {
         const auto name = pluginHost->getLastCrash();
         if (name.isEmpty()) return;
+        if (pluginHost->lastCrashWasLoading())
+        {
+            pluginHost->clearLastCrash();
+            juce::AlertWindow::showAsync (juce::MessageBoxOptions()
+                                              .withIconType (juce::MessageBoxIconType::WarningIcon)
+                                              .withTitle ("Campus closed unexpectedly")
+                                              .withMessage (name + " crashed Campus while it was loading, so it is now blocked. Your autosave is safe, and songs that use it still open, with its slot silent or passed through.\n\n"
+                                                            "After updating or repairing it, use Try again in Options > Plug-ins.")
+                                              .withButton ("OK", 1), nullptr);
+            return;
+        }
         const int count = plugins::CrashMarker::get().crashCount (name);
         auto opts = juce::MessageBoxOptions()
                         .withIconType (juce::MessageBoxIconType::WarningIcon)
@@ -290,18 +301,18 @@ private:
         auto& cat = pluginHost->getCatalog();
         const auto onDisk = plugins::PluginScanner::listFiles (cat.searchPath());
         cat.forgetMissing (onDisk);
-        auto scan = plugins::helperScanner (plugins::PluginHost::helperExe());
+        auto scan = plugins::helperScanner (plugins::PluginHost::helperExe(), plugins::slowScanTimeoutMs);
         for (auto& s : onDisk)
             if (cat.filesToScan ({ s }).size() > 0)
             {
                 std::printf ("Scanning %s\n", s.file.toRawUTF8());
-                cat.applyScan (s, scan (s.file));
+                cat.applyScan (s, scan (s.file, {}));
             }
         cat.setScannedOnce();
         cat.save();
         for (auto& d : cat.effects())     std::printf ("  effect      %s (%s) %s\n", d.name.toRawUTF8(), d.manufacturerName.toRawUTF8(), plugins::classIdOf (d).toRawUTF8());
         for (auto& d : cat.instruments()) std::printf ("  instrument  %s (%s) %s\n", d.name.toRawUTF8(), d.manufacturerName.toRawUTF8(), plugins::classIdOf (d).toRawUTF8());
-        for (auto& b : cat.getBlocked())  std::printf ("  blocked     %s: %s\n", b.stamp.file.toRawUTF8(), b.reason.toRawUTF8());
+        for (auto& b : cat.getBlocked())  std::printf ("  blocked     %s: %s\n", (b.name.isNotEmpty() ? b.name : b.stamp.file).toRawUTF8(), b.reason.toRawUTF8());
         return 0;
     }
 

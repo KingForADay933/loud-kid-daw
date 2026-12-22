@@ -18,13 +18,16 @@ juce::String CrashMarker::open (const juce::File& folder)
     countsFile = folder.getChildFile ("plugin-crashes.json");
 
     juce::String crashedIn;
+    lastDiedLoading = false;
     if (markerFile.existsAsFile())
     {
         juce::MemoryBlock bytes;
         markerFile.loadFileAsData (bytes);
-        int32_t number = 0;
-        if (bytes.getSize() >= sizeof (number))
-            std::memcpy (&number, bytes.getData(), sizeof (number));
+        int32_t numbers[2] {};   // playing, loading
+        if (bytes.getSize() >= sizeof (numbers))
+            std::memcpy (numbers, bytes.getData(), sizeof (numbers));
+        lastDiedLoading = numbers[1] > 0;
+        const auto number = lastDiedLoading ? numbers[1] : numbers[0];
         juce::StringArray lastNames;
         lastNames.addLines (namesFile.loadFileAsString());
         if (number > 0 && number <= lastNames.size())
@@ -46,7 +49,7 @@ juce::String CrashMarker::open (const juce::File& folder)
     juce::MemoryBlock zeros (4096, true);
     markerFile.replaceWithData (zeros.getData(), zeros.getSize());
     mapped = std::make_unique<juce::MemoryMappedFile> (markerFile, juce::MemoryMappedFile::readWrite);
-    if (mapped->getData() != nullptr && mapped->getSize() >= sizeof (int32_t))
+    if (mapped->getData() != nullptr && mapped->getSize() >= 2 * sizeof (int32_t))
         slot = reinterpret_cast<std::atomic<int32_t>*> (mapped->getData());
     return crashedIn;
 }

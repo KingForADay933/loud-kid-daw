@@ -11,6 +11,7 @@
 #include "SongFolder.h"
 #include "Vst3Insert.h"
 #include <cstdio>
+#include <set>
 
 using namespace campus;
 using namespace campus::plugins;
@@ -129,7 +130,7 @@ void testHelper()
     expect (fxFile.exists() && synthFile.exists(), "the test plug-ins were built");
 
     auto scan = helperScanner (helper, 30000);
-    auto fx = scan (fxFile.getFullPathName());
+    auto fx = scan (fxFile.getFullPathName(), {});
     expect (fx.status == ScanOutcome::Status::ok && fx.found.size() == 1, "the test effect is found");
     if (! fx.found.empty())
     {
@@ -137,19 +138,19 @@ void testHelper()
                 "name, vendor, effect");
         expect (fx.found[0].uniqueId != 0, "with a class id");
     }
-    auto synth = scan (synthFile.getFullPathName());
+    auto synth = scan (synthFile.getFullPathName(), {});
     expect (synth.status == ScanOutcome::Status::ok && synth.found.size() == 1 && synth.found[0].isInstrument, "the test synth is an instrument");
 
     auto junk = scratch ("junk").getChildFile ("Broken.vst3");
     junk.replaceWithText ("not a plug-in");
-    auto j = scan (junk.getFullPathName());
+    auto j = scan (junk.getFullPathName(), {});
     expect (j.status == ScanOutcome::Status::ok && j.found.empty(), "a file that is not a plug-in: nothing found, no crash (status "
             + juce::String ((int) j.status) + ", " + juce::String ((int) j.found.size()) + " found, " + j.detail + ")");
 
-    auto crash = helperScanner (helper, 30000, { "--test-crash" }) (fxFile.getFullPathName());
+    auto crash = helperScanner (helper, 30000, { "--test-crash" }) (fxFile.getFullPathName(), {});
     expect (crash.status == ScanOutcome::Status::crashed, "a plug-in that crashes the helper is reported as crashed; Campus carries on");
     const auto t0 = juce::Time::getMillisecondCounter();
-    auto hang = helperScanner (helper, 1500, { "--test-hang" }) (fxFile.getFullPathName());
+    auto hang = helperScanner (helper, 1500, { "--test-hang" }) (fxFile.getFullPathName(), {});
     expect (hang.status == ScanOutcome::Status::timedOut, "a plug-in that hangs is killed at the time limit");
     expect (juce::Time::getMillisecondCounter() - t0 < 10000, "and does not hold the scan up");
 
@@ -166,7 +167,7 @@ void testHelper()
     for (auto& s : onDisk) if (todo.contains (s.file)) stamps.push_back (s);
     PluginScanner scanner (helperScanner (helper), stamps);
     bool finished = false; int progress = 0;
-    scanner.onProgress = [&] (int, int, const juce::String&) { ++progress; };
+    scanner.onProgress = [&] (int, int, const juce::String&, bool) { ++progress; };
     scanner.onFileScanned = [&] (const FileStamp& s, const ScanOutcome& o) { cat.applyScan (s, o); };
     scanner.onFinished = [&] (bool) { finished = true; };
     scanner.start();
@@ -175,6 +176,147 @@ void testHelper()
     expect (finished && progress == 2, "both files scanned with progress");
     expect (cat.effects().size() == 1 && cat.instruments().size() == 1, "one effect, one instrument in the catalog");
     expect (cat.filesToScan (onDisk).isEmpty(), "the next launch scans nothing");
+}
+
+// ---- Shells and slow files ------------------------------------------------------------------------
+
+void testShell()
+{
+    section ("A shell with 300 slow-starting plug-ins (like WaveShell) is listed without starting them");
+    const juce::File shell { CAMPUS_TEST_SHELL };
+    expect (shell.exists(), "the test shell was built: " + shell.getFullPathName());
+    const auto t0 = juce::Time::getMillisecondCounter();
+    const auto r = helperScanner (helper) (shell.getFullPathName(), {});
+    const auto ms = juce::Time::getMillisecondCounter() - t0;
+    expect (r.status == ScanOutcome::Status::ok, "scanned inside the normal limit (" + r.detail + ")");
+    expect (ms < 15000, "in a moment (" + juce::String ((int) ms) + " ms; starting all 300 would take 75 s)");
+    expect (r.found.size() == 300, "every plug-in, and no controller (" + juce::String ((int) r.found.size()) + ")");
+    if (r.found.size() != 300) return;
+    std::set<juce::String> ids;
+    for (auto& d : r.found) ids.insert (classIdOf (d));
+    expect (ids.size() == 300, "each with its own class id");
+    expect (r.found[7].name == "Shell Plug-in 007" && r.found[7].manufacturerName == "Campus Shell" && r.found[7].version == "1.2.3",
+            "name, vendor, version");
+    expect (r.found[0].isInstrument && ! r.found[1].isInstrument, "instruments told from effects");
+}
+
+/** Runs a scanner over made-up files with a made-up scan, then says what the catalog holds. */
+void runScanner (PluginScanner& s, PluginCatalog& cat, bool& finished)
+{
+    s.onFileScanned = [&] (const FileStamp& f, const ScanOutcome& o) { cat.applyScan (f, o); };
+    s.onFinished = [&] (bool) { finished = true; };
+    s.start();
+}
+
+void pump (const std::function<bool()>& done)
+{
+    for (int i = 0; i < 200 && ! done(); ++i)
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (20);
+}
+
+void testSlowFiles()
+{
+    section ("Files that time out get a second, longer try after the others");
+    const std::vector<FileStamp> files { { "Slow.vst3", 1, 1 }, { "Hung.vst3", 1, 1 }, { "Quick.vst3", 1, 1 } };
+    juce::StringArray order;   // written by the scan thread, read once it has finished
+    const ScanFunction quick = [&] (const juce::String& f, const ScanCancelled&)
+    {
+        order.add ("1:" + f);
+        ScanOutcome o;
+        if (f == "Quick.vst3") o.found = { fakeDesc ("Quick", "V", 1, false, f) };
+        else { o.status = ScanOutcome::Status::timedOut; o.detail = "timed out"; }
+        return o;
+    };
+    const ScanFunction slow = [&] (const juce::String& f, const ScanCancelled&)
+    {
+        order.add ("2:" + f);
+        ScanOutcome o;
+        if (f == "Slow.vst3") o.found = { fakeDesc ("Slow", "V", 2, false, f) };
+        else { o.status = ScanOutcome::Status::timedOut; o.detail = "timed out"; }
+        return o;
+    };
+    {
+        PluginCatalog cat (scratch ("slow").getChildFile ("plugins.json"));
+        PluginScanner s (quick, files, slow);
+        bool finished = false;
+        runScanner (s, cat, finished);
+        pump ([&] { return finished; });
+        expect (order.joinIntoString (" ") == "1:Slow.vst3 1:Hung.vst3 1:Quick.vst3 2:Slow.vst3 2:Hung.vst3", "slow ones wait for the rest (" + order.joinIntoString (" ") + ")");
+        expect (cat.effects().size() == 2, "the slow one is found on the second try");
+        expect (cat.getBlocked().size() == 1 && cat.getBlocked()[0].stamp.file == "Hung.vst3", "only the hung one is blocked");
+    }
+
+    // A second try that only ends when it is told to.
+    std::atomic<bool> trying { false };
+    const ScanFunction endless = [&] (const juce::String&, const ScanCancelled& cancelled)
+    {
+        trying = true;
+        while (! cancelled()) juce::Thread::sleep (5);
+        ScanOutcome o; o.status = ScanOutcome::Status::cancelled;
+        return o;
+    };
+    const std::vector<FileStamp> hung { { "Hung.vst3", 1, 1 } };
+    {
+        PluginCatalog cat (scratch ("skip").getChildFile ("plugins.json"));
+        PluginScanner s (quick, hung, endless);
+        bool finished = false;
+        trying = false;
+        runScanner (s, cat, finished);
+        pump ([&] { return trying.load(); });
+        s.skip();
+        pump ([&] { return finished; });
+        expect (finished && cat.getBlocked().size() == 1 && cat.getBlocked()[0].reason == "timed out", "Skip ends a second try at once and blocks the file");
+    }
+    {
+        PluginCatalog cat (scratch ("quit").getChildFile ("plugins.json"));
+        bool finished = false;
+        trying = false;
+        const auto t0 = juce::Time::getMillisecondCounter();
+        {
+            PluginScanner s (quick, hung, endless);
+            runScanner (s, cat, finished);
+            pump ([&] { return trying.load(); });
+        }
+        expect (juce::Time::getMillisecondCounter() - t0 < 4500, "closing Campus does not wait for a second try");
+        expect (cat.getBlocked().empty() && cat.filesToScan (hung).size() == 1, "and the file is tried again next launch");
+    }
+
+    const auto t0 = juce::Time::getMillisecondCounter();
+    const auto stopped = helperScanner (helper, 30000, { "--test-hang" }) (fxFile.getFullPathName(), [] { return true; });
+    expect (stopped.status == ScanOutcome::Status::cancelled && juce::Time::getMillisecondCounter() - t0 < 5000, "the helper itself is ended early when asked");
+
+    section ("Time-outs from before the second try existed are forgiven once");
+    auto old = scratch ("old").getChildFile ("plugins.json");
+    old.replaceWithText (R"json({ "format": 1, "firstScanDone": true, "blocked": [
+        { "file": "WaveShell.vst3", "modTime": 1, "size": 1, "reason": "timed out" },
+        { "file": "Bad.vst3", "modTime": 1, "size": 1, "reason": "crashed while scanning (exit code 3)" } ] })json");
+    PluginCatalog cat (old);
+    expect (cat.load() && cat.getBlocked().size() == 1 && cat.getBlocked()[0].stamp.file == "Bad.vst3", "the timed-out shell is tried again; the crash stays blocked");
+    ScanOutcome timedOut; timedOut.status = ScanOutcome::Status::timedOut;
+    cat.applyScan ({ "WaveShell.vst3", 1, 1 }, timedOut);
+    cat.save();
+    PluginCatalog again (old);
+    expect (again.load() && again.getBlocked().size() == 2, "after that a time-out stays blocked");
+}
+
+void testBlockOnePlugin()
+{
+    section ("Blocking one plug-in of a shell leaves the others");
+    auto file = scratch ("blockone").getChildFile ("plugins.json");
+    PluginCatalog cat (file);
+    const FileStamp shell { file.getSiblingFile ("Shell.vst3").getFullPathName(), 1, 1 };
+    ScanOutcome o;
+    o.found = { fakeDesc ("Grand", "W", 1, true, shell.file), fakeDesc ("Comp", "W", 2, false, shell.file) };
+    cat.applyScan (shell, o);
+    cat.blockPlugin ("Grand", "crashed Campus while loading");
+    expect (cat.instruments().empty() && ! cat.find ("00000001").has_value(), "the blocked one is hidden and never loaded");
+    expect (cat.effects().size() == 1 && cat.find ("00000002").has_value(), "the rest of the shell stays");
+    expect (cat.filesToScan ({ shell }).isEmpty(), "and the shell is not scanned again");
+    cat.save();
+    PluginCatalog back (file);
+    expect (back.load() && back.getBlocked().size() == 1 && back.getBlocked()[0].name == "Grand" && back.instruments().empty(), "kept in the cache file");
+    back.unblock (shell.file, back.getBlocked()[0].classId);
+    expect (back.getBlocked().empty() && back.instruments().size() == 1, "Try again brings it back");
 }
 
 // ---- Vst3Insert -----------------------------------------------------------------------------------
@@ -674,6 +816,14 @@ void testCrashMarker()
     m.registerName ("Crashy Synth");
     m.enter (1);
     expect (m.open (dir) == "Crashy Synth" && m.crashCount ("Crashy Synth") == 2, "twice: offered for the blocked list");
+    expect (! m.diedLoading(), "it was playing, not loading");
+    {
+        m.registerName ("Playing Fine");
+        m.enter (1);
+        const CrashMarker::Loading loading ("Crashy Piano");
+        expect (m.open (dir) == "Crashy Piano" && m.diedLoading(), "a crash while loading names the plug-in being loaded");
+    }
+    expect (m.open (dir).isEmpty() && ! m.diedLoading(), "a finished load leaves nothing");
     m.enter (0);
     m.close();
     expect (m.open (dir).isEmpty(), "a normal quit leaves nothing");
@@ -686,6 +836,9 @@ int main()
     juce::ScopedJuceInitialiser_GUI init;
     testCatalog();
     testHelper();
+    testShell();
+    testSlowFiles();
+    testBlockOnePlugin();
     {
         Loaded L;
         testInsert (L);

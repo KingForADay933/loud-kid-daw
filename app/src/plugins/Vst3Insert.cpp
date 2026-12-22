@@ -88,6 +88,7 @@ Vst3Insert::~Vst3Insert()
 std::shared_ptr<Vst3Insert> Vst3Insert::create (juce::AudioPluginFormat& format, const juce::PluginDescription& desc,
                                                 const engine::InsertInfo& info, bool isInstrument, juce::String& error)
 {
+    const CrashMarker::Loading marker (desc.name);
     auto inst = format.createInstanceFromDescription (desc, 48000.0, 512, error);
     if (inst == nullptr)
     {
