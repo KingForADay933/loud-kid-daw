@@ -3,6 +3,7 @@
 #include "NameBox.h"
 #include "BuiltinInserts.h"
 #include "Ducker.h"
+#include "EffectEditor.h"
 #include "Bass808.h"
 #include "PluginHost.h"
 #include "PluginKeyHook.h"
@@ -1104,7 +1105,8 @@ MixerPanel::MixerPanel (TimelineState& s, MixerAudio* a) : state (s), audio (a)
     {
         const auto id = addFxBus (doc());
         selectStrip (id);
-        say ("FX bus added: every strip now has a send knob for it, at -inf dB. Turn one up to use it.");
+        const auto first = doc().getSong().findTrack (id).getStrip().getInsertInSlot (0);
+        say ((first.isValid() ? builtinName (first.getType()) + " bus" : juce::String ("FX bus")) + " added: every strip now has a send knob for it, at -inf dB. Turn one up to use it.");
     };
     addBusButton.onClick = [this]
     {
@@ -1980,6 +1982,13 @@ void MixerPanel::openInsert (const juce::String& trackId, int slot)
         info.params = ins.getParams();
         proc = std::make_shared<Ducker> (info.params);
     }
+    if (proc == nullptr && findEffect (ins.getType()) != nullptr)
+    {
+        engine::InsertInfo info;
+        info.type = ins.getType();
+        info.params = ins.getParams();
+        proc = makeBuiltinInsert (info);
+    }
     if (proc == nullptr)
     {
         say (audio == nullptr ? "Plug-in windows open when the audio engine is running." : "That plug-in is still loading; try again in a moment.");
@@ -1994,6 +2003,17 @@ void MixerPanel::openInsert (const juce::String& trackId, int slot)
         if (ed == nullptr) return;
         editor = ed;
         resizable = ed->isResizable();
+        if (auto* shell = dynamic_cast<EffectEditor*> (ed))
+        {
+            // The window's On switch is the insert slot's bypass.
+            shell->isBypassed = [this, insertId] { return Insert (doc().getSong().findById (insertId)).isBypassed(); };
+            shell->setBypassed = [this, insertId] (bool b)
+            {
+                auto [tid, s] = locateInsert (doc().getSong(), insertId);
+                if (tid.isNotEmpty()) SongEditor (doc()).setInsertBypass (tid, s, b);
+            };
+            shell->refresh();
+        }
         pi->onUserChange = [this, insertId] (const juce::String& paramId, double v)
         {
             auto [tid, s] = locateInsert (doc().getSong(), insertId);

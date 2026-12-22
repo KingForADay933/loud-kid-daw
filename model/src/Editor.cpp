@@ -177,7 +177,19 @@ juce::String SongEditor::insertTrack (juce::ValueTree track, juce::UndoManager* 
 {
     auto tracks = list (doc.getTree(), P::tracks, um);
     auto mix = song().getMixBus();
-    const int index = mix.isValid() ? tracks.indexOf (mix.state) : -1;
+    int index = mix.isValid() ? tracks.indexOf (mix.state) : -1;
+    // A Reverb and B Delay come with the song (Spec 25), so new tracks go in front of them: the
+    // mixer reads tracks, effects, mix bus, master.
+    auto isEffectBus = [] (const juce::ValueTree& t)
+    {
+        const Track bus (t);
+        if (bus.getBusKind() != BusKind::fx) return false;
+        for (auto& i : bus.getStrip().getInserts())
+            if (i.getType() == InsertType::reverb || i.getType() == InsertType::delay) return true;
+        return false;
+    };
+    if (busKindFrom (track[P::busKind]) != BusKind::fx)
+        while (index > 0 && isEffectBus (tracks.getChild (index - 1))) --index;
     tracks.addChild (track, index, um);
     return track[P::id];
 }
@@ -445,6 +457,19 @@ juce::String SongEditor::addTrack (TrackType type, const juce::String& name, Bus
     if (busKind == BusKind::fx || busKind == BusKind::cue)
         addSendToEveryStrip (t, um);
     return t[P::id];
+}
+
+juce::String SongEditor::addEffectBus (const juce::String& effect)
+{
+    if (! canEdit()) return {};
+    const bool isDelay = effect == InsertType::delay;
+    ScopedCommand cmd (doc, "Add FX bus");
+    const auto id = addTrack (TrackType::bus, isDelay ? "Delay" : "Reverb", BusKind::fx);
+    setInsert (id, 0, isDelay ? InsertType::delay : InsertType::reverb);
+    // Reverb's own defaults are "Vocal Plate"; Delay's "Quarter Throw" is its defaults plus this
+    // (EffectTests checks both against the presets).
+    if (isDelay) setInsertParam (id, 0, "dly_throw", 60.0);
+    return id;
 }
 
 juce::Result SongEditor::deleteTrack (const juce::String& trackId)
@@ -913,6 +938,17 @@ juce::String SongEditor::addVocalBooth (const BoothOptions& o)
         if (o.vstripOff)
             vstrip.setProperty (P::bypass, true, um);
     }
+    // A little of the song's reverb, when its first FX bus is one (Spec 25: -18 dB on A Reverb).
+    for (auto& bus : song().getFxBuses())
+    {
+        if (bus.getBusKind() != BusKind::fx) continue;
+        bool isReverb = false;
+        for (auto& i : bus.getStrip().getInserts()) isReverb = isReverb || i.getType() == InsertType::reverb;
+        if (isReverb)
+            for (auto& s : song().findTrack (id).getStrip().getSends())
+                if (s.getTarget() == bus.getId() && ! s.isSidechainOnly()) setSendLevel (id, s.getId(), -18.0);
+        break;
+    }
     // VPitch, when ticked: first in the chain, so it tracks the dry voice. VStrip moves to slot 2.
     if (o.vpitch)
     {
@@ -1025,6 +1061,11 @@ juce::String SongEditor::setInsert (const juce::String& ownerId, int slot, const
     int index = inserts.getNumChildren();
     for (int i = 0; i < inserts.getNumChildren(); ++i)
         if ((int) inserts.getChild (i)[P::slot] > slot) { index = i; break; }
+    // Reverb and Delay pass the voice through. On an FX bus the voice is already in the mix, so
+    // there they start on Wet only (Spec 25) and the sends set the level.
+    if (owner.hasType (NodeType::Track) && busKindFrom (owner[P::busKind]) == BusKind::fx)
+        if (const char* wetOnly = type == InsertType::reverb ? "verb_wet_only" : type == InsertType::delay ? "dly_wet_only" : nullptr)
+            ins[P::params].getDynamicObject()->setProperty (wetOnly, 1.0);
     inserts.addChild (ins, index, um);
     return ins[P::id];
 }

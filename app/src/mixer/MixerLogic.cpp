@@ -321,10 +321,21 @@ juce::String routeOptionText (const Song& song, const RouteOption& o, const juce
 juce::String addFxBus (SongDocument& doc)
 {
     int n = 0;
+    bool reverb = false, delay = false;
     for (auto& b : doc.getSong().getFxBuses())
-        if (b.getBusKind() == BusKind::fx) ++n;
-    const juce::String name = n == 0 ? "Reverb" : n == 1 ? "Delay" : "FX " + juce::String (n + 1);
-    return SongEditor (doc).addTrack (TrackType::bus, name, BusKind::fx);
+    {
+        if (b.getBusKind() != BusKind::fx) continue;
+        ++n;
+        reverb = reverb || b.getName() == "Reverb";
+        delay = delay || b.getName() == "Delay";
+        for (auto& i : b.getStrip().getInserts())
+        {
+            reverb = reverb || i.getType() == InsertType::reverb;
+            delay = delay || i.getType() == InsertType::delay;
+        }
+    }
+    if (! reverb || ! delay) return SongEditor (doc).addEffectBus (! reverb ? InsertType::reverb : InsertType::delay);
+    return SongEditor (doc).addTrack (TrackType::bus, "FX " + juce::String (n + 1), BusKind::fx);
 }
 
 juce::String addPlainBus (SongDocument& doc)

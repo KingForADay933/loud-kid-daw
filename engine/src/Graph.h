@@ -16,6 +16,7 @@ struct InsertSlot
     juce::String type;
     juce::String padsJson;   // Talent Show: the pad sounds it was made with (Spec 7)
     juce::String classId;    // VST3: the plug-in it was made for (Spec 11)
+    juce::var params;        // the saved parameters last given to the processor (message thread)
 };
 
 /** Per-track state that outlives any one graph. The message thread writes the controls; the

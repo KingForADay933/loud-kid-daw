@@ -2,6 +2,7 @@
 #pragma once
 #include "Snapshot.h"
 #include <juce_audio_basics/juce_audio_basics.h>
+#include <optional>
 
 namespace campus::engine
 {
@@ -38,6 +39,12 @@ public:
     virtual int latencySamples() const noexcept { return 0; }
     /** Message thread: a built-in parameter moved (Spec 1 params map), no rebuild. */
     virtual void setParameter (const juce::String& /*paramId*/, double /*value*/) {}
+    /** Message thread: a parameter's default, for when undo takes it out of the saved map. */
+    virtual std::optional<double> defaultValue (const juce::String& paramId) const
+    {
+        const int i = automationIndex (paramId);
+        return i >= 0 ? std::optional<double> (automationRange (i).def) : std::nullopt;
+    }
     /** Audio thread, on stop and locate: silence held notes and reset what must not carry over. */
     virtual void allNotesOff() noexcept {}
     /** Message thread: the insert's track is armed with an input, so a singer may hear it live

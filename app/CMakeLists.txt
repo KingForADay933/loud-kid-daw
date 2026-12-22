@@ -128,6 +128,27 @@ if(CAMPUS_APP)
                 juce::juce_recommended_config_flags
                 juce::juce_recommended_warning_flags)
         add_test(NAME CampusPitchTests COMMAND CampusPitchTests)
+
+        # Reverb and Delay (Spec 25): the effects, their presets and window, and how they sit in songs.
+        juce_add_console_app(CampusEffectTests PRODUCT_NAME "Campus Effect Tests")
+        target_sources(CampusEffectTests PRIVATE
+            tests/EffectTests.cpp
+            src/audio/ModuleEffect.cpp
+            src/audio/PluginInsert.cpp
+            src/ui/EffectEditor.cpp)
+        target_include_directories(CampusEffectTests PRIVATE src/audio src/ui)
+        target_compile_definitions(CampusEffectTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1)
+        target_link_libraries(CampusEffectTests
+            PRIVATE
+                CampusTimeline
+                CampusEngine
+                LoudKidCore
+                juce::juce_audio_processors
+                juce::juce_dsp
+            PUBLIC
+                juce::juce_recommended_config_flags
+                juce::juce_recommended_warning_flags)
+        add_test(NAME CampusEffectTests COMMAND CampusEffectTests)
     endif()
 
     juce_add_gui_app(Campus
@@ -147,6 +168,7 @@ if(CAMPUS_APP)
         src/ui/BrowserPanel.cpp
         src/ui/TimelinePanel.cpp
         src/ui/MixerPanel.cpp
+        src/ui/EffectEditor.cpp
         src/ui/ClipFxStrip.cpp
         src/ui/PluginKeyHook.cpp
         src/ui/LaneCanvas.cpp
@@ -165,6 +187,8 @@ if(CAMPUS_APP)
         src/audio/StarterKit.cpp
         src/audio/BuiltinInstruments.cpp
         src/audio/BuiltinInserts.cpp
+        src/audio/PluginInsert.cpp
+        src/audio/ModuleEffect.cpp
         src/audio/Ducker.cpp
         src/audio/Bass808.cpp
         src/audio/AudioImport.cpp

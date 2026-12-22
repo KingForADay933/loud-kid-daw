@@ -162,6 +162,20 @@ To change one, say the PR and number (for example "22.3: change").
 - Kit instrument automation doesn't drive split-off sounds yet. *(open)* (#42.7)
 - The master strip can't be renamed. *(open)* (#43)
 
+## Reverb and Delay (Spec 25)
+
+- VStrip keeps its four Reverb and four Delay modes. A longer list would shift old mode automation in other DAWs. *(open)* (#60.1)
+- On an FX bus the effect starts with Wet only on, so the sends set the level; on any other strip it starts off. Wet only is not part of a preset. *(open)* (#60.2)
+- "Quarter Throw" is Tape, a quarter note, Throw at 60 %. *(open)* (#60.3)
+- A new vocal from Add vocal booth sends -18 dB to A Reverb on top of VStrip's own reverb (Mix 20 %). *(open)* (#60.4)
+- "+ FX bus" and "Add FX bus" bring Reverb, then Delay, whichever the song lacks, then empty buses. *(open)* (#60.5)
+- New tracks go in front of A Reverb and B Delay, so the effects stay at the end of the mixer. *(open)* (#60.11)
+- Turning off the LKA chain for new songs also leaves out the two FX buses. *(open)* (#60.6)
+- Simple shows Decay, Size, Pre-delay, Duck, Mix for Reverb and Sync, Time, Feedback, Throw, Mix for Delay. *(open)* (#60.7)
+- Mode sounds and the 29 preset values are starting points set by measurement, to tune by ear. *(open)* (#60.8)
+- Simple or Advanced and the A/B slots last while the song is open; only the sound itself is saved in the song. *(open)* (#60.9)
+- Saving a preset under a name you already used asks before replacing it. *(open)* (#60.10)
+
 ## Vocal booth, take lanes and comping
 
 - VStrip preset "Off" keeps VStrip in place, bypassed, rather than removing it. (#23.1)

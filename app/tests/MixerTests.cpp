@@ -58,6 +58,9 @@ void testStripsAndRoutes()
     std::printf ("Mixer: strips, routes, cables\n");
     auto doc = createNewSong();
     SongEditor ed (*doc);
+    // A new song comes with A Reverb and B Delay (Spec 25; EffectTests). Start without them here.
+    expect (doc->getSong().getFxBuses().size() == 2, "a new song has two FX buses");
+    for (auto& b : doc->getSong().getFxBuses()) ed.deleteTrack (b.getId());
     auto kit = doc->getSong().getTracks().front().getId();
     auto vox = ed.addTrack (TrackType::vocal, "Vox");
     auto bass = ed.addTrack (TrackType::instrument, "808");

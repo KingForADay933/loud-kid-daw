@@ -567,6 +567,7 @@ std::shared_ptr<InsertSlot> Engine::slotFor (const InsertInfo& info)
         s->padsJson = padsJson;
         s->classId = info.classId;
         s->processor = factory ? factory (info) : nullptr;
+        s->params = info.params;
         if (s->processor != nullptr && nonRealtime)
             s->processor->setNonRealtime (true);
         if (s->processor != nullptr && engineCore.getMaxBlock() > 0)
@@ -916,9 +917,21 @@ void Engine::parameterChanged (const juce::ValueTree& node, const juce::Identifi
             if (p == P::bypass)
                 it->second->bypass.store ((bool) node[P::bypass]);
             if (p == P::params && it->second->processor != nullptr)
-                if (auto* obj = node[P::params].getDynamicObject())
-                    for (auto& prop : obj->getProperties())
-                        it->second->processor->setParameter (prop.name.toString(), (double) prop.value);
+            {
+                auto& proc = *it->second->processor;
+                auto* now = node[P::params].getDynamicObject();
+                // The map only holds what was changed. Undoing a parameter's first change takes it
+                // out again, which means its default.
+                if (auto* before = it->second->params.getDynamicObject())
+                    for (auto& prop : before->getProperties())
+                        if (now == nullptr || ! now->hasProperty (prop.name))
+                            if (const auto def = proc.defaultValue (prop.name.toString()))
+                                proc.setParameter (prop.name.toString(), *def);
+                if (now != nullptr)
+                    for (auto& prop : now->getProperties())
+                        proc.setParameter (prop.name.toString(), (double) prop.value);
+                it->second->params = node[P::params];
+            }
         }
     }
 }

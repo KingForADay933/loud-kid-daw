@@ -48,6 +48,9 @@ namespace InsertType
     inline constexpr const char* vpitch     = "lka.vpitch";
     /** Campus's own sidechain compressor (Spec 10 sidechain; no LKA plug-in has a sidechain input). */
     inline constexpr const char* duck       = "lka.duck";
+    /** Reverb and Delay (Spec 25), LoudKidCore's modules as effects of their own. */
+    inline constexpr const char* reverb     = "lka.reverb";
+    inline constexpr const char* delay      = "lka.delay";
     /** 808, Campus's gliding sub-bass generator (an instrument, like Talent Show). */
     inline constexpr const char* bass808    = "lka.808";
     inline constexpr const char* vst3       = "vst3";

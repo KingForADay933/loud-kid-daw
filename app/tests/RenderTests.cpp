@@ -30,7 +30,7 @@ constexpr juce::int64 BAR = ticksPerQuarter * 4;
 
 struct Rig
 {
-    std::unique_ptr<SongDocument> doc = createNewSong();
+    std::unique_ptr<SongDocument> doc = createNewSong ({ "Render", 48000, true, true, false });
     SongEditor ed { *doc };
     TempoMap map() const { return doc->getSong().getTempoMap(); }
     Song song() const { return doc->getSong(); }

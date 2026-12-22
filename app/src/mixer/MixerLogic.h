@@ -100,7 +100,7 @@ struct RouteOption
 std::vector<RouteOption> routeOptions (const Song&, const juce::String& selectedId, const juce::String& otherId);
 /** The option's menu text, as read with `selectedId` selected. */
 juce::String routeOptionText (const Song&, const RouteOption&, const juce::String& selectedId);
-/** "+ FX bus": an FX bus named "Reverb", "Delay", then "FX 3"... which puts a send knob on every
+/** "+ FX bus": an FX bus with Reverb on it, then one with Delay, then empty ones ("FX 3"...), which puts a send knob on every
     strip (S1). Returns its id. */
 juce::String addFxBus (SongDocument&);
 /** "+ Bus": a plain bus, "Bus 1", "Bus 2"... */
