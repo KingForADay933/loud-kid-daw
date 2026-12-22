@@ -39,7 +39,8 @@ public:
         setWantsKeyboardFocus (false);
         setRows ({});
         help (*this, "Click to draw a note, drag right for its length. Drag a note to move it, its right edge to stretch it; "
-                     "right-click deletes. Ctrl-drag selects, Shift-drag copies, Alt turns snap off. Double-click toggles slide.");
+                     "right-click deletes. Ctrl-drag selects, Shift-drag copies, Alt+click plays every note in line with the mouse (drag to scrub); "
+                     "pressing Alt during a drag turns snap off. Double-click toggles slide.");
     }
 
     /** Hover tips for the edges (keys, chord strip, ruler, velocity); the notes area stays quiet. */
@@ -221,10 +222,11 @@ public:
             // A muted note (format 10) is drawn hollow and grey: still there, not played.
             const auto body = rn.data.muted ? Pal::muted().withAlpha (0.35f)
                                             : colour.withMultipliedBrightness (0.55f + 0.45f * (float) rn.data.velocity / 127.0f);
-            g.setColour (sel ? body.brighter (0.35f) : body);
+            const bool heard = listening.count (rn.index) > 0;
+            g.setColour (sel || heard ? body.brighter (0.35f) : body);
             g.fillRoundedRectangle (r, 3.0f);
-            g.setColour (sel ? Pal::text() : colour.darker (0.5f));
-            g.drawRoundedRectangle (r, 3.0f, sel ? 1.5f : 1.0f);
+            g.setColour (heard ? Pal::yellow() : sel ? Pal::text() : colour.darker (0.5f));
+            g.drawRoundedRectangle (r, 3.0f, sel || heard ? 1.5f : 1.0f);
             if (r.getWidth() > 34.0f && rowHeight >= 11.0f)
             {
                 // The top note of a recognised chord carries the chord's name when there is room (Spec 15).
@@ -274,6 +276,11 @@ public:
             g.fillRect (box);
             g.setColour (Pal::yellow());
             g.drawRect (box, 1.0f);
+        }
+        if (listenTick >= 0)
+        {
+            g.setColour (Pal::yellow());
+            g.fillRect (xOf (listenTick), (float) area.getY(), 1.5f, (float) area.getHeight());
         }
         if (playTick >= 0)
         {
@@ -443,7 +450,7 @@ public:
 
     // ---- gestures ----
 
-    enum class Drag { none, draw, move, stretch, box, paint, erase, velocity, audition, slip, ruler, mute } drag = Drag::none;
+    enum class Drag { none, draw, move, stretch, box, paint, erase, velocity, audition, slip, ruler, mute, listen } drag = Drag::none;
     std::vector<int> dragIdx;
     std::vector<NoteData> orig;
     juce::int64 anchorTick = 0, lastPaintTick = -1;
@@ -452,6 +459,34 @@ public:
     int muteTo = -1, mutedInDrag = 0;   // Mute tool drag: -1 = not decided yet, else 0 / 1
     juce::Rectangle<float> box;
     std::set<int> boxStart;
+    juce::int64 listenTick = -1;        // Alt+click: where in time the notes are being heard
+    std::set<int> listening;            // and which notes those are
+
+    /** Alt+click (as FL's Alt+right-click): not with Ctrl, which selects (and is AltGr on Windows). */
+    static bool isListenClick (const juce::ModifierKeys& m) { return m.isAltDown() && ! m.isCommandDown() && ! m.isMiddleButtonDown(); }
+
+    /** Sounds every note of the row that crosses x, and stops the ones that no longer do. */
+    void listenAt (float x)
+    {
+        listenTick = tickAt (x);
+        listening.clear();
+        std::vector<Transport::HeldNote> sound;
+        for (auto& rn : notesAt (pattern(), row().getId(), listenTick))
+        {
+            listening.insert (rn.index);
+            sound.push_back ({ rn.data.note, rn.data.velocity, rn.data.tick });
+        }
+        ui.state.getTransport().holdNotes (ui.track().getId(), row().getId(), sound);
+        repaint();
+    }
+
+    void stopListening()
+    {
+        ui.state.getTransport().holdNotes ({}, {}, {});
+        listening.clear();
+        listenTick = -1;
+        repaint();
+    }
 
     juce::int64 snapOf (const juce::MouseEvent& e) const { return e.mods.isAltDown() ? 1 : juce::jmax<juce::int64> (1, ui.snapTicks); }
     SongEditor editor() const { return SongEditor (ui.state.getDocument()); }
@@ -510,6 +545,16 @@ public:
             begin ("Velocity");
             drag = Drag::velocity;
             mouseDrag (e);
+            return;
+        }
+
+        if (isListenClick (e.mods))
+        {
+            // Hear the notes in line with the mouse, in every tool; nothing is edited.
+            ui.state.tools.noteMouseUsed();
+            hoverChord.reset();
+            drag = Drag::listen;
+            listenAt (pos.x);
             return;
         }
 
@@ -650,6 +695,7 @@ public:
         auto p = pattern();
         if (! p.isValid() || drag == Drag::none) return;
         const auto pos = e.position;
+        if (drag == Drag::listen) { listenAt (pos.x); return; }
         const auto snap = snapOf (e);
         const auto key = SongKey::of (ui.song());
         auto ed = editor();
@@ -776,6 +822,7 @@ public:
                 break;
             }
             case Drag::audition:
+            case Drag::listen:
             case Drag::none: break;
         }
         panel.selectionEdited ({ panel.selection.begin(), panel.selection.end() });
@@ -783,6 +830,7 @@ public:
 
     void mouseUp (const juce::MouseEvent&) override
     {
+        if (drag == Drag::listen) stopListening();
         if (drag == Drag::audition) ui.state.getTransport().stopAudition();
         if ((drag == Drag::draw || drag == Drag::stretch) && ! dragIdx.empty())
         {
@@ -802,7 +850,7 @@ public:
         // Chord tool: a ghost of the chord a click would draw, and its name in the toolbar.
         auto p = pattern();
         std::optional<StampedChord> next;
-        if (ui.chordTool && p.isValid() && row().isValid() && noteArea().toFloat().contains (e.position) && hitAt (e.position).index < 0)
+        if (ui.chordTool && ! isListenClick (e.mods) && p.isValid() && row().isValid() && noteArea().toFloat().contains (e.position) && hitAt (e.position).index < 0)
         {
             next = buildChord (pitchFor (noteAt (e.position.y)), ui.chord, SongKey::of (ui.song()));
             hoverTick = juce::jlimit<juce::int64> (0, juce::jmax<juce::int64> (0, p.getLengthTicks() - 1), floorToGrid (tickAt (e.position.x), snapOf (e)));
@@ -836,6 +884,7 @@ public:
 
     void mouseDoubleClick (const juce::MouseEvent& e) override
     {
+        if (isListenClick (e.mods)) return;   // two quick Alt+clicks only listen
         auto p = pattern();
         const auto hit = hitAt (e.position);
         if (p.isValid() && hit.index < 0)
@@ -1025,7 +1074,7 @@ PianoRollPanel::PianoRollPanel (PatternUi& u)
         addAndMakeVisible (b);
     }
 
-    help (snapButton, "Snap for drawing and moving notes. Hold Alt to drag without snap.");
+    help (snapButton, "Snap for drawing and moving notes. Press Alt while dragging to move without snap.");
     help (lengthButton, "Length of a newly drawn note. It follows the last length you drew or stretched.");
     help (keyLabel, "The song key, set in the transport bar. Rows in the key are lighter.");
     help (keepButton, "Keep in key: notes drawn or moved onto out-of-key rows go to the next in-key note, and Up / Down move by scale steps.");
@@ -1035,7 +1084,7 @@ PianoRollPanel::PianoRollPanel (PatternUi& u)
     help (hearButton, "Hear notes as you draw or move them.");
 
     // Hover tips: short names and keys (the help strip has the long version).
-    snapButton.setTooltip ("Snap for drawing and moving notes (hold Alt to drag without it)");
+    snapButton.setTooltip ("Snap for drawing and moving notes (press Alt while dragging to move without it)");
     lengthButton.setTooltip ("Length of the next note you draw (follows the last one you drew or stretched)");
     keyLabel.setTooltip ("The song key, set in the transport bar. Rows in the key are lighter");
     keepButton.setTooltip ("Keep in key: notes snap to the song key, and Up / Down move by scale steps");
