@@ -72,7 +72,10 @@ public:
     /** The instrument track's instrument slot (Spec 11): Talent Show or a VST3 instrument. */
     void showInstrumentMenu (const juce::String& trackId);
     void openInstrument (const juce::String& trackId);
-    /** Opens the instrument's window; a just-chosen VST3 once the engine has loaded it (up to ~4 s). */
+    /** Opens the window of the insert just put in this slot once the engine has loaded it (up to
+        ~4 s). Does nothing if that insert has left the slot by then. */
+    void openInsertWhenLoaded (const juce::String& ownerId, int slot, const juce::String& insertId, int triesLeft = 40);
+    /** Opens the instrument's window; a just-chosen one once the engine has loaded it (up to ~4 s). */
     void openInstrumentWhenLoaded (const juce::String& trackId, int triesLeft = 40);
     /** The 808 panel for a track playing 808, on its own (screenshots). */
     juce::Component* create808Panel (const juce::String& trackId);
@@ -130,6 +133,8 @@ private:
     void closeStaleWindows();
     void openWindow (const juce::String& insertId, const juce::String& title, std::shared_ptr<engine::Processor>,
                      juce::Component* editor, bool resizable);
+    /** Built in, or a VST3 that is installed on this PC. */
+    static bool canLoad (const Insert&);
     bool openVst3Window (const juce::String& insertId, const juce::String& title, const Insert&);
     /** Centre x of a strip's top, in panel coordinates (clamped into the visible area), or -1. */
     int stripCentreX (const juce::String& trackId) const;

@@ -143,6 +143,18 @@ public:
     std::function<void (const juce::String& trackId)> onOpenInstrument, onChangeInstrument;
     void pushRecordSettings() { transport.setPrePostRoll (roll.pre(), roll.post()); transport.setLoopRecord (loopRecord); }
 
+    /** The pass being recorded, in ticks (set when record starts it, dropped when playback stops). */
+    std::optional<RollPlan> activeRoll;
+    void beginRoll (const RollPlan&);
+    /** Polled by the window: drops activeRoll once its pass has stopped; true when it just did.
+        Playback starts a moment after it is asked to, so a pass gets 2 s to begin. */
+    bool rollEnded();
+    /** What the ruler shows: the pass being recorded, else (stopped, a track armed, the roll on)
+        what a press of record would do. */
+    std::optional<RollPlan> shownRoll() const;
+    /** Count-in, pre-roll or post-roll playing now, for audio and MIDI passes alike. */
+    Transport::RollPhase rollPhase() const;
+
     // ---- Selection ----------------------------------------------------------------------
     std::set<juce::String> selectedClips;
     juce::StringArray selectedTracks;
@@ -215,6 +227,8 @@ public:
 private:
     SongDocument* doc;
     Transport& transport;
+    bool rollPlayed = false;
+    juce::uint32 rollAskedAt = 0;
     std::unique_ptr<TimelineEditor> edits;
     std::unique_ptr<AutomationWriter> automation;
 };

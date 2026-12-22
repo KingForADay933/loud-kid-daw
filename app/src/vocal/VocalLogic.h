@@ -5,6 +5,7 @@
 // commands. Tested in CampusTimelineTests (tests/VocalTests.cpp).
 #pragma once
 #include "Model.h"
+#include "Roll.h"
 #include <optional>
 
 namespace campus::vocal
@@ -85,6 +86,12 @@ struct RollSettings
     double pre() const { return enabled ? prerollBars : 0.0; }
     double post() const { return enabled ? postrollBars : 0.0; }
 };
+
+/** What a press of record would play and record when stopped, in ticks: `range` from recordRange(),
+    else from the playhead (no post-roll there: nothing says where the take ends). */
+RollPlan rollPlan (const std::optional<Range>& range, juce::int64 playheadTick, const RollSettings&, juce::int64 ticksPerBar);
+/** "Pre-roll 2 bars, recording from 5.1.1 to 9.1.1, post-roll 1 bar." Empty with no roll at all. */
+juce::String describeRoll (const RollPlan&, const TempoMap&);
 
 /** Which range a press of record uses when stopped (ticks): punch markers when punch is on,
     else the timeline selection, else none (record from the playhead). */

@@ -27,6 +27,8 @@ public:
     bool isRecording() const override { return engine.isRecording(); }
     void recordRange (std::optional<std::pair<juce::int64, juce::int64>>) override;
     void setPrePostRoll (double pre, double post) override { engine.setPrerollBars (pre); engine.setPostrollBars (post); }
+    void playRoll (const RollPlan& plan) override { engine.playRoll (plan); }
+    RollPhase getRollPhase() const override { return static_cast<RollPhase> (engine.getRollPhase()); }
     void setLoopRecord (bool on) override { engine.setLoopRecord (on); }
     void discardPass() override { engine.discardPass(); }
     bool isPunchedIn() const override { return engine.isPunchedIn(); }

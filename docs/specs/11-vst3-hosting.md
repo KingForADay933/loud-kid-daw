@@ -37,7 +37,7 @@ A VST3 runs inside the engine like any other node (Spec 3), with the format's ow
 - **Instruments.** A VST3 instrument receives MIDI from the step grid (note rows, Spec 6) and from a MIDI keyboard when its track is armed. Its main stereo output feeds the track's strip; extra outputs are ignored in Phase 1.
 - **Tempo and transport.** Plug-ins get the song's tempo, time signature, play state and position every block, so tempo-synced delays and arpeggiators follow the song.
 - **Latency.** Each plug-in's reported latency goes into delay compensation (Spec 3). A plug-in that changes its latency (a lookahead turned on) triggers a graph rebuild. On an armed track, any VST3 insert over 64 samples is skipped while monitoring and marked "live" on the header (Spec 3).
-- **Editors.** A plug-in's own window opens floating, titled "Track name: Plug-in name", and stays on top of Campus. Windows reopen where they were. Plug-ins that do not support resizing are not resized.
+- **Editors.** A plug-in's own window opens floating, titled "Track name: Plug-in name", and stays on top of Campus. It opens by itself when you put the plug-in in a slot (owner, 22 Dec 2026), but not when a song opens. Windows reopen where they were. Plug-ins that do not support resizing are not resized.
 - **State.** Saved to `Plugins/<insert id>.vst3state` as the plug-in's own bytes, untouched; a song opened without the plug-in keeps its slot and state (Spec 2).
 - **Offline rendering.** During export (Spec 12) every plug-in is told it is rendering offline, so plug-ins that offer higher quality offline can use it.
 
