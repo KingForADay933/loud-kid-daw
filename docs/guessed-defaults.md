@@ -54,7 +54,7 @@ To change one, say the PR and number (for example "22.3: change").
 - Insert time with no range inserts one bar at the playhead. (#18.4)
 - A click without a drag in Smart's upper half, or a Ctrl-click, moves the playhead (Pro Tools). (#18.5)
 - Imported audio lands on the selected audio or vocal track at the playhead, or on a new audio track named after the file. (#18.6)
-- A drawn fade's length handle is grabbed within 8 px either side and 12 px down (half the clip on low lanes), and wins over a take clip's name bar and the gain line. *(open)* (#61.1)
+- A drawn fade's length handle is grabbed within 8 px either side and 12 px down (half the clip on low lanes), and wins over a take clip's name bar and the gain line. *(open)* (#62.1)
 
 - Dragging a group moves its tracks with it, in the playlist and the mixer. *(open)* (#53.1)
 - Dropping a track between a group's tracks puts it in the group and routes it there; dragging it out routes it to what the group fed. *(open)* (#53.2)
