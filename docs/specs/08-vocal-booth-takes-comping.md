@@ -23,7 +23,7 @@ A singer goes from "I want to record" to a finished comp without touching routin
 What **Create** makes:
 
 1. A Vocal track with its take lanes and comp lane (Spec 1), named and coloured.
-2. VStrip on the first insert, on the chosen preset (Spec 10).
+2. VStrip on the first insert, on the chosen preset (Spec 10). With the VPitch box ticked (Spec 14), VPitch takes the first insert and VStrip the second.
 3. The mic input picked, the track armed, monitor set to Auto (Spec 4).
 4. **On interfaces with a second output pair:** a cue bus feeding that pair, and a pre-fader cue send to it from every track (and from every track added later). The cue bus is an FX bus (Spec 10) whose sends default to pre-fader, so it works like any other FX bus, so the singer hears the whole beat and the engineer can ride faders freely (Spec 4).
 5. **On 2-output interfaces** such as the owner's Scarlett 2i2 4th Gen: no cue bus or cue send. The headphone jack plays the main outputs, so a cue mix would land in the same place. The panel says "Headphones play the main mix on this interface" instead of offering the field.

@@ -166,5 +166,5 @@ What the code does where it differs from, or adds to, the text above. Each is a 
 - **Transition** defaults to 30 ms (cosine ease into each note). Gaps under 100 ms glide between notes; longer gaps return to the sung pitch.
 - **Note finding:** a new note starts when the pitch moves more than 0.75 semitone and holds 40 ms; blips under 25 ms join their neighbour. A note's sung pitch is the median of its body, leaving out its first and last 30 ms (scoops and fall-offs), so a held note tunes to its centre.
 - **Split** keeps both parts at least 20 ms long; **J** joins notes less than 100 ms apart.
-- **VPitch insert** goes in the first free slot after VStrip (slot 2 on a new booth) when its box is ticked.
+- **VPitch insert** goes in slot 1 on a new booth, before VStrip (which moves to slot 2), when its box is ticked (owner, 21 Dec 2026).
 

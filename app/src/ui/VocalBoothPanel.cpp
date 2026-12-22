@@ -64,8 +64,8 @@ VocalBoothPanel::VocalBoothPanel (TimelineState& s) : state (s)
 
     help (input, "The interface input the mic is plugged into. Mono for one mic; a stereo pair records both inputs into one take.");
     help (directMonitor, "Tick this if your interface's direct monitor knob or switch is on: Campus then sets monitoring Off, so you do not hear yourself twice.");
-    help (preset, "VStrip, the built-in vocal chain on insert 1. Off keeps it in place, bypassed.");
-    help (vpitchBox, "Adds VPitch after VStrip for the hard-tune sound while tracking. To fix notes after recording, use the Pitch tab instead (Ctrl+Shift+T).");
+    help (preset, "VStrip, the built-in vocal chain. Off keeps it in place, bypassed.");
+    help (vpitchBox, "Adds VPitch before VStrip for the hard-tune sound while tracking. To fix notes after recording, use the Pitch tab instead (Ctrl+Shift+T).");
     help (buffer, "The audio device's buffer for the whole app. Smaller = less delay in the singer's headphones, more work for the computer.");
     help (reuseBooth, "Doubles and ad-libs: a new vocal track on the same input, preset and headphones.");
 
@@ -74,8 +74,8 @@ VocalBoothPanel::VocalBoothPanel (TimelineState& s) : state (s)
     input.setTooltip ("The interface input your mic is plugged into");
     phones.setTooltip ("The interface outputs the singer's headphones are on");
     directMonitor.setTooltip ("Tick if your interface's direct monitor is on, so you don't hear yourself twice");
-    preset.setTooltip ("VStrip preset: the built-in vocal chain on insert 1 (Off keeps it, bypassed)");
-    vpitchBox.setTooltip ("Add VPitch after VStrip for the hard-tune sound while you track");
+    preset.setTooltip ("VStrip preset: the built-in vocal chain (Off keeps it, bypassed)");
+    vpitchBox.setTooltip ("Add VPitch before VStrip for the hard-tune sound while you track");
     buffer.setTooltip ("Smaller = less delay in the headphones, more work for the computer (whole app)");
     armNow.setTooltip ("Arm the new track so Ctrl+Space records into it straight away");
     reuseBooth.setTooltip ("For doubles and ad-libs: a new vocal track with the same input, preset and headphones");
@@ -165,7 +165,14 @@ void VocalBoothPanel::reuseBoothChanged()
         const auto idx = inputIds.indexOf (booth.state[P::input].toString());
         if (idx >= 0) input.setSelectedItemIndex (idx, juce::dontSendNotification);
         directMonitor.setToggleState (booth.state[P::monitor].toString() == "off", juce::dontSendNotification);
+        // VStrip is on insert 1, or insert 2 when the booth has VPitch in front of it.
         auto vs = booth.getStrip().getInsertInSlot (0);
+        for (int slot = 0; slot < insertSlotsPerStrip; ++slot)
+            if (auto ins = booth.getStrip().getInsertInSlot (slot); ins.isValid() && ins.getType() == InsertType::vstrip)
+            {
+                vs = ins;
+                break;
+            }
         const auto presetName = vs.getExtra().getProperty ("preset", {}).toString();
         preset.setSelectedId (vs.isBypassed() ? presetOff : presetDefault, juce::dontSendNotification);
         int id = presetFirst;

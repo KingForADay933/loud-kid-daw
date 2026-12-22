@@ -146,7 +146,7 @@ To change one, say the PR and number (for example "22.3: change").
 
 ## Vocal booth, take lanes and comping
 
-- VStrip preset "Off" keeps VStrip in slot 1, bypassed, rather than removing it. (#23.1)
+- VStrip preset "Off" keeps VStrip in place, bypassed, rather than removing it. (#23.1)
 - Pre/post-roll lengths and loop record are window settings, not saved in the song; punch markers are saved. (#23.2)
 - The Show filter always shows a take the comp is playing, even if rated below the filter. (#23.3)
 - A click on a take lane over silence fills that gap up to the take's own edges. (#23.4)
@@ -173,7 +173,7 @@ To change one, say the PR and number (for example "22.3: change").
 - A new note starts when pitch moves over 0.75 semitone; blips under 25 ms join the neighbouring note. (#30.5)
 - A note's sung pitch is the median of its body, without the first and last 30 ms. (#30.6)
 - Split keeps both parts at least 20 ms; J joins notes less than 100 ms apart. (#30.7)
-- The VPitch insert goes in the first free slot after VStrip (slot 2 on a new booth). (#30.8)
+- The VPitch insert goes in slot 1 on a new booth, before VStrip (slot 2). Owner decision, 21 Dec 2026; was after VStrip. (#30.8)
 - Export waits up to 2 minutes for analysis still running. (#30.9)
 
 ## Clip gain and clip FX (Spec 17)
