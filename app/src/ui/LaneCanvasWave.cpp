@@ -6,7 +6,9 @@
 //   - the peaks (lowest to highest sample) in a light shade, and the loudness (RMS) inside
 //     them in a solid shade, so a vocal's words and an 808's body read at a glance;
 //   - left and right drawn apart when a stereo clip is tall enough (stereoSplitHeight);
-//   - with the clip's gain and gain line applied, so a levelled vocal looks level (Spec 17).
+//   - with the clip's gain and gain line applied, so a levelled vocal looks level (Spec 17);
+//   - stretched or squashed by the track's waveform height (WaveZoom.h), cut off at the clip's
+//     edges when it is taller than the clip.
 #include "LaneCanvas.h"
 #include <cmath>
 
@@ -47,7 +49,7 @@ double LaneCanvas::samplesAtTick (const TempoMap& map, double tick)
 
 void LaneCanvas::paintWave (juce::Graphics& g, const wave::Peaks& peaks, juce::Rectangle<float> body, float x0, float x1,
                             const std::function<double (double)>& fileSampleAt, const std::function<float (double)>& gainAt,
-                            juce::Colour colour)
+                            juce::Colour colour, float heightScale)
 {
     const auto visible = g.getClipBounds().toFloat();
     x0 = juce::jmax (x0, visible.getX());
@@ -89,7 +91,7 @@ void LaneCanvas::paintWave (juce::Graphics& g, const wave::Peaks& peaks, juce::R
         for (int i = 0; i < count; ++i)
         {
             const auto col = peaks.get (split ? lane : -1, edges[(size_t) i], edges[(size_t) i + 1]);
-            const float k = gains[(size_t) i];
+            const float k = gains[(size_t) i] * heightScale;
             if (! col.valid || k <= 0.0f) { flush(); continue; }
             const float hi = juce::jlimit (-1.0f, 1.0f, col.hi * k), lo = juce::jlimit (-1.0f, 1.0f, col.lo * k);
             const float rms = juce::jmin (1.0f, col.rms * k);
@@ -118,7 +120,7 @@ void LaneCanvas::paintWave (juce::Graphics& g, const wave::Peaks& peaks, juce::R
 }
 
 void LaneCanvas::drawWaveform (juce::Graphics& g, const Clip& c, juce::Rectangle<float> r, juce::int64 start, juce::int64 end,
-                               juce::Colour colour)
+                               juce::Colour colour, float heightScale)
 {
     if (! resolveAudio) return;
     auto song = state.getDocument().getSong();
@@ -141,11 +143,11 @@ void LaneCanvas::drawWaveform (juce::Graphics& g, const Clip& c, juce::Rectangle
     paintWave (g, *peaks, r, x0, x1,
                [&] (double x) { return clipSample (x) * fileToSong; },
                [&] (double x) { return line.empty() ? flatGain : gainOf (clipDb + gain::valueAt (line, clipSample (x))); },
-               colour);
+               colour, heightScale);
 }
 
 void LaneCanvas::drawAudioWaveform (juce::Graphics& g, const juce::String& audioId, juce::Rectangle<float> r,
-                                    juce::int64 fileStartOnTimeline, juce::Colour colour, const Clip* withGain)
+                                    juce::int64 fileStartOnTimeline, juce::Colour colour, float heightScale, const Clip* withGain)
 {
     if (! resolveAudio) return;
     auto song = state.getDocument().getSong();
@@ -163,6 +165,6 @@ void LaneCanvas::drawAudioWaveform (juce::Graphics& g, const juce::String& audio
     paintWave (g, *peaks, r, x0, x1,
                [&] (double x) { return fileSample (x) * fileToSong; },
                [&] (double x) { return line.empty() ? flatGain : gainOf (clipDb + gain::valueAt (line, fileSample (x))); },
-               colour);
+               colour, heightScale);
 }
 } // namespace campus

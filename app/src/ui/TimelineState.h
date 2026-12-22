@@ -1,15 +1,17 @@
 // LKA Campus: the timeline's on-screen state, shared by the toolbar, ruler, headers and lanes. AGPLv3.
 //
-// None of this is saved in the song: zoom, selection, tool, track heights and folding are
-// per window. Edits to the song go through TimelineEditor.
+// None of this is saved in the song: zoom, selection, tool and folding are per window, and track
+// and take lane sizes are kept beside the song (Cache/view-sizes.json). Edits to the song go through TimelineEditor.
 #pragma once
 #include "AutomationWriter.h"
 #include "MixerAudio.h"
 #include "RenderLogic.h"
 #include "TimelineEdits.h"
 #include "Tools.h"
+#include "TrackSizes.h"
 #include "Transport.h"
 #include "VocalLogic.h"
+#include "WaveZoom.h"
 #include <map>
 #include <set>
 
@@ -96,12 +98,21 @@ public:
     juce::int64 snapTick (juce::int64 t, bool alt) const { return snap.snap (t, gridTicks(), alt); }
 
     // ---- Rows ---------------------------------------------------------------------------
-    static constexpr int defaultTrackHeight = 70, minTrackHeight = 34, maxTrackHeight = 300, groupHeight = 30;
-    static constexpr int takeLaneHeight = 38;
+    static constexpr int groupHeight = 30;
     static constexpr int autoLaneHeight = 48, busRowHeight = 30;   // Spec 18
     /** Tracks whose automation lanes show (the header's "A"; folded by default). */
     std::set<juce::String> shownAutomation;
-    std::map<juce::String, int> trackHeights;
+    /** Track and take lane heights, and which booths' lanes are locked to a preset. Also
+        the waveform height per track (a picture setting, never the sound). */
+    sizes::Sizes trackSizes;
+    /** Alt+scroll: every track and take lane grows or shrinks; what is under the mouse (y in the
+        lanes) stays there. Bus rows (automation only) and locked lanes keep their size. */
+    void scrollTrackSizes (float wheelDelta, int mouseY);
+    int waveStepsFor (const juce::String& trackId) const { return trackSizes.waveSteps (trackId); }
+    /** Audio and vocal tracks have waveforms; the others have nothing to stretch. */
+    static bool hasWaveforms (const Track& t) { return t.getType() == TrackType::audio || t.getType() == TrackType::vocal; }
+    /** Sets a track's waveform height and says so in the help strip. */
+    void setWaveSteps (const juce::String& trackId, int steps);
     std::set<juce::String> foldedGroups;
     std::vector<TimelineRow> layoutRows() const;
     int contentHeight() const;
@@ -158,6 +169,9 @@ public:
     // ---- Selection ----------------------------------------------------------------------
     std::set<juce::String> selectedClips;
     juce::StringArray selectedTracks;
+    /** The track selected last, also after the selection was cleared (empty if none, or deleted).
+        The waveform height keys work on it. */
+    juce::String lastSelectedTrack() const;
     TimeRange range; // Ctrl-drag range; empty = none
     juce::StringArray selectedClipArray() const;
     void clearSelection() { selectedClips.clear(); range = {}; }
@@ -217,7 +231,11 @@ public:
     bool showGainLine = false;
     juce::String transientMessage; // shown in the help strip until the mouse moves on
     std::function<void()> onChanged; // repaint everything that shows this state
-    void changed() { if (onChanged) onChanged(); }
+    void changed()
+    {
+        if (! selectedTracks.isEmpty()) rememberedTrack = selectedTracks[selectedTracks.size() - 1];
+        if (onChanged) onChanged();
+    }
     /** The view scrolled or zoomed and nothing else changed: redraws the timeline alone. changed()
         refreshes every panel (and searches the sound library again), far too slow for each step
         of a pan or a scroll. */
@@ -225,6 +243,8 @@ public:
     void viewChanged() { if (onViewChanged) onViewChanged(); else changed(); }
 
 private:
+    juce::String rememberedTrack;
+    float sizeWheel = 0.0f;   // small trackpad moves add up until they are worth a pixel
     SongDocument* doc;
     Transport& transport;
     bool rollPlayed = false;

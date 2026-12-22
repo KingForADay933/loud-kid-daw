@@ -96,16 +96,16 @@ MainComponent::MainComponent (std::unique_ptr<Transport> t)
     state.onChanged = [this] { refresher.triggerAsyncUpdate(); };
     state.onViewChanged = [this] { viewRefresher.triggerAsyncUpdate(); };
     session.onSongReplaced = [this] { songReplaced(); };
-    session.onSongClosing = [this] { importJob.reset(); transport->setSong (nullptr); };
+    session.onSongClosing = [this] { saveViewSizes(); importJob.reset(); transport->setSong (nullptr); };
     session.onNotice = [this] (const juce::String& text)
     {
         state.transientMessage = text;
         messageShownAt = 0;
         state.changed();
     };
-    session.onTitleChanged = [this] { refreshAll(); };
+    session.onTitleChanged = [this] { saveViewSizes(); refreshAll(); };
     session.isRecording = [this] { return transport->isRecording(); };
-    session.onBeforeSave = [this] { mixer.capturePluginStates(); };
+    session.onBeforeSave = [this] { mixer.capturePluginStates(); saveViewSizes(); };
     transport->songFolder = [this]
     {
         if (auto* f = session.getFolder()) return f->getFolder();
@@ -249,6 +249,7 @@ void MainComponent::songReplaced()
     waveforms.clear();
     clipboard = {};
     state.setDocument (doc);
+    loadViewSizes();
     mixer.songReplaced();
     pushCurrentPatterns();
     if (bypassPluginOnOpen.isNotEmpty())
@@ -265,6 +266,29 @@ void MainComponent::songReplaced()
         if (n > 0) state.transientMessage = bypassPluginOnOpen + " is bypassed after the crash. Click its dot to turn it back on.";
     }
     refreshAll();
+}
+
+juce::File MainComponent::viewSizesFile() const
+{
+    auto* f = session.getFolder();
+    return f != nullptr ? f->getSubfolder ("Cache").getChildFile ("view-sizes.json") : juce::File();
+}
+
+void MainComponent::loadViewSizes()
+{
+    const auto file = viewSizesFile();
+    if (file.existsAsFile()) state.trackSizes = sizes::Sizes::fromJson (file.loadFileAsString());
+}
+
+void MainComponent::saveViewSizes()
+{
+    // Best effort: a file that can't be written only means default sizes on the next open.
+    const auto file = viewSizesFile();
+    if (file == juce::File()) return;
+    const auto text = state.trackSizes.toJson();
+    if (file.existsAsFile() ? file.loadFileAsString() == text : text == sizes::Sizes().toJson()) return;
+    file.getParentDirectory().createDirectory();
+    writeFileAtomically (file, text);
 }
 
 void MainComponent::showExport()
@@ -760,7 +784,7 @@ void MainComponent::finishRender()
     const auto file = done->getRendered().file.file.fromLastOccurrenceOf ("/", false, false);
     if (newTrack.isNotEmpty())
     {
-        if (plan.wholeTrack) state.trackHeights[plan.trackId] = TimelineState::minTrackHeight;   // muted and folded
+        if (plan.wholeTrack) state.trackSizes.setTrackHeight (plan.trackId, sizes::minHeight);   // muted and folded
         state.selectedTracks = { newTrack };
         say ("Rendered " + plan.describe + " to a new track (" + file + "). Right-click its name for Unrender.");
     }
@@ -1491,6 +1515,21 @@ void MainComponent::perform (Command c)
                          : "Automation on.");
             break;
         }
+        case Command::waveTaller:
+        case Command::waveShorter:
+        case Command::waveReset:
+        {
+            const auto id = state.lastSelectedTrack();
+            const auto track = doc.getSong().findTrack (id);
+            if (id.isEmpty()) say ("Click a track's name first: the waveform height keys work on the last track you selected.");
+            else if (! TimelineState::hasWaveforms (track)) say (track.getName() + " has no waveforms. Click an audio or vocal track's name first.");
+            else
+            {
+                messageShownAt = 0;
+                state.setWaveSteps (id, c == Command::waveReset ? 0 : state.waveStepsFor (id) + (c == Command::waveTaller ? 1 : -1));
+            }
+            break;
+        }
         case Command::toggleGainLine:
             state.showGainLine = ! state.showGainLine;
             say (state.showGainLine ? "Clip gain line on: the upper half of an audio clip edits it (Draw and Smart tools)."
@@ -1780,6 +1819,14 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
         case 2:
             item (Command::zoomIn); item (Command::zoomOut); item (Command::zoom1); item (Command::zoom2); item (Command::zoom3);
             item (Command::zoomSong); item (Command::zoomSelection, hasClips || hasRange); m.addSeparator();
+            {
+                const auto last = doc.getSong().findTrack (state.lastSelectedTrack());
+                const bool waves = last.isValid() && TimelineState::hasWaveforms (last);
+                const int steps = waves ? state.waveStepsFor (last.getId()) : 0;
+                item (Command::waveTaller, waves && steps < wavezoom::maxSteps);
+                item (Command::waveShorter, waves && steps > wavezoom::minSteps);
+                item (Command::waveReset, waves && steps != 0); m.addSeparator();
+            }
             m.addItem (followPage, "Follow: Page", true, state.follow == FollowMode::page);
             m.addItem (followSmooth, "Follow: Smooth", true, state.follow == FollowMode::smooth);
             item (Command::stayWhereStopped, true, state.stayWhereStopped); m.addSeparator();

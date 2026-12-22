@@ -18,6 +18,7 @@ target_sources(CampusTimeline INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/src/timeline/AutomationEdits.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/timeline/RenderLogic.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/timeline/TrackOrder.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/timeline/TrackSizes.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/timeline/WavePeaks.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/automation/AutomationWriter.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/patterns/PatternLogic.cpp
@@ -61,7 +62,7 @@ set(CAMPUS_APP_DEFS
 
 if(CAMPUS_APP_TESTS)
     juce_add_console_app(CampusTimelineTests PRODUCT_NAME "Campus Timeline Tests")
-    target_sources(CampusTimelineTests PRIVATE tests/TimelineTests.cpp tests/PatternTests.cpp tests/MidiRecordTests.cpp tests/MixerTests.cpp tests/ExportTests.cpp tests/VocalTests.cpp tests/ImportTests.cpp tests/AutomationTests.cpp tests/RenderTests.cpp tests/InstrumentTests.cpp tests/WaveTests.cpp tests/TrackOrderTests.cpp
+    target_sources(CampusTimelineTests PRIVATE tests/TimelineTests.cpp tests/PatternTests.cpp tests/MidiRecordTests.cpp tests/MixerTests.cpp tests/ExportTests.cpp tests/VocalTests.cpp tests/ImportTests.cpp tests/AutomationTests.cpp tests/RenderTests.cpp tests/InstrumentTests.cpp tests/WaveTests.cpp tests/TrackOrderTests.cpp tests/TrackSizesTests.cpp
         src/audio/Ducker.cpp src/audio/Bass808.cpp src/audio/AudioImport.cpp src/ui/Keymap.cpp)
     target_include_directories(CampusTimelineTests PRIVATE src/audio ${CMAKE_SOURCE_DIR}/engine/src)
     target_compile_definitions(CampusTimelineTests PRIVATE ${CAMPUS_APP_DEFS}

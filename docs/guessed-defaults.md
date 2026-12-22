@@ -58,6 +58,9 @@ To change one, say the PR and number (for example "22.3: change").
 - Dragging a group moves its tracks with it, in the playlist and the mixer. *(open)* (#53.1)
 - Dropping a track between a group's tracks puts it in the group and routes it there; dragging it out routes it to what the group fed. *(open)* (#53.2)
 - Dragging a mixer strip only changes the order, never groups or routing. *(open)* (#53.3)
+- Waveform height keys follow Pro Tools (Ctrl+Alt+] taller, Ctrl+Alt+[ shorter) but change one track, not all; Ctrl+Alt+\ puts it back. *(open)* (#63.1)
+- Waveform height goes from 0.25x to 32x, and each key press is 1.4x (two presses double it). *(open)* (#63.2)
+- Waveform height covers a vocal track's comp and all its take lanes, and is remembered with the song folder like track sizes (not an undo step). *(open)* (#63.3)
 - The mix bus and master never move; in the playlist, buses reorder among themselves at the bottom. *(open)* (#53.4)
 - A split kit's own channels follow the kit while they still sit right after it. *(open)* (#53.5)
 
@@ -182,6 +185,11 @@ To change one, say the PR and number (for example "22.3: change").
 - Trimming a heard edge outwards extends the comp; trimming inwards leaves it alone. (#29.7)
 - A slice line or Ctrl+E across a vocal row splits every take lane. (#29.8)
 - Several clips moved onto a vocal row together share one new take lane. (#29.9)
+- Size presets for tracks and take lanes: Mini 34, Small 52, Medium 70, Large 120, Extra large 200, Jumbo 300 px. *(open)* (#61.1)
+- Take lanes start at Small (52 px; they were fixed at 38). *(open)* (#61.2)
+- Locked lanes refuse a drag; unlocking brings each lane's own size back. *(open)* (#61.3)
+- Track and take lane sizes are remembered with the song folder, but are not undo steps and don't mark the song unsaved. *(open)* (#61.4)
+- Alt+scroll resizes take lanes along with the tracks; locked lanes and bus rows keep their size. *(open)* (#61.5)
 
 ## VPitch (Spec 14)
 

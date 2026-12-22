@@ -57,9 +57,11 @@ public:
     void showAddTrackMenu();
     void addVst3InstrumentTrack (const PluginRef&);
     static constexpr int addRowHeight = 36;
+    /** Tracks at least this tall have room for the line between the name and the buttons. */
+    static constexpr int secondLineHeight = 66;
 
 private:
-    struct Buttons { juce::Rectangle<int> arm, mute, solo, fold, monitor, input, takesFold, filter, tune, automation; };
+    struct Buttons { juce::Rectangle<int> arm, mute, solo, fold, monitor, input, takesFold, filter, laneSize, tune, automation; };
     Buttons buttonsFor (const TimelineRow&, int y) const;
     /** A take lane's header (Spec 8): colour swatch, name, 1-5 stars, Listen. */
     struct TakeParts { juce::Rectangle<int> swatch, name, listen; std::array<juce::Rectangle<int>, 5> stars; };
@@ -68,9 +70,17 @@ private:
     bool takeLaneMouseDown (const juce::MouseEvent&, const TimelineRow&, const TakeLaneRow&);
     void renameTake (const juce::String& trackId, const juce::String& takeId, int y);
     void showTakeMenu (const juce::String& trackId, const juce::String& takeId, int y);
+    // Track and take lane sizes: presets, and locking all of a booth's lanes to one.
+    juce::PopupMenu lockMenu (const juce::String& trackId, bool withTitle = false) const;
+    void applyLockChoice (const juce::String& trackId, int menuChoice);
+    /** Makes a size change without the lane it was asked for moving on screen. */
+    void keepingLaneInPlace (const juce::String& takeId, const std::function<void()>& change);
+    /** The take lane whose bottom edge is under the mouse, or nullptr. */
+    const TakeLaneRow* laneEdgeAt (const TimelineRow&, int mouseY) const;
     juce::Rectangle<int> addButtonArea() const;
     /** Spec 21: the progress bar and Cancel over a rendering track's header. */
     juce::Rectangle<int> renderBarFor (const TimelineRow&, int y) const;
+    static constexpr int waveMenuBase = 400;   // track menu ids: 400 + wavezoom steps
     void renameTrack (const TimelineRow&, int y);
     /** An automation lane's header (Spec 18): parameter picker, mode chip, value, remove. */
     struct AutoParts { juce::Rectangle<int> name, mode, value, remove; };
@@ -87,7 +97,7 @@ public:
 private:
 
     TimelineState& state;
-    juce::String resizing;
+    juce::String resizing, resizingTake;   // the track, and its take lane when that is what is dragged
     int resizeStartHeight = 0, resizeStartY = 0;
     bool resizeAll = false;
 
