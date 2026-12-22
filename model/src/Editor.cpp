@@ -1243,7 +1243,7 @@ juce::String SongEditor::addPattern (const juce::String& trackId, const juce::St
      .setProperty (P::name, name.isNotEmpty() ? name : nextPatternName ("Beat"), nullptr)
      .setProperty (P::track, trackId, nullptr)
      .setProperty (P::color, Colours::accents[(int) song().getPatterns().size() % Colours::accents.size()], nullptr)
-     .setProperty (P::lengthTicks, song().getTempoMap().ticksPerBar(), nullptr)
+     .setProperty (P::lengthTicks, (juce::int64) newPatternBars * song().getTempoMap().ticksPerBar(), nullptr)
      .setProperty (P::stepTicks, ticksPerQuarter / 4, nullptr) // 16 steps per bar (Spec 6)
      .setProperty (P::swing, 0.0, nullptr);
     p.appendChild (juce::ValueTree (P::notes), nullptr);
