@@ -136,6 +136,13 @@ private:
     /** False for a strip whose centre is scrolled out of view (stripCentreX clamps it). */
     bool isStripCentreVisible (const juce::String& trackId) const;
     juce::Rectangle<int> band() const;
+
+    // Dragging a strip by its name to reorder (the playlist shows the same order).
+    void dragStrip (const juce::String& trackId, int panelX);
+    void dropStrip (const juce::String& trackId);
+    juce::String movingStrip, dropTarget;
+    bool dropAfter = false;
+    int dropX = 0;   // content coordinates
     struct Arrow { juce::String target; juce::Rectangle<int> area; bool sidechainOnly; };
     std::vector<Arrow> arrows() const;
     /** The orange x on a strip at the other end of one of the selected strip's sidechains. */

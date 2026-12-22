@@ -65,6 +65,7 @@ Routing is shown, not hidden in menus: selecting a strip draws its cables (owner
 - **Route to this channel only** makes that strip the output and removes normal sends to other buses. FX and cue sends and sidechains stay.
 - **Click a cable's end** (the ring on the other strip) for the same menu with what can be removed: the output, the send, the sidechain. A strip whose output is removed has no output and is heard only through its sends. The mix bus, cue bus and master always keep theirs.
 - **Click the orange x** on the strip at the other end of a sidechain to remove it. It shows from both ends: with the source selected it is on the ducked strip, with the ducked strip selected it is on the source. Right-clicking a strip's name lists the same removals.
+- **Dragging a strip's name sideways** reorders the strips, and the playlist's tracks with them (one shared order). It never changes routing or groups. The mix bus and master stay pinned.
 - **Hovering a send knob** lights its cable, in the mixer or in a track header.
 - With the mixer closed, the selected track's cables show as thin lines beside the track headers.
 

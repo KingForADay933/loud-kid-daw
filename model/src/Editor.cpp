@@ -762,6 +762,102 @@ juce::String SongEditor::groupTracks (const juce::StringArray& trackIds, const j
     return groupId;
 }
 
+namespace
+{
+/** The track and what travels with it when it moves (see moveTracks). */
+void collectTravellers (const Song& song, const juce::ValueTree& tracks, const Track& track, std::set<juce::String>& out)
+{
+    if (! track.isValid() || ! out.insert (track.getId()).second) return;
+    if (track.getType() == TrackType::group)
+        for (auto& t : song.getTracks())
+            if (t.getGroupId() == track.getId()) collectTravellers (song, tracks, t, out);
+    std::set<juce::String> channels;
+    for (auto& r : track.getRows()) if (r.getOutput().isNotEmpty()) channels.insert (r.getOutput());
+    for (int i = tracks.indexOf (track.state) + 1; i < tracks.getNumChildren(); ++i)
+    {
+        Track next (tracks.getChild (i));
+        if (next.getType() != TrackType::bus || channels.count (next.getId()) == 0) break;
+        out.insert (next.getId());
+    }
+}
+
+bool isPinnedTrack (const Track& t) { return t.getType() == TrackType::master || t.getBusKind() == BusKind::mix; }
+} // namespace
+
+bool SongEditor::moveTracks (const juce::StringArray& trackIds, const juce::String& targetId, bool after,
+                             std::optional<juce::String> group)
+{
+    if (! canEdit()) return false;
+    auto s = song();
+    auto target = s.findTrack (targetId);
+    if (! target.isValid()) return false;
+    auto tracks = doc.getTree().getChildWithName (P::tracks);
+
+    std::set<juce::String> moving;
+    for (auto& id : trackIds)
+        if (auto t = s.findTrack (id); t.isValid() && ! isPinnedTrack (t))
+            collectTravellers (s, tracks, t, moving);
+    if (moving.empty()) return false;
+
+    int place = tracks.indexOf (target.state);
+    if (after)
+    {
+        std::set<juce::String> block;
+        collectTravellers (s, tracks, target, block);
+        for (int i = 0; i < tracks.getNumChildren(); ++i)
+            if (block.count (tracks.getChild (i)[P::id].toString()) > 0) place = juce::jmax (place, i);
+        ++place;
+    }
+    for (int i = 0; i < tracks.getNumChildren(); ++i)
+        if (isPinnedTrack (Track (tracks.getChild (i)))) { place = juce::jmin (place, i); break; }
+
+    // The order wanted: everything that stays, with the moving tracks put in at `place`.
+    std::vector<juce::ValueTree> wanted, movers;
+    for (auto t : tracks)
+        if (moving.count (t[P::id].toString()) > 0) movers.push_back (t);
+    for (int i = 0; i <= tracks.getNumChildren(); ++i)
+    {
+        if (i == place) wanted.insert (wanted.end(), movers.begin(), movers.end());
+        if (i < tracks.getNumChildren() && moving.count (tracks.getChild (i)[P::id].toString()) == 0)
+            wanted.push_back (tracks.getChild (i));
+    }
+
+    // Who changes group: the tracks asked for, not what travels with them.
+    std::vector<Track> regrouped;
+    if (group && (group->isEmpty() || s.findTrack (*group).getType() == TrackType::group))
+        for (auto& id : trackIds)
+        {
+            auto t = s.findTrack (id);
+            if (! t.isValid() || t.isBus() || t.getGroupId() == *group) continue;
+            if (t.getGroupId().isNotEmpty() && moving.count (t.getGroupId()) > 0) continue;   // its group moves too
+            regrouped.push_back (t);
+        }
+
+    bool sameOrder = true;
+    for (int i = 0; i < tracks.getNumChildren(); ++i) sameOrder = sameOrder && tracks.getChild (i) == wanted[(size_t) i];
+    if (sameOrder && regrouped.empty()) return false;
+
+    ScopedCommand cmd (doc, moving.size() > 1 ? "Move tracks" : "Move track");
+    auto* um = cmd.um();
+    for (auto& t : regrouped)
+    {
+        if (group->isNotEmpty())
+        {
+            if (! wouldLoop (t.getId(), *group)) t.state.setProperty (P::output, *group, um);
+        }
+        else if (t.getOutput() == t.getGroupId())
+        {
+            const auto fed = s.findTrack (t.getGroupId()).getOutput();
+            t.state.setProperty (P::output, fed.isNotEmpty() ? fed : s.getMixBus().getId(), um);
+        }
+        t.state.setProperty (P::group, group->isEmpty() ? juce::var() : juce::var (*group), um);
+    }
+    for (int i = 0; i < (int) wanted.size(); ++i)
+        if (const int from = tracks.indexOf (wanted[(size_t) i]); from != i)
+            tracks.moveChild (from, i, um);
+    return true;
+}
+
 juce::String SongEditor::addVocalBooth (const juce::String& name, const juce::String& input,
                                         bool withCueBus, bool directMonitoring)
 {
