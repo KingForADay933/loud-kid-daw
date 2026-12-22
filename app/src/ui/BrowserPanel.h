@@ -52,6 +52,11 @@ public:
     juce::String getTooltip() override;
 
     std::function<void()> onImportAudio;
+    /** The button beside the search box: hide at the window's edge, or stay open. */
+    std::function<void()> onToggleAutoHide;
+    /** How that button looks; the window decides where the panel goes. */
+    void setAutoHide (bool);
+    bool isTyping() const { return search.hasKeyboardFocus (true); }
     /** The note of the step grid's selected note row, or -1 ("Preview at row note"). */
     std::function<int()> selectedRowNote;
     /** Documents/Loud Kid Audio/Campus/Captures: what Capture keeps while stopped (Spec 19). */
@@ -137,6 +142,14 @@ private:
     library::LibraryIndex* index = nullptr;
     library::LibraryScanner* scanner = nullptr;
     juce::TextEditor search;
+    /** A pin: lit while the browser stays open, hollow and tilted while it auto-hides. */
+    struct PinButton final : juce::Button
+    {
+        PinButton() : juce::Button ("Pin") {}
+        bool pinned = true;
+        void paintButton (juce::Graphics&, bool highlighted, bool down) override;
+    };
+    PinButton pin;
     std::vector<Chip> chips;
     library::Query query;
     juce::String place;                 // everywhere, favourites, a folder path, or a * place

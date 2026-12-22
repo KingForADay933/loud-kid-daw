@@ -69,6 +69,7 @@ std::vector<KeyBinding> makeKeymap()
         { Command::waveShorter,      "Waveform shorter (last selected track)", "Ctrl+Alt+[", "Pro Tools", { key ('[', ctrl | alt) } },
         { Command::waveReset,        "Waveform height back to normal", "Ctrl+Alt+\\", "Campus", { key ('\\', ctrl | alt) } },
         { Command::toggleBrowser,    "Sound browser",            "F8",               "FL Studio", { key (K::F8Key) } },
+        { Command::toggleBrowserAutoHide, "Auto-hide sound browser", "Shift+F8",     "Campus", { key (K::F8Key, shift) } },
         { Command::toggleHelp,       "Help strip",               "F1",               "Campus", { key (K::F1Key) } },
         { Command::toggleMixer,      "Mixer",                    "F9",               "FL Studio", { key (K::F9Key) } },
         { Command::toggleSnap,       "Snap on / off",            "Ctrl+Shift+N",     "Campus", { key ('N', ctrl | shift) } },

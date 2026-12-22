@@ -34,7 +34,7 @@ enum class Command
     // capture (Spec 19)
     capture, toggleCaptureBuffer,
     // sound browser (Spec 20)
-    findSound, soundAlikeNext, soundAlikePrevious,
+    findSound, soundAlikeNext, soundAlikePrevious, toggleBrowserAutoHide,
     // render in place (Spec 21)
     renderInPlace, consolidate,
 };

@@ -1,5 +1,6 @@
 // LKA Campus sound browser (Spec 20). AGPLv3.
 #include "BrowserPanel.h"
+#include "Tips.h"
 #include "NameBox.h"
 #include "PatternLogic.h"
 #include "PluginHost.h"
@@ -45,6 +46,11 @@ BrowserPanel::BrowserPanel (TimelineState& s) : state (s)
     search.setSelectAllWhenFocused (true);
     search.setTooltip ("Search sounds by name or tag (Ctrl+F)");
     addAndMakeVisible (search);
+    pin.setWantsKeyboardFocus (false);
+    pin.setMouseClickGrabsKeyboardFocus (false);
+    pin.onClick = [this] { if (onToggleAutoHide) onToggleAutoHide(); };
+    addAndMakeVisible (pin);
+    setAutoHide (false);
     rebuild();
     startTimer (500);
 }
@@ -108,6 +114,34 @@ void BrowserPanel::refresh()
 void BrowserPanel::libraryChanged()
 {
     runQuery();
+}
+
+void BrowserPanel::setAutoHide (bool on)
+{
+    pin.pinned = ! on;
+    pin.setTooltip (tips::withKeys (on ? "Keep the browser open" : "Auto-hide: tuck the browser away at the left edge", Command::toggleBrowserAutoHide));
+    pin.repaint();
+}
+
+void BrowserPanel::PinButton::paintButton (juce::Graphics& g, bool highlighted, bool)
+{
+    const auto area = getLocalBounds().toFloat().reduced (3.0f);
+    if (highlighted)
+    {
+        g.setColour (Pal::raised());
+        g.fillRoundedRectangle (area, 5.0f);
+    }
+    // A pushpin: head, collar and needle, 14 px tall.
+    juce::Path head;
+    head.addRoundedRectangle (-3.0f, -7.0f, 6.0f, 7.0f, 1.0f);
+    head.addRoundedRectangle (-5.0f, 0.0f, 10.0f, 2.0f, 1.0f);
+    juce::Path needle;
+    needle.addRectangle (-0.6f, 2.0f, 1.2f, 5.0f);
+    const auto place = juce::AffineTransform::rotation (pinned ? 0.0f : juce::MathConstants<float>::pi / 4.0f)
+                           .translated (area.getCentreX(), area.getCentreY());
+    g.setColour (pinned ? Pal::yellow() : highlighted ? Pal::text() : Pal::muted());
+    if (pinned) g.fillPath (head, place); else g.strokePath (head, juce::PathStrokeType (1.2f), place);
+    g.fillPath (needle, place);
 }
 
 void BrowserPanel::focusSearch()
@@ -527,7 +561,8 @@ int BrowserPanel::expanderRight (const Item& it) const
 
 void BrowserPanel::resized()
 {
-    search.setBounds (8, 8, getWidth() - 16, searchHeight);
+    search.setBounds (8, 8, getWidth() - 16 - searchHeight, searchHeight);
+    pin.setBounds (getWidth() - 4 - searchHeight, 8, searchHeight, searchHeight);
     layoutChips();
 }
 

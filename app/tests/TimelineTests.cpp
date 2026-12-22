@@ -570,6 +570,7 @@ void runInstrumentTests (int& checks, int& failures); // InstrumentTests.cpp (80
 void runTrackOrderTests (int& checks, int& failures); // TrackOrderTests.cpp (dragging headers)
 void runTrackSizesTests (int& checks, int& failures); // TrackSizesTests.cpp (presets, take lane sizes)
 void runWaveTests (int& checks, int& failures); // WaveTests.cpp (detailed waveforms)
+void runEdgePanelTests (int& checks, int& failures); // EdgePanelTests.cpp (auto-hide browser)
 
 int main()
 {
@@ -593,6 +594,7 @@ int main()
     runRenderTests (checks, failures);
     runInstrumentTests (checks, failures);
     runWaveTests (checks, failures);
+    runEdgePanelTests (checks, failures);
     runTrackOrderTests (checks, failures);
     runTrackSizesTests (checks, failures);
     std::printf ("\n%d checks, %d failed\n", checks, failures);

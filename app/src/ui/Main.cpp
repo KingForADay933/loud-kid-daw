@@ -26,6 +26,7 @@
 //                                  34 detailed waveforms zoomed all the way in on the vocal
 //                                  36 waveform height per track: a vocal stretched, the guitar squashed,
 //                                  37 the same tracks at the normal height
+//                                  44 auto-hide browser: tucked away at the left edge, 45 slid out
 //                                  opens the demo, saves a picture of the window, then quits
 //   Campus --no-audio              runs without the audio engine (silent; the playhead still moves)
 //   Campus --bounce out.wav [--seconds N] [--pattern] [song.campus]
@@ -997,6 +998,13 @@ private:
             s.range.start = bar * 4;
             s.range.end = bar * 6;
             main.resized();
+        }
+        else if (scene == 44 || scene == 45)
+        {
+            // Auto-hide: only the strip at the left edge, then the browser over the timeline.
+            main.waitForLibrary (20000);
+            main.setBrowserAutoHide (true);
+            if (scene == 45) main.showBrowser();
         }
         else if (scene == 23 || scene == 24)
         {
