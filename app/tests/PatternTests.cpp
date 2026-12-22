@@ -296,6 +296,18 @@ void testPlayheadInPattern()
 }
 } // namespace
 
+void testNoteEdges()
+{
+    std::printf ("Piano roll: where a note's right edge stretches it (press and hover pointer)\n");
+    for (auto t : { Tool::draw, Tool::paint, Tool::smart, Tool::select })
+        check (edgeStretches (t, false, false, false), nameOf (t) + " stretches from the edge");
+    for (auto t : { Tool::slice, Tool::slip, Tool::mute, Tool::erase, Tool::playback })
+        check (! edgeStretches (t, false, false, false), nameOf (t) + " does its own thing on the edge");
+    for (auto t : allTools)
+        check (! edgeStretches (t, true, false, false) && ! edgeStretches (t, false, false, true), nameOf (t) + ": Ctrl selects, right-click deletes");
+    check (edgeStretches (Tool::draw, false, true, false) && ! edgeStretches (Tool::select, false, true, false), "Shift only matters to Select");
+}
+
 int runPatternTests (int& checks, int& failures)
 {
     testKeys();
@@ -305,6 +317,7 @@ int runPatternTests (int& checks, int& failures)
     testScales();
     testChords();
     testGhostsAndFold();
+    testNoteEdges();
     testPlayheadInPattern();
     checks += pchecks;
     failures += pfailures;

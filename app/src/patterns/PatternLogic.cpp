@@ -515,6 +515,24 @@ std::vector<int> foldedRows (Fold fold, SongKey key, const std::vector<int>& use
     return { rows.begin(), rows.end() };
 }
 
+bool edgeStretches (Tool tool, bool ctrlDown, bool shiftDown, bool rightButton)
+{
+    if (ctrlDown || rightButton) return false;   // Ctrl-drag selects, right-click deletes
+    switch (tool)
+    {
+        case Tool::draw:
+        case Tool::paint:
+        case Tool::smart:    return true;
+        case Tool::select:   return ! shiftDown;   // Shift-click adds to the selection
+        case Tool::slice:
+        case Tool::slip:
+        case Tool::mute:
+        case Tool::erase:
+        case Tool::playback: break;
+    }
+    return false;
+}
+
 // ---- The playhead inside a pattern ----------------------------------------------------------
 
 namespace

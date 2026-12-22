@@ -5,6 +5,7 @@
 // (app/tests/PatternTests.cpp) and both panels share one set of rules.
 #pragma once
 #include "Editor.h"
+#include "Tools.h"
 
 namespace campus::patterns
 {
@@ -169,6 +170,14 @@ enum class Fold { off, scale, used };
     hold an out-of-key note. Used: rows holding a note of the row or its ghosts (all rows when
     there are none, so an empty row can still be drawn on). */
 std::vector<int> foldedRows (Fold, SongKey, const std::vector<int>& rowNotesUsed, const std::vector<int>& ghostNotesUsed);
+
+// ---- Note edges ----------------------------------------------------------------------------
+
+/** True when pressing a note's right edge in the piano roll stretches it (rather than selecting,
+    deleting, muting, slicing, ...). The press and the hover pointer both ask this, so the
+    left-right arrows show exactly where a drag would stretch. */
+bool edgeStretches (Tool, bool ctrlDown, bool shiftDown, bool rightButton);
+
 // ---- The playhead inside a pattern ----------------------------------------------------------
 
 /** Where the song position `songTick` falls inside a pattern, or -1 in Song mode when no clip of

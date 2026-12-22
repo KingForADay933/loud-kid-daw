@@ -448,6 +448,22 @@ public:
         return best;
     }
 
+    /** Left-right arrows wherever a press would stretch a note, the plain pointer elsewhere. Left
+        alone during a drag, so a stretch keeps its arrows when the mouse runs ahead of the edge. */
+    void updateCursor (juce::Point<float> pos, const juce::ModifierKeys& mods)
+    {
+        if (drag != Drag::none) return;
+        const bool stretches = noteArea().toFloat().contains (pos) && ! isListenClick (mods)
+                            && edgeStretches (ui.state.tools.getActive(), mods.isCommandDown(), mods.isShiftDown(), mods.isPopupMenu())
+                            && hitAt (pos).edge;
+        setMouseCursor (stretches ? juce::MouseCursor::LeftRightResizeCursor : juce::MouseCursor::NormalCursor);
+    }
+    /** The same, for changes under a still mouse: a tool key, Ctrl, Alt, scrolling, undo. */
+    void updateCursor()
+    {
+        if (isMouseOver()) updateCursor (getMouseXYRelative().toFloat(), juce::ModifierKeys::currentModifiers);
+    }
+
     // ---- gestures ----
 
     enum class Drag { none, draw, move, stretch, box, paint, erase, velocity, audition, slip, ruler, mute, listen } drag = Drag::none;
@@ -638,7 +654,7 @@ public:
                 return;
             }
             if (panel.selection.count (hit.index) == 0) select ({ hit.index });
-            if (hit.edge && tool != Tool::slip)
+            if (hit.edge && edgeStretches (tool, e.mods.isCommandDown(), e.mods.isShiftDown(), e.mods.isPopupMenu()))
             {
                 capture (selectionVector());
                 begin ("Stretch notes");
@@ -845,8 +861,16 @@ public:
         panel.refresh();
     }
 
+    void modifierKeysChanged (const juce::ModifierKeys& mods) override
+    {
+        updateCursor();
+        juce::Component::modifierKeysChanged (mods);
+    }
+
     void mouseMove (const juce::MouseEvent& e) override
     {
+        updateCursor (e.position, e.mods);
+
         // Chord tool: a ghost of the chord a click would draw, and its name in the toolbar.
         auto p = pattern();
         std::optional<StampedChord> next;
@@ -944,6 +968,7 @@ public:
             topNote += dy > 0 ? 3.0 : -3.0;
         }
         clampTop();
+        updateCursor (e.position, e.mods);
         repaint();
     }
 
@@ -1185,6 +1210,7 @@ void PianoRollPanel::refresh()
 
     resized();
     repaint();
+    canvas->updateCursor();
     canvas->repaint();
     inspector->repaint();
 }
