@@ -1,4 +1,4 @@
-// LKA Campus bottom panel: tabs under the timeline with Maximise / Restore (Specs 6, 13). AGPLv3.
+// LKA Campus bottom panel: tabs under the timeline with Collapse and Maximise (Specs 6, 13). AGPLv3.
 //
 // The step grid and the piano roll open here, docked under the arrangement (owner, 11 Dec 2026).
 // Maximise gives the panel the whole window below the transport bar; Restore puts it back. The
@@ -22,10 +22,15 @@ public:
 
     bool isMaximised() const { return maximised; }
     void setMaximised (bool);
+    /** Down to just the tab strip, so the timeline has the window. Picking a tab, dragging the
+        strip up or the button opens it again. */
+    bool isCollapsed() const { return collapsed; }
+    void setCollapsed (bool);
     int getPanelHeight() const { return height; }
     void setPanelHeight (int h) { height = juce::jmax (minHeight, h); }
 
-    /** A tab was toggled off: back to the small default height, never taller than it was, and
+    /** A tab was toggled off: back to the strip if the tab was opened from there, else to the
+        small default height, never taller than it was, and
         low enough in `available` (timeline plus panel) that the timeline is the bigger part. */
     void shrinkToDefault (int available);
 
@@ -50,7 +55,10 @@ private:
     struct Tab { juce::String name; juce::Component* content; juce::Rectangle<int> area; juce::String tip; };
     std::vector<Tab> tabs;
     int current = 0, height = defaultHeight, dragStartHeight = 0;
-    bool maximised = false, resizing = false;
+    void updateButtons();
+    bool maximised = false, resizing = false, collapsed = false;
+    bool openedFromStrip = false;   // a tab was picked while collapsed: toggling it off collapses again
+    ChipButton collapseButton { "Collapse" };
     ChipButton maxButton { "Maximise" };
 };
 } // namespace campus

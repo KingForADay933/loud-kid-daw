@@ -82,13 +82,14 @@ MainComponent::MainComponent (std::unique_ptr<Transport> t)
     bottom.onTabChanged = [this] (int tab)
     {
         // The mixer's strips need more height than the grid: grow the panel when it shows.
-        if (tab == mixerTab && bottom.getPanelHeight() < MixerPanel::defaultHeight + BottomPanel::tabHeight)
+        if (tab == mixerTab && ! bottom.isCollapsed() && bottom.getPanelHeight() < MixerPanel::defaultHeight + BottomPanel::tabHeight)
         {
             bottom.setPanelHeight (MixerPanel::defaultHeight + BottomPanel::tabHeight);
             juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<MainComponent> (this)] { if (sp) sp->resized(); });
         }
         if (tab != mixerTab && tab != pitchTab) lastPatternTab = tab;
-        topBar.setMixerOpen (tab == mixerTab);
+        topBar.setMixerOpen (isTabShowing (mixerTab));
+        if (bottom.isCollapsed()) grabKeyboardFocus();
     };
 
     state.onChanged = [this] { refresher.triggerAsyncUpdate(); };
@@ -368,7 +369,7 @@ void MainComponent::refreshAll()
     mixer.refresh();
     syncPitchFolder();
     pitchPanel.refresh();
-    topBar.setMixerOpen (bottom.getCurrentTab() == mixerTab);
+    topBar.setMixerOpen (isTabShowing (mixerTab));
     if (onTitleChanged)
         onTitleChanged (session.getSongName() + (session.getDocument().isDirty() ? " *" : "") + " - Campus");
     menuItemsChanged();
@@ -405,7 +406,7 @@ void MainComponent::resized()
     if (browserOpen && ! maxed) browser.setBounds (r.removeFromLeft (browserWidth));
     timeline.setVisible (! maxed);
     if (maxed) { bottom.setBounds (r); return; }
-    const int h = juce::jlimit (BottomPanel::minHeight, juce::jmax (BottomPanel::minHeight, r.getHeight() - 160), bottom.getPanelHeight());
+    const int h = bottom.isCollapsed() ? BottomPanel::tabHeight : juce::jlimit (BottomPanel::minHeight, juce::jmax (BottomPanel::minHeight, r.getHeight() - 160), bottom.getPanelHeight());
     bottom.setBounds (r.removeFromBottom (h));
     timeline.setBounds (r);
     if (booth.isVisible())
@@ -910,7 +911,7 @@ void MainComponent::setMixerOpen (bool open, bool maximise)
     // mockups). It needs more height than the grid, so the panel grows to fit when it opens.
     if (! open)
     {
-        if (bottom.getCurrentTab() == mixerTab) closeBottomTab();
+        if (isTabShowing (mixerTab)) closeBottomTab();
         return;
     }
     bottom.showTab (mixerTab);
@@ -919,6 +920,13 @@ void MainComponent::setMixerOpen (bool open, bool maximise)
     bottom.setMaximised (maximise);
     topBar.setMixerOpen (true);
     resized();
+}
+
+bool MainComponent::secondPressCloses (int tab) const
+{
+    if (! isTabShowing (tab)) return false;
+    return bottom.isMaximised() || bottom.getPanelHeight() > BottomPanel::defaultHeight
+        || bottom.getCurrentContent()->hasKeyboardFocus (true);
 }
 
 void MainComponent::closeBottomTab()
@@ -1389,7 +1397,7 @@ void MainComponent::perform (Command c)
             break;
         case Command::toggleBrowser: browserOpen = ! browserOpen; resized(); break;
         case Command::toggleHelp: state.helpStripOn = ! state.helpStripOn; resized(); repaint(); break;
-        case Command::toggleMixer: setMixerOpen (bottom.getCurrentTab() != mixerTab, bottom.isMaximised()); break;
+        case Command::toggleMixer: setMixerOpen (! isTabShowing (mixerTab), bottom.isMaximised()); break;
         case Command::toggleSnap: state.snap.enabled = ! state.snap.enabled; break;
         case Command::insertPattern:
         {
@@ -1402,8 +1410,13 @@ void MainComponent::perform (Command c)
             else { state.selectedClips = { clip }; say (p.getName() + " placed at " + formatBarsBeats (playhead, map) + "."); }
             break;
         }
-        case Command::showStepGrid: bottom.showTab (0); grid.grabKeyboardFocus(); break;
-        case Command::showPianoRoll: bottom.showTab (1); piano.frameNotes(); piano.grabKeyboardFocus(); break;
+        case Command::showStepGrid:
+            if (secondPressCloses (0)) { closeBottomTab(); break; }
+            bottom.showTab (0); grid.grabKeyboardFocus(); break;
+        case Command::showPianoRoll:
+            if (secondPressCloses (1)) { closeBottomTab(); break; }
+            bottom.showTab (1); piano.frameNotes(); piano.grabKeyboardFocus(); break;
+        case Command::collapsePanel: bottom.setCollapsed (! bottom.isCollapsed()); break;
         case Command::maximisePanel: bottom.setMaximised (! bottom.isMaximised()); break;
         case Command::showAutomationLane:
         {
@@ -1474,7 +1487,7 @@ void MainComponent::perform (Command c)
         }
         case Command::showPitch:
             // Ctrl+Shift+T again closes it (back to the grid or piano roll, small).
-            if (bottom.getCurrentTab() == pitchTab) { closeBottomTab(); break; }
+            if (isTabShowing (pitchTab)) { closeBottomTab(); break; }
             syncPitchFolder();
             if (! pitchPanel.openSelection() && pitchPanel.getPieces().empty())
                 say ("Record a vocal take first, or select an audio clip, then press Ctrl+Shift+T to tune it.");
@@ -1748,11 +1761,12 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
             item (Command::toggleSnap, true, state.snap.enabled);
             item (Command::toggleGainLine, true, state.showGainLine);
             item (Command::toggleBrowser, true, browserOpen);
-            item (Command::showStepGrid, true, bottom.getCurrentTab() == 0);
-            item (Command::showPianoRoll, true, bottom.getCurrentTab() == 1);
-            item (Command::showPitch, true, bottom.getCurrentTab() == pitchTab);
+            item (Command::showStepGrid, true, isTabShowing (0));
+            item (Command::showPianoRoll, true, isTabShowing (1));
+            item (Command::showPitch, true, isTabShowing (pitchTab));
             item (Command::maximisePanel, true, bottom.isMaximised());
-            item (Command::toggleMixer, true, bottom.getCurrentTab() == mixerTab);
+            item (Command::collapsePanel, true, bottom.isCollapsed());
+            item (Command::toggleMixer, true, isTabShowing (mixerTab));
             item (Command::toggleHelp, true, state.helpStripOn);
             break;
         case 3:

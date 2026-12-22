@@ -10,7 +10,12 @@ BottomPanel::BottomPanel()
     maxButton.setTooltip ("Maximise this panel, or restore it (F11)");
     maxButton.onClick = [this] { setMaximised (! maximised); };
     addAndMakeVisible (maxButton);
-    getProperties().set ("help", "Drag the top edge to make the panel taller or shorter. Double-click the tabs to maximise.");
+    collapseButton.setWantsKeyboardFocus (false);
+    collapseButton.getProperties().set ("help", "Collapse shrinks this panel to its tabs so the playlist gets the window; Expand or any tab opens it again. Shift+F11");
+    collapseButton.setTooltip ("Collapse this panel to its tabs, or open it again (Shift+F11)");
+    collapseButton.onClick = [this] { setCollapsed (! collapsed); };
+    addAndMakeVisible (collapseButton);
+    getProperties().set ("help", "Drag the top edge to make the panel taller or shorter, or all the way down to collapse it. Double-click the tabs to maximise.");
 }
 
 void BottomPanel::addTab (const juce::String& name, juce::Component& content, const juce::String& help)
@@ -26,11 +31,19 @@ void BottomPanel::showTab (int index)
 {
     if (tabs.empty()) return;
     current = juce::jlimit (0, (int) tabs.size() - 1, index);
+    const bool expanding = collapsed;
+    if (collapsed)
+    {
+        collapsed = false;
+        openedFromStrip = true;
+        updateButtons();
+    }
     for (int i = 0; i < (int) tabs.size(); ++i)
         tabs[(size_t) i].content->setVisible (i == current);
     resized();
     repaint();
     if (onTabChanged) onTabChanged (current);
+    if (expanding && onLayoutChanged) onLayoutChanged();
 }
 
 juce::Component* BottomPanel::getCurrentContent() const
@@ -40,18 +53,45 @@ juce::Component* BottomPanel::getCurrentContent() const
 
 void BottomPanel::setMaximised (bool m)
 {
+    if (m && collapsed) showTab (current);
     maximised = m;
-    maxButton.setButtonText (m ? "Restore" : "Maximise");
-    maxButton.setToggleState (m, juce::dontSendNotification);
+    updateButtons();
     if (onLayoutChanged) onLayoutChanged();
     resized();
     repaint();
 }
 
+void BottomPanel::updateButtons()
+{
+    maxButton.setButtonText (maximised ? "Restore" : "Maximise");
+    maxButton.setToggleState (maximised, juce::dontSendNotification);
+    collapseButton.setButtonText (collapsed ? "Expand" : "Collapse");
+}
+
+void BottomPanel::setCollapsed (bool c)
+{
+    if (c == collapsed || tabs.empty()) return;
+    if (c)
+    {
+        collapsed = true;
+        maximised = false;
+        updateButtons();
+        if (onLayoutChanged) onLayoutChanged();
+        if (onTabChanged) onTabChanged (current);
+        getCurrentContent()->setVisible (false);   // last: the window has taken the keyboard by now
+        resized();
+        repaint();
+    }
+    else
+        showTab (current);
+    openedFromStrip = false;
+}
+
 void BottomPanel::shrinkToDefault (int available)
 {
     setPanelHeight (juce::jmin (height, defaultHeight, available * 45 / 100));
-    setMaximised (false);
+    if (openedFromStrip) setCollapsed (true);
+    else setMaximised (false);
 }
 
 void BottomPanel::paint (juce::Graphics& g)
@@ -70,7 +110,7 @@ void BottomPanel::paint (juce::Graphics& g)
     for (int i = 0; i < (int) tabs.size(); ++i)
     {
         auto& t = tabs[(size_t) i];
-        const bool on = i == current;
+        const bool on = i == current && ! collapsed;
         if (on)
         {
             g.setColour (Pal::bg());
@@ -96,7 +136,8 @@ void BottomPanel::resized()
         x += w + 2;
     }
     maxButton.setBounds (strip.removeFromRight (maxButton.idealWidth() + 10).withTrimmedRight (10).withSizeKeepingCentre (maxButton.idealWidth(), 22));
-    if (auto* c = getCurrentContent()) c->setBounds (r);
+    collapseButton.setBounds (strip.removeFromRight (collapseButton.idealWidth() + 6).withTrimmedRight (6).withSizeKeepingCentre (collapseButton.idealWidth(), 22));
+    if (auto* c = getCurrentContent(); c != nullptr && ! collapsed) c->setBounds (r);
 }
 
 void BottomPanel::mouseMove (const juce::MouseEvent& e)
@@ -107,7 +148,7 @@ void BottomPanel::mouseMove (const juce::MouseEvent& e)
 void BottomPanel::mouseDown (const juce::MouseEvent& e)
 {
     resizing = ! maximised && e.y < dragZone;
-    dragStartHeight = height;
+    dragStartHeight = collapsed ? tabHeight : height;
     if (resizing) return;
     for (int i = 0; i < (int) tabs.size(); ++i)
         if (tabs[(size_t) i].area.contains (e.getPosition())) showTab (i);
@@ -117,7 +158,11 @@ void BottomPanel::mouseDrag (const juce::MouseEvent& e)
 {
     if (! resizing) return;
     const int maxH = getParentComponent() != nullptr ? getParentComponent()->getHeight() - 200 : 900;
-    height = juce::jlimit (minHeight, juce::jmax (minHeight, maxH), dragStartHeight - e.getDistanceFromDragStartY());
+    const int wanted = dragStartHeight - e.getDistanceFromDragStartY();
+    // Dragged well under the smallest height, it collapses to the strip; dragged back up, it opens.
+    if (wanted < minHeight / 2) { setCollapsed (true); return; }
+    height = juce::jlimit (minHeight, juce::jmax (minHeight, maxH), wanted);
+    if (collapsed) setCollapsed (false);
     if (onLayoutChanged) onLayoutChanged();
 }
 
@@ -130,7 +175,7 @@ void BottomPanel::mouseDoubleClick (const juce::MouseEvent& e)
 juce::String BottomPanel::getTooltip()
 {
     const auto pos = getMouseXYRelative();
-    if (! maximised && pos.y < dragZone) return "Drag to make the panel taller or shorter";
+    if (! maximised && pos.y < dragZone) return collapsed ? "Drag up to open the panel" : "Drag to make the panel taller or shorter, or down to collapse it";
     for (auto& t : tabs)
         if (t.area.contains (pos)) return t.tip + ". Double-click to maximise";
     return {};
