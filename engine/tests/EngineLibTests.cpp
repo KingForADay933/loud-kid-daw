@@ -615,6 +615,7 @@ void testPatterns()
     const auto kick = rig.ed->addRow (kit, "Kick", RowKind::hit, "A1", 60);
     const auto bass = rig.ed->addRow (kit, "808", RowKind::note, "A7", 36);
     const auto pat = rig.ed->addPattern (kit, "Beat");
+    rig.ed->setPatternBars (pat, 1);
     rig.ed->setStep (pat, kick, 0, true);
     rig.ed->setStep (pat, kick, 4, true, 90);
     rig.ed->addNote (pat, bass, 480, 240, 100, 41);
@@ -668,6 +669,7 @@ void testPatterns()
     const auto k2 = pm.ed->addTrack (TrackType::instrument, "Kit");
     const auto row = pm.ed->addRow (k2, "Kick", RowKind::hit, "A1", 60);
     const auto p2 = pm.ed->addPattern (k2, "Beat");
+    pm.ed->setPatternBars (p2, 1);
     pm.ed->setStep (p2, row, 0, true);
     pm.ed->setStep (p2, row, 8, true);
     pm.rebuild();

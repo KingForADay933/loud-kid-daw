@@ -41,6 +41,7 @@ struct Rig
         ed.setPlayMode (PlayMode::song);
         kit = song().getTracks().front().getId();
         beat = song().getPatterns().front().getId();
+        ed.setPatternBars (beat, 1);   // these tests count in one-bar loops
         verb = ed.addTrack (TrackType::bus, "Verb", BusKind::fx);   // every strip gets a send to it
         doc->getUndoManager().clearUndoHistory();
     }

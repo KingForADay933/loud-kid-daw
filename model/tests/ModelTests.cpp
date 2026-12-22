@@ -82,6 +82,7 @@ std::unique_ptr<SongDocument> fixtureSong()
     ed.setTempo (140.0);
     const auto kit = trackNamed (s, "Kit");
     const auto beat = s.getPatterns().front().getId();
+    ed.setPatternBars (beat, 1);
     const auto rows = kit.getRows();
     ed.setStep (beat, rows[0].getId(), 0, true);
     ed.setStep (beat, rows[0].getId(), 8, true);
@@ -227,8 +228,8 @@ static void testNewSong()
             && fx[1].getName() == "Delay" && fx[1].getStrip().getInsertInSlot (0).getType() == InsertType::delay, "FX buses A Reverb and B Delay (Spec 25)");
     expect (kit.getStrip().getSends().size() == 2, "Kit has a send knob for each");
     auto pats = s.getPatterns();
-    expect (pats.size() == 1 && pats[0].getName() == "Beat 1" && pats[0].getLengthTicks() == 3840 && pats[0].getStepTicks() == 240,
-            "one empty one-bar Beat 1, 16 steps");
+    expect (pats.size() == 1 && pats[0].getName() == "Beat 1" && pats[0].getLengthTicks() == 3840 * 4 && pats[0].getStepTicks() == 240,
+            "one empty four-bar Beat 1 of 1/16 steps");
     expect (pats[0].getTrackId() == kit.getId(), "Beat 1 belongs to Kit");
     expect (! doc->isDirty() && ! doc->getUndoManager().canUndo(), "new song: clean, nothing to undo");
     expect (s.getTracks().back().getType() == TrackType::master, "master is last");
@@ -882,6 +883,7 @@ static void testPatterns()
     auto kit = trackNamed (s, "Kit");
     const auto lane = kit.getLanes().front().getId();
     const auto beat = s.getPatterns().front().getId();
+    ed.setPatternBars (beat, 1);
     const auto kick = kit.getRows()[0].getId();
     const auto bass = kit.getRows()[6].getId();
 
@@ -1721,6 +1723,7 @@ static void testPatternEditing()
     auto s = doc->getSong();
     auto kit = trackNamed (s, "Kit");
     const auto beat = s.getPatterns().front().getId();
+    ed.setPatternBars (beat, 1);
     const auto kick = kit.getRows()[0].getId();
     const auto bass = kit.getRows()[6].getId();
     auto notes = [&] { return s.findPattern (beat).getNotes(); };

@@ -53,6 +53,7 @@ void testCells()
     auto s = doc->getSong();
     auto kit = s.getTracks().front();
     const auto beat = s.getPatterns().front().getId();
+    ed.setPatternBars (beat, 1);
     const auto keys = kit.getRows()[7].getId();
     const auto kick = kit.getRows()[0].getId();
 
@@ -85,6 +86,7 @@ void testPianoRollEdits()
     auto s = doc->getSong();
     auto kit = s.getTracks().front();
     const auto beat = s.getPatterns().front().getId();
+    ed.setPatternBars (beat, 1);
     const auto keys = kit.getRows()[7].getId();
     const SongKey cMajor { 0, Scale::major };
     auto pat = [&] { return s.findPattern (beat); };

@@ -463,6 +463,7 @@ struct SongRig
         ed->setInstrument (synthTrack, refOf (synth));
         const auto row = ed->addRow (synthTrack, "Keys", RowKind::note, "", 69);
         pattern = ed->addPattern (synthTrack, "Riff");
+        ed->setPatternBars (pattern, 1);
         ed->addNote (pattern, row, 0, 3840, 100, 69);
         ed->addPatternClip (doc->getSong().findTrack (synthTrack).getLanes().front().getId(), pattern, 0);
     }
