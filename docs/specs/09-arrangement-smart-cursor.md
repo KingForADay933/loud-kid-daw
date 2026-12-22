@@ -50,7 +50,7 @@ The same letters pick the same tools in the piano roll (Spec 13) where the tool 
 These rules keep recording and editing the same whatever tool is on, so no tool can trap a user.
 
 - **Edges trim.** The left and right 6 px of a clip trim it in every tool. Audio can be revealed up to the file's ends, including recorded handles (Spec 4). Trimming a pattern clip's left edge starts it partway into the pattern (Spec 6).
-- **Top corners fade** on audio clips in every tool (see Fades).
+- **Top corners fade** on audio clips in every tool, and a fade already drawn is grabbed by the square at the top of its line, wherever that is on the clip (see Fades).
 - **Ctrl-drag selects a time range** in every tool, across one or more tracks. That range is what selection record (Ctrl+Space, Spec 8), split, delete and loop use.
 - **Shift-drag a clip** copies it, in every tool (as in FL Studio).
 - **Alt** turns snap off for the drag.
@@ -142,7 +142,7 @@ Every fade has three handles, so it is shaped on the clip by ear rather than in 
 
 | Handle | Where | Drag does |
 | --- | --- | --- |
-| Length | The fade corner at the top of the clip | Sets how long the fade is |
+| Length | The square at the top of the fade line; the top corner when there is no fade yet | Sets how long the fade is, moving from where it was. It wins over whatever is under it: a take clip's name bar, the gain line, the Smart tool's halves |
 | Curve | A dot in the middle of the fade line | Up or down bends it from linear towards slow or fast. Shift+right-click a fade for presets: Linear, Smooth (S-curve), Fast, Slow |
 | Crossover | Where two fades cross, on a crossfade | Left or right moves where the clips swap; up or down moves between equal power (no dip, for vocals and music) and equal gain (for identical audio). Shown whenever the mouse is over a crossfade |
 
