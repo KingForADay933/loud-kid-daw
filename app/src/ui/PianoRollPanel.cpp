@@ -1460,7 +1460,7 @@ bool PianoRollPanel::keyPressed (const juce::KeyPress& key)
     auto r = ui.row();
     const auto mods = key.getModifiers();
     const int code = key.getKeyCode();
-    if (code == juce::KeyPress::F11Key) { if (onToggleMaximise) onToggleMaximise(); return true; }
+    if (code == juce::KeyPress::F11Key && ! mods.isAnyModifierKeyDown()) { if (onToggleMaximise) onToggleMaximise(); return true; }
     if (! p.isValid() || ! r.isValid()) return false;
     SongEditor ed (ui.state.getDocument());
     std::vector<int> sel (selection.begin(), selection.end());
