@@ -1669,7 +1669,11 @@ void MixerPanel::showInsertMenu (const juce::String& trackId, int slot, juce::Co
         auto putVst3 = [this, trackId, slot] (const PluginRef& ref)
         {
             pluginmenu::noteUsed (ref);
-            SongEditor (doc()).setInsertPlugin (trackId, slot, ref);
+            openInsertWhenLoaded (trackId, slot, SongEditor (doc()).setInsertPlugin (trackId, slot, ref));
+        };
+        auto putBuiltin = [this, trackId, slot] (const juce::String& type)
+        {
+            openInsertWhenLoaded (trackId, slot, SongEditor (doc()).setInsert (trackId, slot, type));
         };
         if (r == 1) openInsert (trackId, slot);
         else if (r == 2)
@@ -1679,8 +1683,8 @@ void MixerPanel::showInsertMenu (const juce::String& trackId, int slot, juce::Co
         }
         else if (r == 3) ed.removeInsert (trackId, slot);
         else if (r == 4 && vstProc != nullptr) { vstProc->turnBackOn(); repaint(); }
-        else if (r >= 100 && r < 100 + types.size()) { ed.setInsert (trackId, slot, types[r - 100]); }
-        else if (r >= 200 && r < 200 + types.size()) { ed.setInsert (trackId, slot, types[r - 200]); }
+        else if (r >= 100 && r < 100 + types.size()) putBuiltin (types[r - 100]);
+        else if (r >= 200 && r < 200 + types.size()) putBuiltin (types[r - 200]);
         else if (r >= vstEmpty && r < vstEmpty + (int) vst3.size()) putVst3 (vst3[(size_t) (r - vstEmpty)]);
         else if (r >= vstReplace && r < vstReplace + (int) vst3.size()) putVst3 (vst3[(size_t) (r - vstReplace)]);
         else if (r == searchEmpty || r == searchReplace)
@@ -1689,11 +1693,10 @@ void MixerPanel::showInsertMenu (const juce::String& trackId, int slot, juce::Co
             for (auto& ty : types) builtins.push_back ({ ty, builtinName (ty) });
             auto* at = anchorSp != nullptr ? anchorSp.getComponent() : static_cast<juce::Component*> (this);
             PluginPicker::show (*at, at->getLocalBounds().withSizeKeepingCentre (10, 10), builtins, false,
-                                [this, trackId, slot] (const PluginChoice& c)
+                                [putVst3, putBuiltin] (const PluginChoice& c)
             {
-                SongEditor e2 (doc());
-                if (c.vst3.classId.isNotEmpty()) e2.setInsertPlugin (trackId, slot, c.vst3);
-                else e2.setInsert (trackId, slot, c.builtinType);
+                if (c.vst3.classId.isNotEmpty()) putVst3 (c.vst3);
+                else putBuiltin (c.builtinType);
             });
         }
         else if (r > 1000 && r < 2999)
@@ -1743,6 +1746,7 @@ void MixerPanel::showInstrumentMenu (const juce::String& trackId)
         {
             SongEditor (doc()).setBuiltinInstrument (trackId, InsertType::bass808);
             if (onInstrumentChanged) onInstrumentChanged (trackId);
+            openInstrumentWhenLoaded (trackId);
         }
         else if (r >= vstBase && r < vstBase + (int) vst3.size()) set (vst3[(size_t) (r - vstBase)]);
         else if (r == searchId)
@@ -2150,16 +2154,39 @@ bool MixerPanel::openVst3Window (const juce::String& insertId, const juce::Strin
     return true;
 }
 
+bool MixerPanel::canLoad (const Insert& ins)
+{
+    if (ins.isBuiltIn()) return true;
+    auto* host = plugins::PluginHost::instance();
+    return host != nullptr && host->getCatalog().find (ins.getClassId()).has_value();
+}
+
+void MixerPanel::openInsertWhenLoaded (const juce::String& ownerId, int slot, const juce::String& insertId, int triesLeft)
+{
+    if (audio == nullptr || insertId.isEmpty()) return;
+    auto ins = insertInSlot (doc().getSong().findById (ownerId), slot);
+    const bool inSlot = ins.isValid() && ins.getId() == insertId;
+    switch (pluginwindow::afterLoad (inSlot, inSlot && canLoad (ins), audio->findProcessor (insertId) != nullptr, triesLeft))
+    {
+        case pluginwindow::AfterLoad::forget: return;
+        case pluginwindow::AfterLoad::open: openInsert (ownerId, slot); return;
+        case pluginwindow::AfterLoad::wait: break;
+    }
+    juce::Timer::callAfterDelay (100, [sp = juce::Component::SafePointer<MixerPanel> (this), ownerId, slot, insertId, triesLeft]
+    {
+        if (sp != nullptr) sp->openInsertWhenLoaded (ownerId, slot, insertId, triesLeft - 1);
+    });
+}
+
 void MixerPanel::openInstrumentWhenLoaded (const juce::String& trackId, int triesLeft)
 {
-    // A newly chosen VST3 loads when the engine takes the edit; its window opens once it has.
+    // A newly chosen instrument loads when the engine takes the edit; its window opens once it has.
     auto inst = doc().getSong().findTrack (trackId).getInstrument();
-    if (inst.getType() != InsertType::vst3) { openInstrument (trackId); return; }
-    auto* host = plugins::PluginHost::instance();
-    const bool known = host != nullptr && host->getCatalog().find (inst.getClassId()).has_value();
-    if (audio == nullptr || ! known || audio->findProcessor (inst.getId()) != nullptr || triesLeft <= 0)
+    if (inst.getType() != InsertType::vst3 && inst.getType() != InsertType::bass808) { openInstrument (trackId); return; }
+    if (audio == nullptr) return;
+    if (pluginwindow::afterLoad (true, canLoad (inst), audio->findProcessor (inst.getId()) != nullptr, triesLeft) == pluginwindow::AfterLoad::open)
     {
-        if (audio != nullptr) openInstrument (trackId);
+        openInstrument (trackId);
         return;
     }
     auto sp = juce::Component::SafePointer<MixerPanel> (this);
