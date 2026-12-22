@@ -6,17 +6,15 @@
 // classic 808-under-the-kick move). It needs nothing from LoudKidCore, so the timeline tests
 // can check it headless.
 #pragma once
+#include "DuckParams.h"
 #include "Processor.h"
-#include <array>
 
 namespace campus
 {
 class Ducker final : public engine::Processor
 {
 public:
-    struct Param { const char* id; const char* name; double min, max, def; const char* unit; };
-    /** threshold (dB), ratio (:1), attack (ms), release (ms), depth (max reduction, dB). */
-    static const std::array<Param, 5>& params();
+    static const std::array<DuckParam, 5>& params() { return duckParams; }
 
     explicit Ducker (const juce::var& savedParams = {});
 

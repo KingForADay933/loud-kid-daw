@@ -1,6 +1,6 @@
 // LKA Campus mixer logic. AGPLv3.
 #include "MixerLogic.h"
-#include "Ducker.h"
+#include "DuckParams.h"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -206,7 +206,7 @@ namespace
 bool isUntouchedDuck (const Track& t, const Insert& duck)
 {
     const auto params = duck.getParams();
-    for (auto& p : Ducker::params())
+    for (auto& p : duckParams)
         if (params.hasProperty (p.id) && std::abs ((double) params[p.id] - p.def) > 1.0e-6)
             return false;
     for (auto& lane : t.getAutomation())
