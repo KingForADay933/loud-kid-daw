@@ -25,6 +25,10 @@ public:
     int getPanelHeight() const { return height; }
     void setPanelHeight (int h) { height = juce::jmax (minHeight, h); }
 
+    /** A tab was toggled off: back to the small default height, never taller than it was, and
+        low enough in `available` (timeline plus panel) that the timeline is the bigger part. */
+    void shrinkToDefault (int available);
+
     /** Maximise, Restore or a height drag: the window lays itself out again. */
     std::function<void()> onLayoutChanged;
     /** A tab was picked (by its button or by code). */
@@ -40,12 +44,12 @@ public:
     /** A tab's name and key ("Step grid (F6)"), or the resize edge. */
     juce::String getTooltip() override;
 
-    static constexpr int tabHeight = 30, dragZone = 5, minHeight = 180;
+    static constexpr int tabHeight = 30, dragZone = 5, minHeight = 180, defaultHeight = 400;
 
 private:
     struct Tab { juce::String name; juce::Component* content; juce::Rectangle<int> area; juce::String tip; };
     std::vector<Tab> tabs;
-    int current = 0, height = 400, dragStartHeight = 0;
+    int current = 0, height = defaultHeight, dragStartHeight = 0;
     bool maximised = false, resizing = false;
     ChipButton maxButton { "Maximise" };
 };

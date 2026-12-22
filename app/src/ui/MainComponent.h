@@ -44,6 +44,9 @@ public:
     void showBoothPanel();
     TimelineState& getState() { return state; }
     PatternUi& getPatternUi() { return patternUi; }
+    /** Toggles the Mixer or Pitch tab off: back to the grid or piano roll at the small default
+        height, with the timeline as the biggest part of the window and the keyboard on it. */
+    void closeBottomTab();
     BottomPanel& getBottomPanel() { return bottom; }
     PianoRollPanel& getPianoRoll() { return piano; }
     BrowserPanel& getBrowser() { return browser; }

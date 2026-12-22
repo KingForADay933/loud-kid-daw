@@ -48,6 +48,12 @@ void BottomPanel::setMaximised (bool m)
     repaint();
 }
 
+void BottomPanel::shrinkToDefault (int available)
+{
+    setPanelHeight (juce::jmin (height, defaultHeight, available * 45 / 100));
+    setMaximised (false);
+}
+
 void BottomPanel::paint (juce::Graphics& g)
 {
     g.fillAll (Pal::bg());

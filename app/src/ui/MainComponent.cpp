@@ -908,17 +908,24 @@ void MainComponent::setMixerOpen (bool open, bool maximise)
 {
     // The mixer is the bottom panel's third tab (beside Step grid and Piano roll, as in the
     // mockups). It needs more height than the grid, so the panel grows to fit when it opens.
-    if (open)
+    if (! open)
     {
-        bottom.showTab (mixerTab);
-        if (mixer.getSelectedStrip().isEmpty() && ! state.selectedTracks.isEmpty())
-            mixer.selectStrip (state.selectedTracks[0]);
+        if (bottom.getCurrentTab() == mixerTab) closeBottomTab();
+        return;
     }
-    else if (bottom.getCurrentTab() == mixerTab)
-        bottom.showTab (lastPatternTab);
-    bottom.setMaximised (open && maximise);
-    topBar.setMixerOpen (open);
+    bottom.showTab (mixerTab);
+    if (mixer.getSelectedStrip().isEmpty() && ! state.selectedTracks.isEmpty())
+        mixer.selectStrip (state.selectedTracks[0]);
+    bottom.setMaximised (maximise);
+    topBar.setMixerOpen (true);
     resized();
+}
+
+void MainComponent::closeBottomTab()
+{
+    bottom.showTab (lastPatternTab);   // also turns the top bar's Mixer button off
+    bottom.shrinkToDefault (getHeight() - topHeight - (state.helpStripOn ? helpHeight : 0));
+    grabKeyboardFocus();
 }
 
 juce::String MainComponent::helpText() const
@@ -1466,8 +1473,8 @@ void MainComponent::perform (Command c)
             break;
         }
         case Command::showPitch:
-            // Ctrl+Shift+T again closes it (back to the grid or piano roll).
-            if (bottom.getCurrentTab() == pitchTab) { bottom.showTab (lastPatternTab); grabKeyboardFocus(); break; }
+            // Ctrl+Shift+T again closes it (back to the grid or piano roll, small).
+            if (bottom.getCurrentTab() == pitchTab) { closeBottomTab(); break; }
             syncPitchFolder();
             if (! pitchPanel.openSelection() && pitchPanel.getPieces().empty())
                 say ("Record a vocal take first, or select an audio clip, then press Ctrl+Shift+T to tune it.");
