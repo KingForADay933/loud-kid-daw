@@ -6,6 +6,7 @@
 //
 //   - Bus layout: stereo first, then mono (fed the sum of left and right, copied back to both).
 //     A plug-in that takes neither passes audio through and says why (getProblem()).
+//   - Extra outputs are on but not heard: some plug-ins write to every output, on or off.
 //   - A side-chain input bus, when the plug-in has one, is fed the strip's sidechain (Spec 10).
 //   - Tempo, metre, play state and position reach the plug-in through its AudioPlayHead.
 //   - NaN or infinite output: that block is silenced and the plug-in is bypassed until the user

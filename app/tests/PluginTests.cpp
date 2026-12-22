@@ -438,6 +438,43 @@ void testInsert (Loaded& L)
     expect (rms (l.data(), 256) < 1e-6f, "all notes off on stop");
 }
 
+void testManyOutputs()
+{
+    section ("Vst3Insert: an instrument that writes to all of its outputs (Omnisphere has 9)");
+    juce::VST3PluginFormatHeadless listing;
+    juce::OwnedArray<juce::PluginDescription> found;
+    listing.findAllTypesForFile (found, juce::File (CAMPUS_TEST_MULTI_OUT).getFullPathName());
+    expect (found.size() == 2, "both test instruments are listed (" + juce::String (found.size()) + ")");
+    juce::VST3PluginFormat format;
+    for (auto* d : found)
+    {
+        engine::InsertInfo info;
+        info.id = "inst"; info.type = "vst3"; info.classId = classIdOf (*d);
+        juce::String error;
+        auto p = Vst3Insert::create (format, *d, info, true, error);
+        expect (p != nullptr && p->getProblem().isEmpty(), d->name + " loads: " + error);
+        if (p == nullptr) continue;
+        auto& inst = p->getInstance();
+        bool allOn = inst.getBusCount (false) == (d->name.contains ("40") ? 40 : 9);
+        for (int b = 0; b < inst.getBusCount (false); ++b) allOn = allOn && inst.getBus (false, b)->isEnabled();
+        expect (allOn, "every output is on, so every output has memory");
+        p->prepare (48000.0, 256);
+        std::vector<float> l (256), r (256);
+        float* ch[2] { l.data(), r.data() };
+        engine::ProcessContext ctx;
+        bool right = true;
+        for (int n : { 256, 37, 1, 200, 256 })   // the engine also asks for short blocks
+        {
+            std::fill (l.begin(), l.end(), 0.0f);
+            std::fill (r.begin(), r.end(), 0.0f);
+            p->process (ch, 2, n, ctx);
+            for (int i = 0; i < 256; ++i)
+                right = right && juce::exactlyEqual (l[(size_t) i], i < n ? 0.25f : 0.0f) && juce::exactlyEqual (r[(size_t) i], l[(size_t) i]);
+        }
+        expect (right, "the track hears output 1 only, at every block length");
+    }
+}
+
 // ---- In a song: engine, save, reopen, missing --------------------------------------------------------
 
 struct SongRig
@@ -845,6 +882,7 @@ int main()
     {
         Loaded L;
         testInsert (L);
+        testManyOutputs();
         testSong (L);
         testExport (L);
         testRender (L);
