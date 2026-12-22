@@ -174,4 +174,24 @@ std::vector<int> foldedRows (Fold, SongKey, const std::vector<int>& rowNotesUsed
     deleting, muting, slicing, ...). The press and the hover pointer both ask this, so the
     left-right arrows show exactly where a drag would stretch. */
 bool edgeStretches (Tool, bool ctrlDown, bool shiftDown, bool rightButton);
+
+// ---- The playhead inside a pattern ----------------------------------------------------------
+
+/** Where the song position `songTick` falls inside a pattern, or -1 in Song mode when no clip of
+    the pattern is there. Pattern mode loops the pattern from tick 0. */
+juce::int64 playheadInPattern (const Song&, const Pattern&, juce::int64 songTick);
+
+struct RestingPlayhead
+{
+    juce::int64 tick = -1;   // inside the pattern; -1 = nothing to show (no pattern)
+    bool onClip = true;      // false: Song mode, and the song's playhead is not on a clip of this pattern
+};
+/** Where the piano roll shows the playhead while stopped. Off the pattern's clips it rests at the
+    nearest edge of the nearest clip; with no clips at all it counts from the song's start. */
+RestingPlayhead restingPlayhead (const Song&, const Pattern&, juce::int64 songTick);
+
+/** The song position that puts the playhead on `patternTick` (a click on the piano roll's ruler).
+    Song mode keeps to the repeat the playhead is in, else takes the nearest place a clip plays that
+    tick, else the nearest clip edge. With no clips the pattern counts from the song's start. */
+juce::int64 songTickForPattern (const Song&, const Pattern&, juce::int64 patternTick, juce::int64 songTick);
 } // namespace campus::patterns

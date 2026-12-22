@@ -59,6 +59,7 @@ public:
     float rowHeight = 13.0f;
     double topNote = 84;          // row position at the top edge (fractional while scrolling); = note with Fold off
     juce::int64 playTick = -1;
+    bool playFaint = false;   // stopped, and the song's playhead is not on a clip of this pattern
 
     // Fold (Spec 15): the rows shown, low to high, and each note's position among them. A note
     // on a folded-away row sits at the position of the shown row below it.
@@ -276,7 +277,7 @@ public:
         }
         if (playTick >= 0)
         {
-            g.setColour (Pal::text());
+            g.setColour (Pal::text().withAlpha (playFaint ? 0.5f : 1.0f));
             g.fillRect (xOf (playTick), (float) area.getY(), 1.5f, (float) area.getHeight());
         }
         g.restoreState();
@@ -368,7 +369,7 @@ public:
         }
         if (playTick >= 0)
         {
-            g.setColour (Pal::yellow());
+            g.setColour (Pal::yellow().withAlpha (playFaint ? 0.5f : 1.0f));
             juce::Path tri;
             const float x = xOf (playTick);
             tri.addTriangle (x - 5.0f, 12.0f, x + 5.0f, 12.0f, x, 21.0f);
@@ -486,6 +487,13 @@ public:
     std::vector<int> selectionVector() const { return { panel.selection.begin(), panel.selection.end() }; }
     void select (const std::vector<int>& idx) { panel.selection = { idx.begin(), idx.end() }; }
 
+    /** A ruler click: the song goes to where this pattern plays that tick. */
+    void movePlayheadTo (const Pattern& p, juce::int64 patternTick)
+    {
+        ui.state.setPlayheadTick (patterns::songTickForPattern (ui.song(), p, patternTick, ui.state.playheadTick()));
+        panel.playheadMoved();
+    }
+
     void mouseDown (const juce::MouseEvent& e) override
     {
         panel.grabKeyboardFocus();
@@ -505,7 +513,7 @@ public:
         if (pos.y < (float) rulerHeight)
         {
             drag = Drag::ruler;
-            ui.state.setPlayheadTick (juce::jlimit<juce::int64> (0, p.getLengthTicks(), floorToGrid (tickAt (pos.x), snapOf (e))));
+            movePlayheadTo (p, floorToGrid (tickAt (pos.x), snapOf (e)));
             return;
         }
         if (velocityArea().toFloat().contains (pos))
@@ -665,7 +673,7 @@ public:
         switch (drag)
         {
             case Drag::ruler:
-                ui.state.setPlayheadTick (juce::jlimit<juce::int64> (0, p.getLengthTicks(), floorToGrid (tickAt (pos.x), snap)));
+                movePlayheadTo (p, floorToGrid (tickAt (pos.x), snap));
                 break;
             case Drag::velocity:
             {
@@ -1162,8 +1170,15 @@ void PianoRollPanel::frameNotes() { framedFor.clear(); refresh(); }
 
 void PianoRollPanel::playheadMoved()
 {
-    const auto t = ui.playTickIn (ui.pattern());
-    if (t != canvas->playTick) { canvas->playTick = t; canvas->repaint(); }
+    if (! isShowing()) return;
+    const auto p = ui.pattern();
+    // Stopped, the playhead stays in view where it rests; playing, it shows only while the pattern sounds.
+    const auto now = ui.state.getTransport().isPlaying() ? patterns::RestingPlayhead { ui.playTickIn (p), true }
+                                                         : patterns::restingPlayhead (ui.song(), p, ui.state.playheadTick());
+    if (now.tick == canvas->playTick && now.onClip == ! canvas->playFaint) return;
+    canvas->playTick = now.tick;
+    canvas->playFaint = ! now.onClip;
+    canvas->repaint();
 }
 
 void PianoRollPanel::selectionEdited (std::vector<int> idx)
