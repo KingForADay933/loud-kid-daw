@@ -797,7 +797,7 @@ juce::String SongEditor::addVocalBooth (const BoothOptions& o)
     if (o.colour.isNotEmpty())
         t.state.setProperty (P::color, o.colour, um);
 
-    // VStrip in slot 1 on the chosen preset: its values replace the defaults, and the preset's
+    // VStrip on the chosen preset: its values replace the defaults, and the preset's
     // name is kept in `extra` so the mixer can show it. "Off" leaves VStrip in place, bypassed.
     auto vstrip = findInsert (id, 0);
     if (vstrip.isValid() && vstrip[P::type].toString() == InsertType::vstrip)
@@ -815,14 +815,12 @@ juce::String SongEditor::addVocalBooth (const BoothOptions& o)
         if (o.vstripOff)
             vstrip.setProperty (P::bypass, true, um);
     }
-    // VPitch, when ticked: after VStrip, in the first free slot (slot 2 on a new track).
+    // VPitch, when ticked: first in the chain, so it tracks the dry voice. VStrip moves to slot 2.
     if (o.vpitch)
-        for (int slot = 0; slot < insertSlotsPerStrip; ++slot)
-            if (! findInsert (id, slot).isValid())
-            {
-                setInsert (id, slot, InsertType::vpitch);
-                break;
-            }
+    {
+        moveInsert (id, 0, 1);
+        setInsert (id, 0, InsertType::vpitch);
+    }
     return id;
 }
 

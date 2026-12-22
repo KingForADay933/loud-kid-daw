@@ -1227,8 +1227,16 @@ static void testComp()
     expect (! s2.findTrack (e2.addVocalBooth (bo)).getStrip().getInsertInSlot (1).isValid(), "VPitch box unticked: no VPitch");
     bo.vpitch = true;
     {
-        auto vp = s2.findTrack (e2.addVocalBooth (bo)).getStrip().getInsertInSlot (1);
-        expect (vp.isValid() && vp.getType() == InsertType::vpitch, "VPitch box ticked: VPitch in slot 2 (Spec 14)");
+        const auto both = e2.addVocalBooth (bo);
+        auto strip = s2.findTrack (both).getStrip();
+        auto second = strip.getInsertInSlot (1);
+        expect (strip.getInsertInSlot (0).getType() == InsertType::vpitch, "VPitch box ticked: VPitch in slot 1 (Spec 14)");
+        expect (second.getType() == InsertType::vstrip && (double) second.getParams()["air_air"] == 35.0
+                && second.getExtra()["preset"].toString() == "Rap Lead" && second.isBypassed(),
+                "VPitch box ticked: VStrip in slot 2 keeps its preset and Off");
+        d2->undoLast();
+        expect (! s2.findTrack (both).isValid(), "booth with VPitch undoes in one step");
+        e2.addVocalBooth (bo);
     }
     expect (checkIntegrity (s2).isEmpty(), "integrity clean: " + checkIntegrity (s2).joinIntoString ("; "));
 }

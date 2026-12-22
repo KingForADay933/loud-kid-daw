@@ -65,8 +65,8 @@ struct BoothOptions
     bool arm = true;
     juce::var vstripParams;          // the preset's values by LoudKidCore id; void = defaults
     juce::String vstripPreset;       // shown in the mixer; empty = VStrip's default chain
-    bool vstripOff = false;          // "Off": VStrip stays in slot 1, bypassed
-    bool vpitch = false;             // Spec 14: VPitch in slot 2 for live tuning (unticked by default)
+    bool vstripOff = false;          // "Off": VStrip stays in place, bypassed
+    bool vpitch = false;             // Spec 14: VPitch in slot 1, before VStrip, for live tuning (unticked by default)
     juce::String colour;             // empty = the next track colour
 };
 
