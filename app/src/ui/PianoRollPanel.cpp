@@ -453,12 +453,12 @@ public:
     void updateCursor (juce::Point<float> pos, const juce::ModifierKeys& mods)
     {
         if (drag != Drag::none) return;
-        const bool stretches = noteArea().toFloat().contains (pos)
+        const bool stretches = noteArea().toFloat().contains (pos) && ! isListenClick (mods)
                             && edgeStretches (ui.state.tools.getActive(), mods.isCommandDown(), mods.isShiftDown(), mods.isPopupMenu())
                             && hitAt (pos).edge;
         setMouseCursor (stretches ? juce::MouseCursor::LeftRightResizeCursor : juce::MouseCursor::NormalCursor);
     }
-    /** The same, for changes under a still mouse: a tool key, Ctrl, scrolling, undo. */
+    /** The same, for changes under a still mouse: a tool key, Ctrl, Alt, scrolling, undo. */
     void updateCursor()
     {
         if (isMouseOver()) updateCursor (getMouseXYRelative().toFloat(), juce::ModifierKeys::currentModifiers);
