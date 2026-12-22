@@ -84,7 +84,8 @@ LaneCanvas::GainTarget LaneCanvas::gainTargetAt (juce::Point<float> p) const
     {
         Clip c (hit.clip);
         if (c.getKind() != ClipKind::audio || (hit.take && hit.inNameBar (p))) return {};
-        if (zoneAt (hit.rect, p, true) != ClipZone::upperHalf) return {};
+        bool curveIn = false; // the fades' own handles come first where they cross the line
+        if (zoneOf (hit, p) != ClipZone::upperHalf || hitsCurveDot (hit, p, curveIn)) return {};
         auto t = gainTargetFor (c, bodyOf (hit.rect, hit.take));
         return p.y >= t.area.getY() ? t : GainTarget {};
     }
