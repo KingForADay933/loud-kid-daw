@@ -39,9 +39,8 @@ void addBand (juce::Path& p, const std::vector<Col>& cols, float step, bool rms)
 }
 } // namespace
 
-double LaneCanvas::samplesAtTick (double tick) const
+double LaneCanvas::samplesAtTick (const TempoMap& map, double tick)
 {
-    const auto map = state.map();
     const auto t0 = (juce::int64) std::floor (tick);
     const auto s0 = (double) map.ticksToSamples (t0);
     const auto s1 = (double) map.ticksToSamples (t0 + 1);
@@ -136,16 +135,14 @@ void LaneCanvas::drawWaveform (juce::Graphics& g, const Clip& c, juce::Rectangle
     const auto offset = (double) c.getOffset() + (trimmingLeft ? (double) (map.ticksToSamples (start) - map.ticksToSamples (spanStart)) : 0.0);
     const auto line = gain::fromVar (c.getGainLine());
     const double clipDb = c.getGainDb();
-    const auto clipSample = [&] (double x) { return samplesAtTick (state.view.xToTick (x)) - startSamples + offset; };
+    const auto gainOf = [] (double db) { return db <= gain::minDb ? 0.0f : (float) std::pow (10.0, db / 20.0); };
+    const float flatGain = gainOf (clipDb + gain::valueAt (line, 0.0));   // with no gain line, every column's
+    const auto clipSample = [&] (double x) { return samplesAtTick (map, state.view.xToTick (x)) - startSamples + offset; };
     const float x0 = juce::jmax (0.0f, r.getX());
     const float x1 = juce::jmin ((float) getWidth(), r.getRight(), (float) state.view.tickToX ((double) end));
     paintWave (g, *peaks, r, x0, x1,
                [&] (double x) { return clipSample (x) * fileToSong; },
-               [&] (double x)
-               {
-                   const double db = clipDb + gain::valueAt (line, clipSample (x));
-                   return db <= gain::minDb ? 0.0f : (float) std::pow (10.0, db / 20.0);
-               },
+               [&] (double x) { return line.empty() ? flatGain : gainOf (clipDb + gain::valueAt (line, clipSample (x))); },
                colour, heightScale);
 }
 
@@ -160,16 +157,14 @@ void LaneCanvas::drawAudioWaveform (juce::Graphics& g, const juce::String& audio
     const auto line = withGain != nullptr ? gain::fromVar (withGain->getGainLine()) : gain::Line {};
     const double clipDb = withGain != nullptr ? withGain->getGainDb() : 0.0;
     const double fileToSong = peaks->sampleRate / juce::jmax (1.0, (double) song.getSampleRate());
-    const auto fileSample = [&] (double x) { return samplesAtTick (state.view.xToTick (x)) - (double) fileStartOnTimeline; };
+    const auto map = state.map();   // once: reading it from the song for every column is slow
+    const auto gainOf = [] (double db) { return db <= gain::minDb ? 0.0f : (float) std::pow (10.0, db / 20.0); };
+    const float flatGain = gainOf (clipDb + gain::valueAt (line, 0.0));   // with no gain line, every column's
+    const auto fileSample = [&] (double x) { return samplesAtTick (map, state.view.xToTick (x)) - (double) fileStartOnTimeline; };
     const float x0 = juce::jmax (0.0f, r.getX()), x1 = juce::jmin ((float) getWidth(), r.getRight());
     paintWave (g, *peaks, r, x0, x1,
                [&] (double x) { return fileSample (x) * fileToSong; },
-               [&] (double x)
-               {
-                   if (withGain == nullptr) return 1.0f;
-                   const double db = clipDb + gain::valueAt (line, fileSample (x));
-                   return db <= gain::minDb ? 0.0f : (float) std::pow (10.0, db / 20.0);
-               },
+               [&] (double x) { return line.empty() ? flatGain : gainOf (clipDb + gain::valueAt (line, fileSample (x))); },
                colour, heightScale);
 }
 } // namespace campus

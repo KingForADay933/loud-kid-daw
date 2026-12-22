@@ -46,6 +46,7 @@ public:
     void showBoothPanel();
     TimelineState& getState() { return state; }
     PatternUi& getPatternUi() { return patternUi; }
+    TimelinePanel& getTimeline() { return timeline; }
     /** F6 / F7 on the tab already showing: true when the panel is enlarged or has the keyboard, so
         the press closes it. A small panel without the keyboard gets the keyboard instead. */
     bool isTabShowing (int tab) const { return bottom.getCurrentTab() == tab && ! bottom.isCollapsed(); }
@@ -120,9 +121,11 @@ private:
         std::function<void()> fn;
         void handleAsyncUpdate() override { if (fn) fn(); }
     };
-    Refresher refresher;
+    Refresher refresher, viewRefresher;
     void songReplaced();
     void refreshAll();
+    /** After a scroll or zoom: the timeline, and what shows its zoom or grid. */
+    void refreshView();
     void followPlayhead();
     void saveAs (std::function<void()> then = {});
     /** Cache/view-sizes.json in the song folder; none for a song never saved. */

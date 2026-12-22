@@ -115,7 +115,7 @@ private:
                     const std::function<double (double x)>& fileSampleAt, const std::function<float (double x)>& gainAt,
                     juce::Colour, float heightScale);
     /** Song samples at a fractional tick (a pixel at deep zoom is less than two ticks). */
-    double samplesAtTick (double tick) const;
+    static double samplesAtTick (const TempoMap&, double tick);
     void drawFades (juce::Graphics&, const Clip&, juce::Rectangle<float>, const Preview*);
     void drawComp (juce::Graphics&, const Track&, const TimelineRow&);
 
@@ -220,6 +220,9 @@ private:
     Drag drag = Drag::none;
     juce::Point<float> downPos, lastPos;
     juce::int64 downTick = 0;
+    double panStartTick = 0.0;                    // the view when a middle-mouse pan began
+    int panStartY = 0;
+    std::map<juce::String, int> patternUses;      // pattern id -> clips playing it, for one paint
     int downRow = -1, downSlot = -1;
     bool dragMoved = false;
     juce::String anchorClipId;

@@ -3,6 +3,7 @@
 //   Campus                         opens with a new song
 //   Campus "<song>.campus"         opens that song
 //   Campus --demo                  writes the "Late Bus" sample song to a temp folder and opens it
+//   Campus --pan-check             times dragging the timeline on a busy song (PanCheck.h)
 //   Campus --screenshot out.png [--scene N] [--size 1600x900]
 //                                  scenes: 1-3 timeline tools, 4 new song, 5 step grid,
 //                                  6 piano roll, 7 step grid maximised, 8 mixer, 9 mixer maximised,
@@ -43,6 +44,7 @@
 #include "Exporter.h"
 #include "Renderer.h"
 #include "MainComponent.h"
+#include "PanCheck.h"
 #include "ClipFxStrip.h"
 #include "TunedClip.h"
 #include "CrashMarker.h"
@@ -96,7 +98,8 @@ public:
         for (auto& a : args) a = a.unquoted();
 
         const int shotIndex = args.indexOf ("--screenshot");
-        if (shotIndex >= 0)
+        const bool panCheck = args.contains ("--pan-check");
+        if (shotIndex >= 0 || panCheck)
         {
             // Screenshots never touch the user's own sound library (Spec 20).
             auto lib = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("CampusScreenshotLibrary");
@@ -137,7 +140,7 @@ public:
 
         std::unique_ptr<Transport> transport;
         EngineTransport* engineTransport = nullptr;
-        if (shotIndex < 0 && ! args.contains ("--no-audio"))
+        if (shotIndex < 0 && ! panCheck && ! args.contains ("--no-audio"))
         {
             auto et = std::make_unique<EngineTransport> (pluginHost->factory (makeBuiltinFactory()));
             engineTransport = et.get();
@@ -162,7 +165,7 @@ public:
                 engineTransport->getSettings().saveIfNeeded();
             };
         }
-        if (shotIndex < 0)
+        if (shotIndex < 0 && ! panCheck)
         {
             main.renderFactory = pluginHost->factory (makeBuiltinFactory());
             // Spec 11: the first launch scans everything (Options > Plug-ins shows progress and
@@ -173,7 +176,7 @@ public:
             offerCrashRecovery (main);
         }
 
-        if (args.contains ("--demo") || shotIndex >= 0)
+        if (args.contains ("--demo") || shotIndex >= 0 || panCheck)
         {
             auto folder = juce::File::getSpecialLocation (juce::File::tempDirectory)
                               .getChildFile ("Campus demo " + juce::String (juce::Time::getCurrentTime().toMilliseconds()));
@@ -184,6 +187,24 @@ public:
         {
             for (auto& a : args)
                 if (a.endsWithIgnoreCase (".campus") && juce::File (a).existsAsFile()) main.openFile (juce::File (a));
+        }
+
+        if (panCheck)
+        {
+            auto valueAfter = [&args] (const char* name) { const int i = args.indexOf (name); return i >= 0 ? args[i + 1] : juce::String(); };
+            auto wh = juce::StringArray::fromTokens (valueAfter ("--size"), "x", "");
+            window->setSize (wh.size() == 2 ? wh[0].getIntValue() : 1920, wh.size() == 2 ? wh[1].getIntValue() : 1040);
+            const auto lib = valueAfter ("--library");
+            runPanCheck (main, lib.isNotEmpty() ? juce::File::getCurrentWorkingDirectory().getChildFile (lib) : juce::File(), [this] (bool followed)
+            {
+                setApplicationReturnValue (followed ? 0 : 1);
+                window->getMain().getSession().getDocument().markSaved();
+                quit();
+            });
+            // Stretched waveforms cover more pixels: --wave-steps 4 is 4x, 10 is the tallest (32x).
+            if (const int waveSteps = valueAfter ("--wave-steps").getIntValue(); waveSteps != 0)
+                for (auto& r : main.getState().layoutRows())
+                    if (TimelineState::hasWaveforms (r.track)) main.getState().setWaveSteps (r.track.getId(), waveSteps);
         }
 
         if (shotIndex >= 0)

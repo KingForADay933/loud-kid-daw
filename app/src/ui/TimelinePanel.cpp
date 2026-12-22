@@ -1302,7 +1302,7 @@ void TrackHeaders::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseW
     if (e.mods.isAltDown() && ! e.mods.isCtrlDown()) { state.scrollTrackSizes (w.deltaY, e.y); return; }
     state.verticalScroll = juce::jlimit (0, juce::jmax (0, state.contentHeight() - getHeight() + 40),
                                          state.verticalScroll - (int) (w.deltaY * 300.0f));
-    state.changed();
+    state.viewChanged();
 }
 
 // ---- Automation lane headers (Spec 18) -----------------------------------------------------------
@@ -1543,12 +1543,11 @@ void OverviewStrip::paint (juce::Graphics& g)
     const auto map = state.map();
     const auto rs = state.layoutRows();
     const float rowH = rs.empty() ? h : juce::jmax (1.0f, (h - 4.0f) / (float) rs.size());
-    auto song = state.getDocument().getSong();
     for (size_t i = 0; i < rs.size(); ++i)
     {
         if (rs[i].isGroup) continue;
         g.setColour (colourFromHex (rs[i].track.getColour()).withAlpha (0.8f));
-        for (auto& c : Lane (song.findById (rs[i].laneId)).getClips())
+        for (auto& c : rs[i].lane (rs[i].laneId).getClips())
         {
             const auto s = spanOf (c, map);
             g.fillRect ((float) (s.start / span) * w, 2.0f + (float) i * rowH, juce::jmax (1.0f, (float) (s.length() / span) * w),
@@ -1588,7 +1587,7 @@ void OverviewStrip::mouseDown (const juce::MouseEvent& e)
         }
     }
     state.followPaused = true;
-    state.changed();
+    state.viewChanged();
 }
 
 void OverviewStrip::mouseDrag (const juce::MouseEvent& e)
@@ -1608,7 +1607,7 @@ void OverviewStrip::mouseDrag (const juce::MouseEvent& e)
         state.view.setPixelsPerTick (state.view.getWidth() / (end - startTick));
         state.view.setScrollTick (startTick);
     }
-    state.changed();
+    state.viewChanged();
 }
 
 // ---- Panel -------------------------------------------------------------------------------------
@@ -1624,26 +1623,55 @@ TimelinePanel::TimelinePanel (TimelineState& s, WaveformCache& w)
     addAndMakeVisible (vScroll);
     vScroll.addListener (this);
     vScroll.setAutoHide (false);
+    // Each fills its whole area, so nothing behind it needs drawing when it redraws.
+    for (juce::Component* c : { (juce::Component*) &toolbar, (juce::Component*) &ruler, (juce::Component*) &headers,
+                                (juce::Component*) &canvas, (juce::Component*) &overview })
+        c->setOpaque (true);
 }
 
-void TimelinePanel::refresh()
+void TimelinePanel::syncScrollBar()
 {
-    toolbar.refresh();
     const int visible = canvas.getHeight();
     const int total = state.contentHeight() + TrackHeaders::addRowHeight + 20;
     state.verticalScroll = juce::jlimit (0, juce::jmax (0, total - visible), state.verticalScroll);
     vScroll.setRangeLimits (0, juce::jmax (total, visible));
     vScroll.setCurrentRange (state.verticalScroll, visible, juce::dontSendNotification);
+}
+
+void TimelinePanel::refresh()
+{
+    toolbar.refresh();
+    syncScrollBar();
+    shownZoom = state.view.getPixelsPerTick();
+    shownScroll = state.verticalScroll;
     ruler.repaint();
     headers.repaint();
     canvas.repaint();
     overview.repaint();
 }
 
+bool TimelinePanel::refreshView (bool headersToo)
+{
+    syncScrollBar();
+    const bool zoomed = ! juce::exactlyEqual (shownZoom, state.view.getPixelsPerTick());
+    if (zoomed)
+    {
+        toolbar.refresh();
+        repaint (0, getHeight() - overviewHeight, headerWidth, overviewHeight);   // "Zoom 1/16 grid"
+    }
+    if (headersToo || shownScroll != state.verticalScroll) headers.repaint();
+    shownZoom = state.view.getPixelsPerTick();
+    shownScroll = state.verticalScroll;
+    ruler.repaint();
+    canvas.repaint();
+    overview.repaint();
+    return zoomed;
+}
+
 void TimelinePanel::scrollBarMoved (juce::ScrollBar*, double start)
 {
     state.verticalScroll = (int) start;
-    state.changed();
+    state.viewChanged();
 }
 
 void TimelinePanel::paint (juce::Graphics& g)

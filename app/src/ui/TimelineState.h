@@ -52,6 +52,13 @@ struct TimelineRow
     bool isBusRow = false;
     /** Group headers and bus/master rows hold no clips. */
     bool noClips() const { return isGroup || isBusRow; }
+    /** One of this track's lanes or takes by id, without searching the whole song. */
+    Lane lane (const juce::String& id) const
+    {
+        for (auto& l : track.getLanes()) if (l.getId() == id) return l;
+        for (auto& t : track.getTakes()) if (t.getId() == id) return Lane (t.state);
+        return Lane (juce::ValueTree());
+    }
     const AutoLaneRow* autoLaneAt (int contentY) const
     {
         for (auto& l : autoLanes)
@@ -229,6 +236,11 @@ public:
         if (! selectedTracks.isEmpty()) rememberedTrack = selectedTracks[selectedTracks.size() - 1];
         if (onChanged) onChanged();
     }
+    /** The view scrolled or zoomed and nothing else changed: redraws the timeline alone. changed()
+        refreshes every panel (and searches the sound library again), far too slow for each step
+        of a pan or a scroll. */
+    std::function<void()> onViewChanged;
+    void viewChanged() { if (onViewChanged) onViewChanged(); else changed(); }
 
 private:
     juce::String rememberedTrack;
