@@ -3,6 +3,7 @@
 // Each public method is one undo step (or joins the open gesture). Methods that can be refused
 // return a juce::Result or an empty id; a refused command changes nothing.
 #pragma once
+#include <optional>
 #include "SongDocument.h"
 #include <map>
 
@@ -134,6 +135,16 @@ public:
     juce::Result setOutput (const juce::String& trackId, const juce::String& targetTrackId);
     /** Ctrl+G: a Group track that the tracks fold under and feed (Spec 9, S3). */
     juce::String groupTracks (const juce::StringArray& trackIds, const juce::String& name);
+
+    /** Reorders tracks (one undo step): the playlist and the mixer share this order. The tracks land
+        before `targetId`, or after it and everything that travels with it. What travels with a
+        track: a group's members, and a split kit's own channels while they still sit right after
+        it. `group` empty optional = order only; a group's id = the tracks also join that group
+        (and feed it, as Ctrl+G does); "" = they leave the group they are in (and feed what it
+        fed). Groups never go inside groups, and nothing goes past the mix bus and master, which
+        stay put. Returns false when nothing changed. */
+    bool moveTracks (const juce::StringArray& trackIds, const juce::String& targetId, bool after,
+                     std::optional<juce::String> group = std::nullopt);
 
     /** "Add vocal booth" (Spec 8): a Vocal track with VStrip, and a cue bus with pre-fader sends
         from every track when the interface has a second output pair. One undo step. */

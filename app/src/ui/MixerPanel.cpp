@@ -787,7 +787,8 @@ public:
         if (l.title.contains (p))
         {
             if (e.mods.isPopupMenu()) { panel.showStripMenu (trackId); return; }
-            panel.selectStrip (panel.getSelectedStrip() == trackId ? juce::String() : trackId);
+            drag = Drag::strip;   // a click selects (on release), a drag reorders
+            stripMoving = false;
             return;
         }
         if (l.instrument.contains (p) && t.getType() == TrackType::instrument)
@@ -898,6 +899,14 @@ public:
             case Drag::insert:
                 if (e.getDistanceFromDragStart() > 4) setMouseCursor (juce::MouseCursor::DraggingHandCursor);
                 break;
+            case Drag::strip:
+                if (! isDeletable (track())) break;   // the mix bus and master stay put
+                if (! stripMoving && std::abs (e.getDistanceFromDragStartX()) < 5) break;
+                stripMoving = true;
+                setMouseCursor (juce::MouseCursor::DraggingHandCursor);
+                beginDragAutoRepeat (40);   // keeps scrolling while the mouse is held at the edge
+                panel.dragStrip (trackId, e.getEventRelativeTo (&panel).x);
+                break;
             case Drag::none: break;
         }
     }
@@ -917,7 +926,11 @@ public:
                     if (i != dragSlot && l.slots[(size_t) i].contains (e.getPosition()))
                         SongEditor (panel.doc()).moveInsert (trackId, dragSlot, i);   // drag to reorder (swaps if taken)
         }
+        const bool wasTitle = drag == Drag::strip, wasMoving = stripMoving;
         drag = Drag::none;
+        stripMoving = false;
+        if (wasTitle && wasMoving) panel.dropStrip (trackId);
+        else if (wasTitle) panel.selectStrip (panel.getSelectedStrip() == trackId ? juce::String() : trackId);
     }
 
     /** Rename in place: the box covers the strip's name, focused with the name selected. Enter or
@@ -1007,7 +1020,8 @@ public:
                     tip = ins.isValid() ? panel.insertLabel (ins, nullptr) + ": click to open, dot to bypass, drag to reorder, right-click for more"
                                         : juce::String ("Click to add a plug-in");
                 }
-            if (l.title.contains (e.getPosition())) tip = t.getName() + (isMaster() ? juce::String (": click to show its routing") : juce::String (": click to show its routing, double-click to rename"));
+            if (l.title.contains (e.getPosition())) tip = t.getName() + (isMaster() ? juce::String (": click to show its routing")
+                                                                                 : juce::String (": click to show its routing, double-click to rename") + (isDeletable (t) ? ", drag left or right to reorder" : ""));
             if (l.instrument.contains (e.getPosition()) && t.getType() == TrackType::instrument)
                 tip = "Instrument: click to open it, click the arrow (or right-click) to change it: Talent Show, 808 or a VST3 instrument";
             if (l.fader.expanded (6, 0).contains (e.getPosition())) tip = "Fader: double-click for 0 dB, Ctrl-drag for fine moves, right-click for automation";
@@ -1036,7 +1050,7 @@ public:
     }
 
 private:
-    enum class Drag { none, fader, pan, send, insert };
+    enum class Drag { none, fader, pan, send, insert, strip };
 
     juce::Rectangle<int> sendRow (const Layout& l, int i) const { return l.sendsArea.withHeight (17).translated (0, i * 18); }
     std::pair<juce::Rectangle<int>, juce::Rectangle<int>> muteSoloRects (const Layout& l) const
@@ -1068,6 +1082,7 @@ private:
     ParamRef held;
     Drag drag = Drag::none;
     int dragSlot = -1, sendScroll = 0;
+    bool stripMoving = false;   // the title is being dragged to reorder the strips
     std::unique_ptr<juce::TextEditor> nameEditor;   // open while renaming
     juce::String dragSendId;
     double startPos = 0.0;
@@ -1211,7 +1226,7 @@ void MixerPanel::paint (juce::Graphics& g)
     g.drawText ("Mixer", header.reduced (10, 0), juce::Justification::centredLeft);
     g.setColour (Pal::muted());
     g.setFont (font (11.0f));
-    g.drawText (selected.isEmpty() ? "Click a strip's name to see and change its routing, double-click it to rename"
+    g.drawText (selected.isEmpty() ? "Click a strip's name to see and change its routing, double-click it to rename, drag it to reorder"
                                    : "Arrow: click = send at 0 dB, Ctrl-click = output, right-click = sidechain",
                 header.reduced (64, 0).withTrimmedRight (260), juce::Justification::centredLeft, true);
 
@@ -1262,8 +1277,50 @@ std::vector<MixerPanel::Arrow> MixerPanel::arrows() const
     return v;
 }
 
+void MixerPanel::dragStrip (const juce::String& trackId, int x)
+{
+    const auto view = viewport.getBounds();
+    viewport.autoScroll (juce::jlimit (0, view.getWidth(), x - view.getX()), view.getHeight() / 2, 30, 16);
+    movingStrip = trackId;
+    // Before the first strip whose middle is right of the mouse, else after the last one.
+    const int cx = x - view.getX() + viewport.getViewPositionX();
+    dropTarget = {};
+    for (auto& s : strips)
+        if (cx < s->getBounds().getCentreX()) { dropTarget = s->trackId; dropAfter = false; dropX = s->getX() - 3; break; }
+    if (dropTarget.isEmpty() && ! strips.empty())
+    {
+        dropTarget = strips.back()->trackId;
+        dropAfter = true;
+        dropX = strips.back()->getRight() + 3;
+    }
+    repaint();
+}
+
+void MixerPanel::dropStrip (const juce::String& trackId)
+{
+    const auto target = dropTarget;
+    movingStrip = {};
+    dropTarget = {};
+    repaint();
+    if (target.isNotEmpty()) SongEditor (doc()).moveTracks ({ trackId }, target, dropAfter);
+}
+
 void MixerPanel::paintOverChildren (juce::Graphics& g)
 {
+    if (movingStrip.isNotEmpty() && dropTarget.isNotEmpty())
+    {
+        juce::Graphics::ScopedSaveState save (g);
+        g.reduceClipRegion (viewport.getBounds());
+        const int left = viewport.getX() - viewport.getViewPositionX();
+        for (auto& s : strips)
+            if (s->trackId == movingStrip || s->track().getGroupId() == movingStrip)   // a group takes its tracks along
+            {
+                g.setColour (Pal::bg().withAlpha (0.6f));
+                g.fillRect (s->getBounds().translated (left, viewport.getY()));
+            }
+        g.setColour (Pal::yellow());
+        g.fillRect (left + dropX - 1, viewport.getY(), 3, viewport.getHeight());
+    }
     if (selected.isEmpty()) return;
     auto song = doc().getSong();
     const auto b = band();

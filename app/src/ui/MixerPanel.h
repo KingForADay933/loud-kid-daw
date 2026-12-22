@@ -134,6 +134,13 @@ private:
     /** Centre x of a strip's top, in panel coordinates (clamped into the visible area), or -1. */
     int stripCentreX (const juce::String& trackId) const;
     juce::Rectangle<int> band() const;
+
+    // Dragging a strip by its name to reorder (the playlist shows the same order).
+    void dragStrip (const juce::String& trackId, int panelX);
+    void dropStrip (const juce::String& trackId);
+    juce::String movingStrip, dropTarget;
+    bool dropAfter = false;
+    int dropX = 0;   // content coordinates
     struct Arrow { juce::String target; juce::Rectangle<int> area; bool sidechainOnly; };
     std::vector<Arrow> arrows() const;
     void arrowClicked (const Arrow&, const juce::MouseEvent&);
