@@ -23,6 +23,8 @@ void TimelineState::setDocument (SongDocument& d)
     currentSource.clear();
     lastAudioSource.clear();
     trackHeights.clear();
+    waveSteps.clear();
+    rememberedTrack.clear();
     foldedGroups.clear();
     foldedTakes.clear();
     takeFilters.clear();
@@ -142,6 +144,24 @@ juce::String TimelineState::focusTrack() const
     for (auto& r : rows)
         if (! r.isGroup) return r.track.getId();
     return {};
+}
+
+juce::String TimelineState::lastSelectedTrack() const
+{
+    const auto id = selectedTracks.isEmpty() ? rememberedTrack : selectedTracks[selectedTracks.size() - 1];
+    return doc->getSong().findTrack (id).isValid() ? id : juce::String();
+}
+
+void TimelineState::setWaveSteps (const juce::String& trackId, int steps)
+{
+    const auto track = doc->getSong().findTrack (trackId);
+    if (! track.isValid() || ! hasWaveforms (track)) return;
+    steps = wavezoom::clampSteps (steps);
+    if (steps == 0) waveSteps.erase (trackId); else waveSteps[trackId] = steps;
+    transientMessage = track.getName() + ": waveform height " + wavezoom::label (steps)
+                     + (steps == wavezoom::maxSteps ? " (the tallest)" : steps == wavezoom::minSteps ? " (the shortest)" : "")
+                     + ". Only the picture changes, not the sound.";
+    changed();
 }
 
 render::Request TimelineState::renderRequest() const

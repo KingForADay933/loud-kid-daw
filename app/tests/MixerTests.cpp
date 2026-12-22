@@ -263,7 +263,8 @@ void testPluginWindows()
     std::printf ("Mixer: plug-in window click-away, pin and keys\n");
     using namespace campus::pluginwindow;
     using K = juce::KeyPress;
-    const juce::ModifierKeys none, ctrl (juce::ModifierKeys::ctrlModifier), shift (juce::ModifierKeys::shiftModifier);
+    const juce::ModifierKeys none, ctrl (juce::ModifierKeys::ctrlModifier), shift (juce::ModifierKeys::shiftModifier),
+        ctrlAlt (juce::ModifierKeys::ctrlModifier | juce::ModifierKeys::altModifier);
 
     expect (keyTargetFromString ("") == KeyTarget::campus, "keys go to Campus by default");
     expect (keyTargetFromString ("plugin") == KeyTarget::plugin, "the Plug-in setting reads back");
@@ -296,6 +297,8 @@ void testPluginWindows()
     expect (commandForKey (*k (vk::numpad0 + 7, none)) == Command::toggleMetronome, "numpad 7 = metronome");
     expect (commandForKey (*k ('2', shift)) == Command::zoom2, "Shift+2 zooms");
     expect (commandForKey (*k (0xBC, none, ',')) == Command::nudgeLeft, "comma (OEM key) nudges");
+    expect (commandForKey (juce::KeyPress (']', ctrlAlt, 0)) == Command::waveTaller, "Ctrl+Alt+] = waveform taller");
+    expect (commandForKey (juce::KeyPress ('[', ctrlAlt, 0)) == Command::waveShorter, "Ctrl+Alt+[ = waveform shorter");
     expect (commandForKey (*k (vk::del, none)) == Command::deleteSelection, "Delete");
     expect (k ('B', none)->getKeyCode() == 'B', "letters keep their key code (tools)");
     expect (! k (vk::shift, shift).has_value() && ! k (vk::control, ctrl).has_value() && ! k (0xA2, ctrl).has_value(),

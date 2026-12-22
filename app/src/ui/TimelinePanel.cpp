@@ -1,5 +1,6 @@
 // LKA Campus timeline panel. AGPLv3.
 #include "TimelinePanel.h"
+#include "Keymap.h"
 #include "NameBox.h"
 #include "MixerLogic.h"
 #include "Processor.h"
@@ -610,7 +611,9 @@ void TrackHeaders::paint (juce::Graphics& g)
             g.setColour (Pal::muted());
             g.setFont (lkc::Fonts::body (11.0f));
             const int right = b.filter.isEmpty() ? getWidth() - 10 : b.filter.getX() - 4;
-            g.drawText (trackSubtitle (r.track), x, y + 24, right - x, 14, juce::Justification::centredLeft, true);
+            // A stretched waveform looks louder than it is, so the header says it is stretched.
+            const int waveSteps = state.waveStepsFor (r.track.getId());
+            g.drawText (trackSubtitle (r.track) + (waveSteps != 0 ? "  wave " + wavezoom::label (waveSteps) : juce::String()), x, y + 24, right - x, 14, juce::Justification::centredLeft, true);
         }
 
         auto drawButton = [&] (juce::Rectangle<int> area, const char* text, bool on, juce::Colour onColour)
@@ -902,6 +905,27 @@ void TrackHeaders::mouseDown (const juce::MouseEvent& e)
                 m.addItem (7, "Open instrument (" + trackSubtitle (r.track) + ")");
                 m.addItem (8, "Change instrument (Talent Show, 808, VST3)...");
             }
+            if (TimelineState::hasWaveforms (r.track))
+            {
+                const int steps = state.waveStepsFor (id);
+                juce::PopupMenu wave;
+                auto add = [&wave] (int itemId, const juce::String& text, Command c, bool enabled)
+                {
+                    juce::PopupMenu::Item i (text);
+                    i.itemID = itemId;
+                    i.isEnabled = enabled;
+                    i.shortcutKeyDescription = bindingFor (c).keyText;
+                    wave.addItem (i);
+                };
+                add (20, "Taller", Command::waveTaller, steps < wavezoom::maxSteps);
+                add (21, "Shorter", Command::waveShorter, steps > wavezoom::minSteps);
+                add (22, "Back to normal", Command::waveReset, steps != 0);
+                wave.addSeparator();
+                for (int s = wavezoom::minSteps; s <= wavezoom::maxSteps; s += wavezoom::stepsPerDouble)
+                    wave.addItem (waveMenuBase + s, wavezoom::label (s), true, s == steps);
+                m.addSeparator();
+                m.addSubMenu ("Waveform height (picture only)", wave);
+            }
             if (! r.isGroup && ! r.isBusRow)
             {
                 // Spec 21
@@ -936,6 +960,10 @@ void TrackHeaders::mouseDown (const juce::MouseEvent& e)
                         state.trackHeights.erase (source);
                     }
                 }
+                if (choice == 20) state.setWaveSteps (id, state.waveStepsFor (id) + 1);
+                if (choice == 21) state.setWaveSteps (id, state.waveStepsFor (id) - 1);
+                if (choice == 22) state.setWaveSteps (id, 0);
+                if (choice >= waveMenuBase + wavezoom::minSteps) state.setWaveSteps (id, choice - waveMenuBase);
                 if (choice == 7 && state.onOpenInstrument) state.onOpenInstrument (id);
                 if (choice == 8 && state.onChangeInstrument) state.onChangeInstrument (id);
                 if (choice == 1) renameTrack (row, y);
