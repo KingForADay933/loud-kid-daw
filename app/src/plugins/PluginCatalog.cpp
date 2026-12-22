@@ -228,9 +228,16 @@ bool PluginCatalog::load()
     if (auto* a = v["blocked"].getArray())
         for (auto& b : *a) blocked.push_back ({ stampFromVar (b), b["reason"].toString(), b["classId"].toString(), b["name"].toString() });
     // Before rules 2 there was no second try, and shells were slow to list: give files that timed
-    // out back then another go.
+    // out back then another go, and list every WaveShell again, since the old way left out
+    // plug-ins that would not start in the helper.
     if ((int) v["scanRules"] < 2)
+    {
         std::erase_if (blocked, [] (auto& b) { return b.reason == "timed out"; });
+        std::erase_if (scanned, [] (auto& s)
+        {
+            return s.file.replaceCharacter ('\\', '/').fromLastOccurrenceOf ("/", false, false).startsWithIgnoreCase ("WaveShell");
+        });
+    }
     return true;
 }
 

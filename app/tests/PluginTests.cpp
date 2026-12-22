@@ -287,11 +287,14 @@ void testSlowFiles()
 
     section ("Time-outs from before the second try existed are forgiven once");
     auto old = scratch ("old").getChildFile ("plugins.json");
-    old.replaceWithText (R"json({ "format": 1, "firstScanDone": true, "blocked": [
+    old.replaceWithText (R"json({ "format": 1, "firstScanDone": true, "files": [
+        { "file": "C:\\VST3\\WaveShell2.vst3", "modTime": 1, "size": 1 }, { "file": "C:\\VST3\\Other.vst3", "modTime": 1, "size": 1 } ], "blocked": [
         { "file": "WaveShell.vst3", "modTime": 1, "size": 1, "reason": "timed out" },
         { "file": "Bad.vst3", "modTime": 1, "size": 1, "reason": "crashed while scanning (exit code 3)" } ] })json");
     PluginCatalog cat (old);
     expect (cat.load() && cat.getBlocked().size() == 1 && cat.getBlocked()[0].stamp.file == "Bad.vst3", "the timed-out shell is tried again; the crash stays blocked");
+    const auto redo = cat.filesToScan ({ { "C:\\VST3\\WaveShell2.vst3", 1, 1 }, { "C:\\VST3\\Other.vst3", 1, 1 } });
+    expect (redo.size() == 1 && redo[0].contains ("WaveShell2"), "shells listed the old way are listed again, other files are not");
     ScanOutcome timedOut; timedOut.status = ScanOutcome::Status::timedOut;
     cat.applyScan ({ "WaveShell.vst3", 1, 1 }, timedOut);
     cat.save();
