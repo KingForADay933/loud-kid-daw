@@ -184,7 +184,7 @@ bool LaneCanvas::compHover (juce::Point<float> p, juce::MouseCursor& cursor, juc
             if (hit.isValid())
             {
                 bool curveIn = false;
-                const auto zone = zoneAt (hit.rect, p, true);
+                const auto zone = zoneOf (hit, p);
                 const bool edge = zone != ClipZone::upperHalf && zone != ClipZone::lowerHalf;
                 if (hitsCurveDot (hit, p, curveIn) || edge || ! swipeTool)
                     return false; // trims, fades and the other tools: the usual clip help
@@ -251,7 +251,7 @@ bool LaneCanvas::compMouseDown (const juce::MouseEvent& e)
         if (hit.isValid())
         {
             bool curveIn = false;
-            const auto zone = zoneAt (hit.rect, e.position, Clip (hit.clip).getKind() == ClipKind::audio);
+            const auto zone = zoneOf (hit, e.position);
             const bool edge = zone != ClipZone::upperHalf && zone != ClipZone::lowerHalf;
             if (e.mods.isPopupMenu() || e.mods.isShiftDown() || ! swipeTool || edge || hitsCurveDot (hit, e.position, curveIn)
                 || hit.inNameBar (e.position))

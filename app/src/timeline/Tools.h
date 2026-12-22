@@ -43,18 +43,31 @@ private:
     bool usedWhileHeld = false;
 };
 
-/** Where on a clip the mouse is (Spec 9). Edges trim and top corners fade in every tool; the
-    halves matter for the Smart tool only. */
+/** Where on a clip the mouse is (Spec 9). Edges trim, and top corners and the ends of drawn fades
+    fade, in every tool; the halves matter for the Smart tool only. */
 enum class ClipZone { trimStart, trimEnd, fadeIn, fadeOut, upperHalf, lowerHalf };
 
 struct ZoneSizes
 {
     static constexpr float edgePx = 6.0f, cornerPx = 10.0f, narrowClipPx = 40.0f;
+    /** The length handle at the end of a drawn fade: how far to each side, and how far down. */
+    static constexpr float fadeHandleHalfWidthPx = 8.0f, fadeHandleDepthPx = 12.0f;
 };
 
 /** Zones shrink on clips narrower than 40 px so the move zone stays usable. Pattern clips have
     no fade corners. */
 ClipZone zoneAt (juce::Rectangle<float> clip, juce::Point<float> mouse, bool hasFades);
+
+/** How wide a clip's fades are on screen; 0 = no fade on that side. */
+struct FadeWidths { float in = 0.0f, out = 0.0f; };
+
+/** Where a fade's length handle sits: the top of the fade line, kept inside the clip. */
+float fadeHandleX (juce::Rectangle<float> clip, bool fadeIn, float fadeWidth);
+/** The fade whose length handle is under the mouse, if any. */
+std::optional<ClipZone> fadeHandleAt (juce::Rectangle<float> clip, juce::Point<float> mouse, FadeWidths);
+/** An audio clip's zones: a drawn fade is grabbed by its length handle wherever that is, and
+    everything else is as above. */
+ClipZone zoneAt (juce::Rectangle<float> clip, juce::Point<float> mouse, FadeWidths);
 
 /** What a press on a clip does in the given tool, before modifiers that apply to every tool
     (Ctrl = range, Shift = copy) are considered. */
