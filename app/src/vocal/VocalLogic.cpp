@@ -1,6 +1,8 @@
 // LKA Campus: take lanes, swipe comping, booth and record-range logic. AGPLv3.
 #include "VocalLogic.h"
+#include "../timeline/TimelineView.h"
 #include <algorithm>
+#include <cmath>
 #include <set>
 
 namespace campus::vocal
@@ -186,6 +188,30 @@ double estimatedRoundTripMs (int bufferSize, double sampleRate)
 {
     if (sampleRate <= 0) sampleRate = 48000.0;
     return 2.0 * bufferSize * 1000.0 / sampleRate + 2.0;
+}
+
+RollPlan rollPlan (const std::optional<Range>& range, juce::int64 playhead, const RollSettings& roll, juce::int64 bar)
+{
+    return range ? planRoll (range->start, range->end, roll.pre(), roll.post(), bar, ticksPerQuarter)
+                 : planRoll (playhead, -1, roll.pre(), 0.0, bar, ticksPerQuarter);
+}
+
+juce::String describeRoll (const RollPlan& p, const TempoMap& map)
+{
+    if (! p.hasPreroll() && ! p.hasPostroll()) return {};
+    auto bars = [&] (juce::int64 ticks)
+    {
+        const double b = (double) ticks / (double) map.ticksPerBar();
+        const bool whole = std::abs (b - std::round (b)) < 0.005;
+        return juce::String (b, whole ? 0 : 2) + (whole && std::llround (b) == 1 ? " bar" : " bars");
+    };
+    juce::String s;
+    if (p.countIn > 0) s << bars (p.countIn) << " of clicks, ";
+    if (p.start < p.in) s << bars (p.in - p.start) << " of pre-roll, ";
+    s << "recording from " << formatBarsBeats (p.in, map);
+    if (p.out >= 0) s << " to " << formatBarsBeats (p.out, map);
+    if (p.hasPostroll()) s << ", then " << bars (p.stop - p.out) << " of post-roll";
+    return s.substring (0, 1).toUpperCase() + s.substring (1) + ".";
 }
 
 std::optional<Range> recordRange (const Song& song, const Range& selection)

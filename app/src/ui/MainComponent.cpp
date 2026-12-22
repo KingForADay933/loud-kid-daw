@@ -474,6 +474,21 @@ void MainComponent::startRecording()
     // Punch markers win, then the selection (it stays after the pass, R3), else from the playhead.
     const auto map = state.map();
     auto range = vocal::recordRange (song, { state.range.start, state.range.end });
+    const auto plan = vocal::rollPlan (range, map.samplesToTicks (t.getPositionSamples()), state.roll, map.ticksPerBar());
+    const auto loop = doc.getTree().getChildWithName (NodeType::Loop);
+    const bool looping = state.loopRecord && loop.isValid() && (bool) loop[P::enabled]
+                      && (! range || (range->start == (juce::int64) loop[P::start] && range->end == (juce::int64) loop[P::end]));
+    if (song.getPlayMode() == PlayMode::song)
+    {
+        // Say and show what is about to happen: the song starting early is easy to miss. Set first,
+        // so a problem starting the pass replaces the message.
+        state.beginRoll (looping ? vocal::rollPlan (std::nullopt, (juce::int64) loop[P::start], state.roll, map.ticksPerBar()) : plan);
+        if (const auto text = vocal::describeRoll (*state.activeRoll, map); text.isNotEmpty())
+        {
+            state.transientMessage = text;
+            messageShownAt = 0;
+        }
+    }
     if (range) t.recordRange (std::make_pair (map.ticksToSamples (range->start), map.ticksToSamples (range->end)));
     else t.record();
     state.changed();
@@ -526,18 +541,17 @@ bool MainComponent::startMidiRecording (const Track& track, bool audioToo)
         {
             // No audio pass to drive the transport: pre-roll and post-roll as an audio pass would.
             state.pushRecordSettings();
-            const auto bar = map.ticksPerBar();
-            if (range)
-            {
-                const auto pre = state.roll.enabled ? (juce::int64) std::llround (state.roll.pre() * (double) bar) : 0;
-                const auto post = state.roll.enabled ? (juce::int64) std::llround (state.roll.post() * (double) bar) : 0;
-                t.setPositionSamples (map.ticksToSamples (std::max<juce::int64> (0, range->first - pre)));
-                midiStopAtTick = range->second + post;
-            }
+            std::optional<vocal::Range> r;
+            if (range) r = vocal::Range { range->first, range->second };
+            const auto plan = vocal::rollPlan (r, here, state.roll, map.ticksPerBar());
+            midiStopAtTick = plan.stop;
             state.playStartedAt = t.getPositionSamples();
-            t.play();
+            auto samples = [&] (juce::int64 ticks) { return ticks >= 0 ? map.ticksToSamples (ticks) : -1; };
+            t.playRoll ({ samples (plan.start), samples (plan.in), samples (plan.out), samples (plan.stop), samples (plan.countIn) });
+            state.beginRoll (plan);
         }
-        state.transientMessage = "Recording " + track.getName() + " into a new pattern. Space stops.";
+        const auto rollText = state.activeRoll ? vocal::describeRoll (*state.activeRoll, map) : juce::String();
+        state.transientMessage = "Recording " + track.getName() + " into a new pattern. " + rollText + (rollText.isNotEmpty() ? " " : "") + "Space stops.";
     }
     state.midiRecording = true;
     midiLastTick = 0;
@@ -950,6 +964,7 @@ void MainComponent::timerCallback()
         messageShownAt = 0;
         repaint (0, getHeight() - helpHeight, getWidth(), helpHeight);
     }
+    if (state.rollEnded()) state.changed();   // the pass stopped, by itself or by hand
     if (transport->isPlaying())
     {
         followPlayhead();
@@ -1166,9 +1181,12 @@ void MainComponent::perform (Command c)
         case Command::togglePrePostRoll:
             state.roll.enabled = ! state.roll.enabled;
             state.pushRecordSettings();
-            say (state.roll.enabled ? "Pre- and post-roll on: " + juce::String (state.roll.prerollBars, 0) + " bars before, "
-                                          + juce::String (state.roll.postrollBars, 0) + " after."
+        {
+            auto bars = [] (double b) { return juce::String (b, juce::approximatelyEqual (b, std::floor (b)) ? 0 : 1); };
+            say (state.roll.enabled ? "Pre- and post-roll on: the song plays " + bars (state.roll.prerollBars) + " bars before recording starts, and "
+                                          + bars (state.roll.postrollBars) + " after a selection or punch range ends."
                                     : "Pre- and post-roll off: recording starts and stops exactly on the range.");
+        }
             break;
         case Command::toggleLoopRecord:
             state.loopRecord = ! state.loopRecord;
