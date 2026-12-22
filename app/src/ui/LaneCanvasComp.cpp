@@ -69,7 +69,8 @@ void LaneCanvas::drawComp (juce::Graphics& g, const Track& track, const Timeline
                 auto piece = clipRect (row, map.samplesToTicks (a), map.samplesToTicks (b)).getIntersection (r);
                 juce::Graphics::ScopedSaveState clipSave (g);
                 g.reduceClipRegion (piece.toNearestInt());
-                drawAudioWaveform (g, c.getSource(), r.withTrimmedTop (14.0f), c.getStart() - c.getOffset(), Pal::ink(), &c);
+                drawAudioWaveform (g, c.getSource(), r.withTrimmedTop (14.0f), c.getStart() - c.getOffset(), Pal::ink(),
+                                   wavezoom::scaleFor (state.waveStepsFor (track.getId())), &c);
             }
             g.setColour (Pal::ink());
             g.setFont (lkc::Fonts::body (11.0f, true));

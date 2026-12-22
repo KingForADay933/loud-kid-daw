@@ -266,7 +266,8 @@ void testPluginWindows()
     std::printf ("Mixer: plug-in window click-away, pin and keys\n");
     using namespace campus::pluginwindow;
     using K = juce::KeyPress;
-    const juce::ModifierKeys none, ctrl (juce::ModifierKeys::ctrlModifier), shift (juce::ModifierKeys::shiftModifier);
+    const juce::ModifierKeys none, ctrl (juce::ModifierKeys::ctrlModifier), shift (juce::ModifierKeys::shiftModifier),
+        ctrlAlt (juce::ModifierKeys::ctrlModifier | juce::ModifierKeys::altModifier);
 
     expect (keyTargetFromString ("") == KeyTarget::campus, "keys go to Campus by default");
     expect (keyTargetFromString ("plugin") == KeyTarget::plugin, "the Plug-in setting reads back");
@@ -289,6 +290,13 @@ void testPluginWindows()
     ca.endPress();
     expect (! ca.swallowReopen ("ins2"), "a later click (menu > Open) opens it again");
 
+    // the window of a plug-in just put in a slot
+    expect (afterLoad (true, true, false, 40) == AfterLoad::wait, "a plug-in that is still loading: wait for it");
+    expect (afterLoad (true, true, true, 40) == AfterLoad::open, "loaded: its window opens");
+    expect (afterLoad (true, true, false, 0) == AfterLoad::open, "it never loaded: stop waiting and say so");
+    expect (afterLoad (true, false, false, 40) == AfterLoad::open, "not on this PC: say so at once");
+    expect (afterLoad (false, false, true, 40) == AfterLoad::forget, "undone or replaced meanwhile: no window");
+
     // Windows keys -> the JUCE key press the main window would have seen
     auto k = [] (int v, juce::ModifierKeys m, juce::juce_wchar c = 0) { return keyFromVirtualKey (v, m, c, false); };
     expect (k (vk::space, none) == K (K::spaceKey), "Space");
@@ -299,6 +307,8 @@ void testPluginWindows()
     expect (commandForKey (*k (vk::numpad0 + 7, none)) == Command::toggleMetronome, "numpad 7 = metronome");
     expect (commandForKey (*k ('2', shift)) == Command::zoom2, "Shift+2 zooms");
     expect (commandForKey (*k (0xBC, none, ',')) == Command::nudgeLeft, "comma (OEM key) nudges");
+    expect (commandForKey (juce::KeyPress (']', ctrlAlt, 0)) == Command::waveTaller, "Ctrl+Alt+] = waveform taller");
+    expect (commandForKey (juce::KeyPress ('[', ctrlAlt, 0)) == Command::waveShorter, "Ctrl+Alt+[ = waveform shorter");
     expect (commandForKey (*k (vk::del, none)) == Command::deleteSelection, "Delete");
     expect (k ('B', none)->getKeyCode() == 'B', "letters keep their key code (tools)");
     expect (! k (vk::shift, shift).has_value() && ! k (vk::control, ctrl).has_value() && ! k (0xA2, ctrl).has_value(),

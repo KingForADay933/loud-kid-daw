@@ -22,9 +22,9 @@ enum class Command
     undo, redo, split, heal, deleteSelection, duplicate, copy, cut, paste, muteClips, muteTrack,
     nudgeLeft, nudgeRight, crossfade, insertTime, deleteTime, addMarker, groupTracks, selectAll,
     // view
-    zoomIn, zoomOut, zoom1, zoom2, zoom3, zoomSong, zoomSelection, toggleBrowser, toggleHelp, toggleSnap, toggleMixer,
+    zoomIn, zoomOut, zoom1, zoom2, zoom3, zoomSong, zoomSelection, waveTaller, waveShorter, waveReset, toggleBrowser, toggleHelp, toggleSnap, toggleMixer,
     // patterns (Specs 6, 13)
-    insertPattern, showStepGrid, showPianoRoll, maximisePanel,
+    insertPattern, showStepGrid, showPianoRoll, maximisePanel, collapsePanel,
     // inline VPitch (Spec 14)
     showPitch,
     // clip gain (Spec 17)
@@ -34,7 +34,7 @@ enum class Command
     // capture (Spec 19)
     capture, toggleCaptureBuffer,
     // sound browser (Spec 20)
-    findSound, soundAlikeNext, soundAlikePrevious,
+    findSound, soundAlikeNext, soundAlikePrevious, toggleBrowserAutoHide,
     // render in place (Spec 21)
     renderInPlace, consolidate,
 };

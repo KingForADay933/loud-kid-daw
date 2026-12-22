@@ -230,6 +230,14 @@ void LaneCanvas::paint (juce::Graphics& g)
         g.fillRect (x0, 0.0f, 1.0f, (float) contentBottom);
         g.fillRect (x1, 0.0f, 1.0f, (float) contentBottom);
     }
+    // How many clips play each pattern (drawClip marks the shared ones): counted once per paint.
+    patternUses.clear();
+    for (auto& t : song.getTracks())
+        if (t.getType() == TrackType::instrument)
+            for (auto& lane : t.getLanes())
+                for (auto& c : lane.getClips())
+                    if (c.getKind() == ClipKind::pattern) ++patternUses[c.getSource()];
+
     // Clips, on every lane: a track's own lane and each take lane (format 3: take lanes hold clips)
     bool anyClip = false;
     for (auto& r : rs)
@@ -244,8 +252,9 @@ void LaneCanvas::paint (juce::Graphics& g)
         const int y = slot.y - state.verticalScroll;
         if (y > getHeight() || y + slot.height < 0) continue;
         const auto& r = rs[(size_t) slot.row];
-        Take take (slot.take ? song.findById (slot.laneId) : juce::ValueTree());
-        for (auto& c : Lane (song.findById (slot.laneId)).getClips())
+        const auto lane = r.lane (slot.laneId);
+        Take take (slot.take ? lane.state : juce::ValueTree());
+        for (auto& c : lane.getClips())
         {
             anyClip = true;
             auto it = previews.find (c.getId());
@@ -382,7 +391,7 @@ void LaneCanvas::drawClip (juce::Graphics& g, const Clip& c, const TimelineRow& 
     const auto ink = c.isMuted() ? Pal::muted() : Pal::ink();
     auto body = r.withTrimmedTop (take != nullptr ? nameBarHeight : 16.0f);
     if (c.getKind() == ClipKind::pattern) drawPatternMiniature (g, c, row.track, body.reduced (0, 2), start, end);
-    else if (! missing) drawWaveform (g, c, body, start, end, ink);
+    else if (! missing) drawWaveform (g, c, body, start, end, ink, wavezoom::scaleFor (state.waveStepsFor (row.track.getId())));
     else
     {
         g.setColour (Pal::ink().withAlpha (0.3f));
@@ -403,12 +412,8 @@ void LaneCanvas::drawClip (juce::Graphics& g, const Clip& c, const TimelineRow& 
     juce::String name = sourceName (song, c);
     if (c.getKind() == ClipKind::pattern)
     {
-        int uses = 0;
-        for (auto& t : song.getTracks())
-            for (auto& lane : t.getLanes())
-                for (auto& other : lane.getClips())
-                    if (other.getSource() == c.getSource()) ++uses;
-        if (uses > 1) name += juce::String (juce::CharPointer_UTF8 (" \xe2\x86\xbb")); // linked clips share a pattern
+        const auto uses = patternUses.find (c.getSource());
+        if (uses != patternUses.end() && uses->second > 1) name += juce::String (juce::CharPointer_UTF8 (" \xe2\x86\xbb")); // linked clips share a pattern
     }
     if (missing) name << " (missing)";
     if (c.isMuted()) name << " (muted)";
@@ -675,7 +680,14 @@ void LaneCanvas::mouseDown (const juce::MouseEvent& e)
     auto& edits = state.getEdits();
     auto& doc = state.getDocument();
 
-    if (e.mods.isMiddleButtonDown()) { drag = Drag::pan; state.followPaused = true; return; }
+    if (e.mods.isMiddleButtonDown())
+    {
+        drag = Drag::pan;
+        panStartTick = state.view.getScrollTick();
+        panStartY = state.verticalScroll;
+        state.followPaused = true;
+        return;
+    }
     if (autoMouseDown (e)) return;
     if (state.autoSel.laneId.isNotEmpty()) { state.autoSel = {}; repaint(); }
     if (gainMouseDown (e)) return;
@@ -1039,10 +1051,19 @@ void LaneCanvas::mouseDrag (const juce::MouseEvent& e)
     switch (drag)
     {
         case Drag::pan:
-            state.view.scrollByPixels (-delta.x);
-            state.verticalScroll = juce::jlimit (0, juce::jmax (0, state.contentHeight() - getHeight() + 40),
-                                                 state.verticalScroll - (int) delta.y);
-            break;
+        {
+            // From where the drag began, so the song stays under the mouse: adding up each step
+            // drops the part-pixels a scaled display (125%, 150%) reports. Pushing past an end
+            // moves the starting point along, so dragging back answers at once.
+            const double tick = panStartTick - (double) (e.position.x - downPos.x) / state.view.getPixelsPerTick();
+            state.view.setScrollTick (tick);
+            panStartTick += state.view.getScrollTick() - tick;
+            const int y = panStartY - juce::roundToInt (e.position.y - downPos.y);
+            state.verticalScroll = juce::jlimit (0, juce::jmax (0, state.contentHeight() - getHeight() + 40), y);
+            panStartY += state.verticalScroll - y;
+            state.viewChanged();
+            return;
+        }
         case Drag::move:
         case Drag::copy:
             updateMoveDrag (e);
@@ -1198,8 +1219,12 @@ void LaneCanvas::mouseUp (const juce::MouseEvent& e)
             }
             state.followPaused = true;
             break;
-        case Drag::box:
         case Drag::pan:
+            drag = Drag::none;
+            updateCursorAndHelp (e.position, e.mods);
+            state.viewChanged();
+            return;
+        case Drag::box:
         case Drag::none: break;
     }
     drag = Drag::none;
@@ -1248,6 +1273,11 @@ void LaneCanvas::mouseDoubleClick (const juce::MouseEvent& e)
 
 void LaneCanvas::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
 {
+    if (e.mods.isAltDown() && ! e.mods.isCtrlDown())
+    {
+        state.scrollTrackSizes (w.deltaY, (int) e.position.y);
+        return;
+    }
     if (e.mods.isCtrlDown())
     {
         state.view.zoomAround (std::pow (1.6, (double) w.deltaY * 4.0), e.position.x);
@@ -1263,7 +1293,7 @@ void LaneCanvas::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWhe
                                              state.verticalScroll - (int) (w.deltaY * 300.0f));
     }
     state.followPaused = true;
-    state.changed();
+    state.viewChanged();
 }
 
 // ---- Drops -------------------------------------------------------------------------------------

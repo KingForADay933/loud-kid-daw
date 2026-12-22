@@ -47,11 +47,15 @@ The file always keeps more than the clip shows. Audio sung during pre-roll and p
 | --- | --- | --- | --- |
 | Selection record (default) | Select a range, press record. Playback starts 2 bars before the range (pre-roll) and stops 1 bar after (post-roll) | One file from pre-roll start to post-roll end | One take covering the selected range; wins that range in the comp |
 | Record on the fly, with punches | Press record (Ctrl+Space) during playback, no selection. Press it again to punch out; playback keeps going. Press again for the next punch | One file for the whole pass, from the moment playback started to stop | One take per punched range, on the pass's take lane; each wins its range of the comp |
+| From the playhead (nothing selected, stopped) | Press record. Playback starts 2 bars before the playhead (pre-roll); the take starts at the playhead and runs until stop, so there is no post-roll | One file from pre-roll start to stop | One take from the playhead on |
 | Punch markers | Drop punch-in and punch-out markers; press record | One file with pre-roll and post-roll handles | One take between the markers; the comp outside them is untouched |
 | Loop record | Turn loop on over a range; press record | One continuous file for the whole pass, so there is never a gap at the loop point | One take per loop cycle, each pointing at its slice of the file, stacked in lanes; the last full cycle wins the comp |
 
 - **Punching during playback** (owner adopted Pro Tools' QuickPunch without its mode, 11 Dec 2026, behavior study R2). While the transport plays with any track armed, the take writer writes the armed inputs to a pass file from playback start, so every punch has handles back to that point. If no punch happens before stop, the file is deleted. Disk use rises by one stream per armed input whenever playback runs, which the disk-space warning (below) counts. There is no limit on punches per pass. Ctrl+Period discards the whole pass, as Spec 8 says.
 - Pre-roll and post-roll lengths come from the transport bar (defaults 2 bars and 1 bar) and can be set to zero.
+- Pre-roll that would lie before bar 1 is counted in with clicks instead, whatever the metronome switch says. The take still starts exactly where asked.
+- A selection or punch pass plays straight through a loop that ends inside it, so the loop never skips the punch-out or the post-roll. The loop is back for the next playback.
+- The ruler shows the roll as dashed pink lines while a track is armed, and the transport bar's Roll chip reads Count-in, Pre-roll or Post-roll while one plays.
 - A loop cycle cut short by stop is kept as a take but does not win the comp.
 - Takes recorded together on several armed tracks share one pass id (Spec 1).
 

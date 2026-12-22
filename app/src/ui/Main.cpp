@@ -3,6 +3,7 @@
 //   Campus                         opens with a new song
 //   Campus "<song>.campus"         opens that song
 //   Campus --demo                  writes the "Late Bus" sample song to a temp folder and opens it
+//   Campus --pan-check             times dragging the timeline on a busy song (PanCheck.h)
 //   Campus --screenshot out.png [--scene N] [--size 1600x900]
 //                                  scenes: 1-3 timeline tools, 4 new song, 5 step grid,
 //                                  6 piano roll, 7 step grid maximised, 8 mixer, 9 mixer maximised,
@@ -20,8 +21,12 @@
 //                                  30 the mixer with those channels
 //                                  31 sound browser: a sound picked from search, highlighted in its folder
 //                                  32 sound browser: Type: Kick on, the tree shows what it hides
+//                                  35 pre- and post-roll in the ruler around a selection
 //                                  33 detailed waveforms on tall tracks (stereo pad left over right),
 //                                  34 detailed waveforms zoomed all the way in on the vocal
+//                                  36 waveform height per track: a vocal stretched, the guitar squashed,
+//                                  37 the same tracks at the normal height
+//                                  44 auto-hide browser: tucked away at the left edge, 45 slid out
 //                                  opens the demo, saves a picture of the window, then quits
 //   Campus --no-audio              runs without the audio engine (silent; the playhead still moves)
 //   Campus --bounce out.wav [--seconds N] [--pattern] [song.campus]
@@ -42,6 +47,7 @@
 #include "Exporter.h"
 #include "Renderer.h"
 #include "MainComponent.h"
+#include "PanCheck.h"
 #include "ClipFxStrip.h"
 #include "TunedClip.h"
 #include "CrashMarker.h"
@@ -95,7 +101,8 @@ public:
         for (auto& a : args) a = a.unquoted();
 
         const int shotIndex = args.indexOf ("--screenshot");
-        if (shotIndex >= 0)
+        const bool panCheck = args.contains ("--pan-check");
+        if (shotIndex >= 0 || panCheck)
         {
             // Screenshots never touch the user's own sound library (Spec 20).
             auto lib = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("CampusScreenshotLibrary");
@@ -136,7 +143,7 @@ public:
 
         std::unique_ptr<Transport> transport;
         EngineTransport* engineTransport = nullptr;
-        if (shotIndex < 0 && ! args.contains ("--no-audio"))
+        if (shotIndex < 0 && ! panCheck && ! args.contains ("--no-audio"))
         {
             auto et = std::make_unique<EngineTransport> (pluginHost->factory (makeBuiltinFactory()));
             engineTransport = et.get();
@@ -161,7 +168,7 @@ public:
                 engineTransport->getSettings().saveIfNeeded();
             };
         }
-        if (shotIndex < 0)
+        if (shotIndex < 0 && ! panCheck)
         {
             main.renderFactory = pluginHost->factory (makeBuiltinFactory());
             // Spec 11: the first launch scans everything (Options > Plug-ins shows progress and
@@ -172,7 +179,7 @@ public:
             offerCrashRecovery (main);
         }
 
-        if (args.contains ("--demo") || shotIndex >= 0)
+        if (args.contains ("--demo") || shotIndex >= 0 || panCheck)
         {
             auto folder = juce::File::getSpecialLocation (juce::File::tempDirectory)
                               .getChildFile ("Campus demo " + juce::String (juce::Time::getCurrentTime().toMilliseconds()));
@@ -183,6 +190,24 @@ public:
         {
             for (auto& a : args)
                 if (a.endsWithIgnoreCase (".campus") && juce::File (a).existsAsFile()) main.openFile (juce::File (a));
+        }
+
+        if (panCheck)
+        {
+            auto valueAfter = [&args] (const char* name) { const int i = args.indexOf (name); return i >= 0 ? args[i + 1] : juce::String(); };
+            auto wh = juce::StringArray::fromTokens (valueAfter ("--size"), "x", "");
+            window->setSize (wh.size() == 2 ? wh[0].getIntValue() : 1920, wh.size() == 2 ? wh[1].getIntValue() : 1040);
+            const auto lib = valueAfter ("--library");
+            runPanCheck (main, lib.isNotEmpty() ? juce::File::getCurrentWorkingDirectory().getChildFile (lib) : juce::File(), [this] (bool followed)
+            {
+                setApplicationReturnValue (followed ? 0 : 1);
+                window->getMain().getSession().getDocument().markSaved();
+                quit();
+            });
+            // Stretched waveforms cover more pixels: --wave-steps 4 is 4x, 10 is the tallest (32x).
+            if (const int waveSteps = valueAfter ("--wave-steps").getIntValue(); waveSteps != 0)
+                for (auto& r : main.getState().layoutRows())
+                    if (TimelineState::hasWaveforms (r.track)) main.getState().setWaveSteps (r.track.getId(), waveSteps);
         }
 
         if (shotIndex >= 0)
@@ -204,7 +229,11 @@ public:
     {
         shotComponent = nullptr;
         shotInsert = nullptr;
-        if (window != nullptr) window->getMain().getSession().closeCleanly();
+        if (window != nullptr)
+        {
+            window->getMain().saveViewSizes();
+            window->getMain().getSession().closeCleanly();
+        }
         window = nullptr;
         pluginHost = nullptr;   // a normal quit clears the plug-in crash marker
     }
@@ -498,7 +527,7 @@ private:
             // 10: Hook Vox's take lanes and comp (Spec 8), a comp segment selected and a boundary's
             // crossfade showing. 11: the Add vocal booth panel over the same view.
             for (auto& r : rows)
-                if (r.track.getName() != "Hook Vox") s.trackHeights[r.track.getId()] = 40;
+                if (r.track.getName() != "Hook Vox") s.trackSizes.setTrackHeight (r.track.getId(), 40);
             main.getBottomPanel().setPanelHeight (BottomPanel::minHeight);
             s.view.showRange (bar * 3 + ticksPerQuarter * 2, bar * 9);
             s.setPlayheadTick (bar * 6 + ticksPerQuarter);
@@ -538,7 +567,7 @@ private:
                 }
             }
             for (auto& r : s.layoutRows())
-                if (r.track.getName() != "Hook Vox" && r.track.getName() != "Hook Double") s.trackHeights[r.track.getId()] = 40;
+                if (r.track.getName() != "Hook Vox" && r.track.getName() != "Hook Double") s.trackSizes.setTrackHeight (r.track.getId(), 40);
             main.getBottomPanel().setPanelHeight (BottomPanel::minHeight);
             s.view.showRange (bar * 3 + ticksPerQuarter * 2, bar * 9);
             main.resized();
@@ -557,7 +586,7 @@ private:
                 if (r.track.getName() == "Guitar loop" && ! clipsOf ((size_t) (&r - rows.data())).empty())
                     guitarClip = clipsOf ((size_t) (&r - rows.data())).back().getId();
                 if (r.track.getName() == "Hook Vox") hookTrack = r.track.getId();
-                if (r.track.getName() != "Hook Vox") s.trackHeights[r.track.getId()] = 52;
+                if (r.track.getName() != "Hook Vox") s.trackSizes.setTrackHeight (r.track.getId(), 52);
             }
             if (guitarClip.isNotEmpty())
             {
@@ -603,7 +632,7 @@ private:
             for (auto& t : doc.getSong().getTracks()) if (t.getType() == TrackType::master) master = t.getId();
             for (auto& r : rows)
             {
-                s.trackHeights[r.track.getId()] = 46;
+                s.trackSizes.setTrackHeight (r.track.getId(), 46);
                 s.foldedTakes.insert (r.track.getId());   // room for the lanes
             }
             if (gtr.isNotEmpty())
@@ -767,7 +796,7 @@ private:
             for (auto& t : doc.getSong().getTracks())
                 if (t.getName() == "Hook Vox") s.rendering[t.getId()] = 0.62;
             s.foldedTakes.clear();
-            for (auto& r : s.layoutRows()) { s.trackHeights[r.track.getId()] = 62; s.foldedTakes.insert (r.track.getId()); }
+            for (auto& r : s.layoutRows()) { s.trackSizes.setTrackHeight (r.track.getId(), 62); s.foldedTakes.insert (r.track.getId()); }
             main.getBottomPanel().setPanelHeight (BottomPanel::minHeight);
             s.transientMessage = "Rendered 4 pattern clips on Kit to a new track (Kit R1.wav). Right-click its name for Unrender.";
             main.resized();
@@ -909,7 +938,7 @@ private:
                 const auto name = r.track.getName();
                 const bool tall = name == "Pad (stereo)" || name == "Guitar loop" || name == "Vocal 1";
                 s.foldedTakes.insert (r.track.getId());
-                s.trackHeights[r.track.getId()] = scene == 34 ? (name == "Vocal 1" ? 300 : 34) : (tall ? 130 : 34);
+                s.trackSizes.setTrackHeight (r.track.getId(), scene == 34 ? (name == "Vocal 1" ? 300 : 34) : (tall ? 130 : 34));
             }
             if (scene == 34)
             {
@@ -923,21 +952,77 @@ private:
                 s.view.showBars (8, bar, 0);
             }
         }
-        else if (scene >= 40 && scene <= 43)
+        else if (scene >= 50 && scene <= 53)
         {
-            // Spec 25: Reverb's window in Simple (40) and Advanced (41), Delay's in both (42, 43).
-            const bool advanced = scene == 41 || scene == 43;
+            // Spec 25: Reverb's window in Simple (50) and Advanced (51), Delay's in both (52, 53).
+            const bool advanced = scene == 51 || scene == 53;
             engine::InsertInfo info;
-            info.type = scene <= 41 ? InsertType::reverb : InsertType::delay;
+            info.type = scene <= 51 ? InsertType::reverb : InsertType::delay;
             shotInsert = makeBuiltinInsert (info);
             auto& effect = dynamic_cast<ModuleEffect&> (dynamic_cast<PluginInsert&> (*shotInsert).getAudioProcessor());
             for (auto p : effect.getPresets())
-                if (p.name == (scene == 40 ? "Vocal Plate" : scene == 41 ? "Long Plate" : "Quarter Throw")) effect.loadPreset (p);
+                if (p.name == (scene == 50 ? "Vocal Plate" : scene == 51 ? "Long Plate" : "Quarter Throw")) effect.loadPreset (p);
             auto editor = std::make_unique<EffectEditor> (effect);
             editor->isBypassed = [] { return false; };
             editor->setAdvanced (advanced);
             editor->refresh();
             shotComponent = std::move (editor);
+        }
+        else if (scene == 36 || scene == 37)
+        {
+            // Waveform height per track. 36: Vocal 1 stretched (comp and take lane), the guitar squashed.
+            // 37: the same view at the normal height, to compare.
+            main.getBottomPanel().setPanelHeight (0);
+            for (auto& r : s.layoutRows())
+            {
+                const auto name = r.track.getName();
+                s.trackSizes.setTrackHeight (r.track.getId(), TimelineState::hasWaveforms (r.track) ? 90 : 34);
+                if (name == "Vocal 1") s.selectedTracks = { r.track.getId() };
+                if (scene == 37) continue;
+                if (name == "Vocal 1") s.setWaveSteps (r.track.getId(), 4);
+                if (name == "Guitar loop") s.setWaveSteps (r.track.getId(), -2);
+            }
+            s.view.showBars (8, bar, 0);
+        }
+        else if (scene == 40 || scene == 41)
+        {
+            // Take lane sizes. 40: Hook Vox's top take made tall for editing, the others small.
+            // 41: every lane locked to Medium (the padlock on the track).
+            main.getBottomPanel().setPanelHeight (0);
+            for (auto& r : s.layoutRows())
+            {
+                if (r.track.getName() != "Hook Vox") { s.trackSizes.setTrackHeight (r.track.getId(), 34); s.foldedTakes.insert (r.track.getId()); continue; }
+                s.selectedTracks = { r.track.getId() };
+                if (scene == 41) s.trackSizes.lockLanes (r.track.getId(), "medium");
+                else if (! r.takeLanes.empty()) s.trackSizes.setLaneHeight (r.track.getId(), r.takeLanes.front().takeId, 160);
+            }
+            s.view.showRange (bar * 3 + ticksPerQuarter * 2, bar * 9);
+            main.resized();
+        }
+        else if (scene == 35)
+        {
+            // Pre- and post-roll in the ruler (Spec 4): Hook Vox armed, two bars selected,
+            // dashed lines out to where a press of record would start and stop playback.
+            main.getBottomPanel().setPanelHeight (BottomPanel::minHeight);
+            for (auto& r : s.layoutRows())
+                if (r.track.getName() == "Hook Vox")
+                {
+                    SongEditor (s.getDocument()).setArmed (r.track.getId(), true);
+                    s.selectedTracks = { r.track.getId() };
+                    s.range.trackIds = { r.track.getId() };
+                }
+            s.view.showRange (bar, bar * 9);
+            s.setPlayheadTick (bar * 4);
+            s.range.start = bar * 4;
+            s.range.end = bar * 6;
+            main.resized();
+        }
+        else if (scene == 44 || scene == 45)
+        {
+            // Auto-hide: only the strip at the left edge, then the browser over the timeline.
+            main.waitForLibrary (20000);
+            main.setBrowserAutoHide (true);
+            if (scene == 45) main.showBrowser();
         }
         else if (scene == 23 || scene == 24)
         {

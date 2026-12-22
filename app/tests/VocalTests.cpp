@@ -135,6 +135,18 @@ void testBoothAndRecord()
     check (roll.pre() == 2.0 && roll.post() == 1.0, "2 bars pre-roll, 1 bar post-roll");
     roll.enabled = false;
     check (roll.pre() == 0.0 && roll.post() == 0.0, "Ctrl+K off: none");
+    roll.enabled = true;
+    const auto songMap = song.getTempoMap();
+    auto plan = rollPlan (std::nullopt, 3840 * 4, roll, 3840);
+    check (plan.start == 3840 * 2 && plan.in == 3840 * 4 && plan.stop < 0 && ! plan.hasPostroll(), "from the playhead: 2 bars of pre-roll, no end");
+    check (describeRoll (plan, songMap) == "2 bars of pre-roll, recording from 5.1.1.", describeRoll (plan, songMap).toRawUTF8());
+    plan = rollPlan (Range { 3840, 7680 }, 0, roll, 3840);
+    check (plan.start == 0 && plan.countIn == 3840 && plan.stop == 7680 + 3840, "a range at bar 2: a bar of clicks, a bar of song, a bar of post-roll");
+    check (describeRoll (plan, songMap) == "1 bar of clicks, 1 bar of pre-roll, recording from 2.1.1 to 3.1.1, then 1 bar of post-roll.", describeRoll (plan, songMap).toRawUTF8());
+    check (plan.loopWouldCut (7680) && plan.loopWouldCut (7680 + 3840) && ! plan.loopWouldCut (7680 * 2), "loops that end inside the pass would cut it");
+    roll.enabled = false;
+    plan = rollPlan (std::nullopt, 0, roll, 3840);
+    check (plan.countIn == 0 && ! plan.hasPreroll() && describeRoll (plan, songMap).isEmpty(), "roll off: starts at once");
     check (estimatedRoundTripMs (128, 48000.0) > 7.0 && estimatedRoundTripMs (512, 48000.0) > latencyWarningMs, "latency estimate");
 }
 } // namespace

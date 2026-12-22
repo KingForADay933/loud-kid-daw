@@ -2,6 +2,7 @@
 #pragma once
 #include "BottomPanel.h"
 #include "BrowserPanel.h"
+#include "EdgePanel.h"
 #include "PianoRollPanel.h"
 #include "StepGridPanel.h"
 #include "MixerPanel.h"
@@ -37,6 +38,8 @@ public:
     ~MainComponent() override;
 
     SongSession& getSession() { return session; }
+    /** Keeps track and take lane sizes beside the song (on save, song close and quit). */
+    void saveViewSizes();
     MixerPanel& getMixer() { return mixer; }
     /** The mixer tab of the bottom panel (F9), optionally maximised over the timeline. */
     void setMixerOpen (bool open, bool maximise = false);
@@ -44,9 +47,22 @@ public:
     void showBoothPanel();
     TimelineState& getState() { return state; }
     PatternUi& getPatternUi() { return patternUi; }
+    TimelinePanel& getTimeline() { return timeline; }
+    /** F6 / F7 on the tab already showing: true when the panel is enlarged or has the keyboard, so
+        the press closes it. A small panel without the keyboard gets the keyboard instead. */
+    bool isTabShowing (int tab) const { return bottom.getCurrentTab() == tab && ! bottom.isCollapsed(); }
+    bool secondPressCloses (int tab) const;
+    /** Toggles a bottom tab off (F6, F7, F9, Ctrl+Shift+T): back to the grid or piano roll at the small default
+        height, with the timeline as the biggest part of the window and the keyboard on it. */
+    void closeBottomTab();
     BottomPanel& getBottomPanel() { return bottom; }
     PianoRollPanel& getPianoRoll() { return piano; }
     BrowserPanel& getBrowser() { return browser; }
+    /** Auto-hide (View menu, Shift+F8, the browser's pin): the browser tucks away at the left
+        edge and opens over the timeline when the mouse rests there. Kept per user. */
+    void setBrowserAutoHide (bool);
+    /** Shows the browser. While it auto-hides: `stay` keeps it until a click elsewhere. */
+    void showBrowser (bool stay = true);
     StepGridPanel& getGrid() { return grid; }
     /** Screenshots: waits (up to `ms`) for the library scan, then shows what it found. */
     void waitForLibrary (int ms)
@@ -111,11 +127,16 @@ private:
         std::function<void()> fn;
         void handleAsyncUpdate() override { if (fn) fn(); }
     };
-    Refresher refresher;
+    Refresher refresher, viewRefresher;
     void songReplaced();
     void refreshAll();
+    /** After a scroll or zoom: the timeline, and what shows its zoom or grid. */
+    void refreshView();
     void followPlayhead();
     void saveAs (std::function<void()> then = {});
+    /** Cache/view-sizes.json in the song folder; none for a song never saved. */
+    juce::File viewSizesFile() const;
+    void loadViewSizes();
     void save (std::function<void()> then = {});
     void openWithChooser();
     void importWithChooser();
@@ -190,7 +211,23 @@ private:
     void openLibrary();
     /** A library file made ready for a step grid pad (PatternUi::padFileFor). */
     juce::String padFileFor (const juce::File&, juce::String& error);
-    bool browserOpen = true;
+    bool browserOpen = true;       // showing now, docked or slid out from the edge
+    bool browserAutoHide = false;
+    EdgePanel browserEdge;
+    /** The strip at the window's left edge that opens the hidden browser. */
+    struct EdgeStrip final : juce::Component, juce::SettableTooltipClient
+    {
+        void paint (juce::Graphics&) override;
+        void mouseEnter (const juce::MouseEvent&) override { repaint(); }
+        void mouseExit (const juce::MouseEvent&) override { repaint(); }
+        void mouseDown (const juce::MouseEvent&) override { if (onPress) onPress(); }
+        std::function<void()> onPress;
+    };
+    EdgeStrip edgeStrip;
+    void hideBrowser();
+    /** Timer: opens and closes the hidden browser as the mouse comes and goes. */
+    void updateBrowserEdge();
+    void layoutBrowser (juce::Rectangle<int>& area);
     juce::String lastHelp;
     juce::uint32 messageShownAt = 0;
     /** Spec 11: names a VST3 that keeps making the audio fall behind. */
@@ -199,7 +236,7 @@ private:
     void watchSlowPlugins();
     juce::String markerDigits;   // numpad period, number, period
     bool markerEntry = false;
-    static constexpr int helpHeight = 24, browserWidth = 272, topHeight = 56;
+    static constexpr int helpHeight = 24, browserWidth = 272, edgeWidth = 10, topHeight = 56;
     /** Hover tips for every control in this window (each plug-in, Export and call-out window has its own). */
     juce::TooltipWindow tipWindow { this, tips::delayMs };
 };

@@ -8,7 +8,7 @@ A producer finds the right kick in seconds among thousands of samples, by typing
 
 ## Layout
 
-The browser stays the panel on the left edge, open at launch (owner, 11 Dec 2026, Spec 9).
+The browser stays the panel on the left edge, open at launch (owner, 11 Dec 2026, Spec 9). With auto-hide on (owner, 22 Dec 2026: View menu, Shift+F8 or the pin beside the search box) it starts tucked away and opens over the timeline when the mouse rests on the window's left edge.
 
 ```
  [ search: dark 808         ] [x]

@@ -628,11 +628,13 @@ void CompiledGraph::addCountIn (const BlockInfo& b, float* const* outs, int numO
     const double spb = 60.0 * snap.sampleRate / juce::jmax (1.0, snap.bpm);
     const int len = (int) (0.015 * snap.sampleRate);
     const auto at = b.countInPos;
+    // Accents count back from the end, so a count-in that is not whole bars still leads into beat 1.
+    const auto beats = (juce::int64) std::llround ((double) b.countInTotal / spb);
     const auto lo = (juce::int64) std::floor ((double) (at - len) / spb);
     for (auto k = juce::jmax<juce::int64> (0, lo); (double) k * spb < (double) (at + b.numSamples); ++k)
     {
         const auto beat = (juce::int64) std::llround ((double) k * spb);
-        const bool accent = snap.beatsPerBar > 0 && (k % snap.beatsPerBar) == 0;
+        const bool accent = snap.beatsPerBar > 0 && ((beats - k) % snap.beatsPerBar) == 0;
         const double freq = accent ? 1500.0 : 1000.0;
         for (int i = 0; i < b.numSamples; ++i)
         {

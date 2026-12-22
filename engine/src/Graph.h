@@ -128,7 +128,7 @@ struct BlockInfo
     /** Count-in (Spec 16): the transport holds still and only the click plays. countInPos counts
         from the count-in's first beat (0). */
     bool countIn = false;
-    juce::int64 countInPos = 0;
+    juce::int64 countInPos = 0, countInTotal = 0;
 };
 
 /** The compiled playback graph: a flat, pre-sorted node list with every buffer allocated
