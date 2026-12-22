@@ -1,6 +1,7 @@
 // LKA Campus waveform overview tests (detailed waveforms): the peak pyramid WaveformCache
 // builds and the timeline draws from. Headless. AGPLv3.
 #include "WavePeaks.h"
+#include "WaveZoom.h"
 #include <cmath>
 #include <cstdio>
 
@@ -106,4 +107,12 @@ void runWaveTests (int& checks, int& failures)
     Peaks::Builder empty (2);
     const auto e = empty.finish (48000.0);
     expect (e.isEmpty() && ! e.get (-1, 0, 100).valid, "an empty file draws nothing");
+
+    // Waveform height per track (WaveZoom.h).
+    using namespace campus::wavezoom;
+    expect (near (scaleFor (0), 1.0), "normal height is 1x");
+    expect (near (scaleFor (stepsPerDouble), 2.0) && near (scaleFor (-stepsPerDouble), 0.5), "two steps double or halve it");
+    expect (near (scaleFor (maxSteps + 9), 32.0) && near (scaleFor (minSteps - 9), 0.25), "it stops at 32x and 0.25x");
+    expect (label (0) == "1x" && label (1) == "1.4x" && label (2) == "2x" && label (-2) == "0.5x" && label (minSteps) == "0.25x",
+            "the heights read as 1x, 1.4x, 2x, 0.5x, 0.25x");
 }

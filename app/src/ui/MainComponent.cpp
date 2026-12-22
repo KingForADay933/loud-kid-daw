@@ -30,6 +30,7 @@ MainComponent::MainComponent (std::unique_ptr<Transport> t)
       mixer (state, dynamic_cast<MixerAudio*> (transport.get()))
 {
     refresher.fn = [this] { refreshAll(); };
+    viewRefresher.fn = [this] { refreshView(); };
     juce::LookAndFeel::setDefaultLookAndFeel (&look.laf);
     setLookAndFeel (&look.laf);
     setWantsKeyboardFocus (true);
@@ -83,27 +84,29 @@ MainComponent::MainComponent (std::unique_ptr<Transport> t)
     bottom.onTabChanged = [this] (int tab)
     {
         // The mixer's strips need more height than the grid: grow the panel when it shows.
-        if (tab == mixerTab && bottom.getPanelHeight() < MixerPanel::defaultHeight + BottomPanel::tabHeight)
+        if (tab == mixerTab && ! bottom.isCollapsed() && bottom.getPanelHeight() < MixerPanel::defaultHeight + BottomPanel::tabHeight)
         {
             bottom.setPanelHeight (MixerPanel::defaultHeight + BottomPanel::tabHeight);
             juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<MainComponent> (this)] { if (sp) sp->resized(); });
         }
         if (tab != mixerTab && tab != pitchTab) lastPatternTab = tab;
-        topBar.setMixerOpen (tab == mixerTab);
+        topBar.setMixerOpen (isTabShowing (mixerTab));
+        if (bottom.isCollapsed()) grabKeyboardFocus();
     };
 
     state.onChanged = [this] { refresher.triggerAsyncUpdate(); };
+    state.onViewChanged = [this] { viewRefresher.triggerAsyncUpdate(); };
     session.onSongReplaced = [this] { songReplaced(); };
-    session.onSongClosing = [this] { importJob.reset(); transport->setSong (nullptr); };
+    session.onSongClosing = [this] { saveViewSizes(); importJob.reset(); transport->setSong (nullptr); };
     session.onNotice = [this] (const juce::String& text)
     {
         state.transientMessage = text;
         messageShownAt = 0;
         state.changed();
     };
-    session.onTitleChanged = [this] { refreshAll(); };
+    session.onTitleChanged = [this] { saveViewSizes(); refreshAll(); };
     session.isRecording = [this] { return transport->isRecording(); };
-    session.onBeforeSave = [this] { mixer.capturePluginStates(); };
+    session.onBeforeSave = [this] { mixer.capturePluginStates(); saveViewSizes(); };
     transport->songFolder = [this]
     {
         if (auto* f = session.getFolder()) return f->getFolder();
@@ -251,6 +254,7 @@ void MainComponent::songReplaced()
     waveforms.clear();
     clipboard = {};
     state.setDocument (doc);
+    loadViewSizes();
     mixer.songReplaced();
     pushCurrentPatterns();
     if (bypassPluginOnOpen.isNotEmpty())
@@ -267,6 +271,29 @@ void MainComponent::songReplaced()
         if (n > 0) state.transientMessage = bypassPluginOnOpen + " is bypassed after the crash. Click its dot to turn it back on.";
     }
     refreshAll();
+}
+
+juce::File MainComponent::viewSizesFile() const
+{
+    auto* f = session.getFolder();
+    return f != nullptr ? f->getSubfolder ("Cache").getChildFile ("view-sizes.json") : juce::File();
+}
+
+void MainComponent::loadViewSizes()
+{
+    const auto file = viewSizesFile();
+    if (file.existsAsFile()) state.trackSizes = sizes::Sizes::fromJson (file.loadFileAsString());
+}
+
+void MainComponent::saveViewSizes()
+{
+    // Best effort: a file that can't be written only means default sizes on the next open.
+    const auto file = viewSizesFile();
+    if (file == juce::File()) return;
+    const auto text = state.trackSizes.toJson();
+    if (file.existsAsFile() ? file.loadFileAsString() == text : text == sizes::Sizes().toJson()) return;
+    file.getParentDirectory().createDirectory();
+    writeFileAtomically (file, text);
 }
 
 void MainComponent::showExport()
@@ -374,13 +401,18 @@ void MainComponent::refreshAll()
     mixer.refresh();
     syncPitchFolder();
     pitchPanel.refresh();
-    topBar.setMixerOpen (bottom.getCurrentTab() == mixerTab);
+    topBar.setMixerOpen (isTabShowing (mixerTab));
     if (onTitleChanged)
         onTitleChanged (session.getSongName() + (session.getDocument().isDirty() ? " *" : "") + " - Campus");
     menuItemsChanged();
     repaint (0, getHeight() - helpHeight, getWidth(), helpHeight);
 }
 
+void MainComponent::refreshView()
+{
+    if (timeline.refreshView()) topBar.refresh();   // zoomed: the Snap button names the grid
+    repaint (0, getHeight() - helpHeight, getWidth(), helpHeight);
+}
 
 // ---- Layout and painting -----------------------------------------------------------------------
 
@@ -409,7 +441,7 @@ void MainComponent::resized()
     layoutBrowser (r);
     timeline.setVisible (! maxed);
     if (maxed) { bottom.setBounds (r); return; }
-    const int h = juce::jlimit (BottomPanel::minHeight, juce::jmax (BottomPanel::minHeight, r.getHeight() - 160), bottom.getPanelHeight());
+    const int h = bottom.isCollapsed() ? BottomPanel::tabHeight : juce::jlimit (BottomPanel::minHeight, juce::jmax (BottomPanel::minHeight, r.getHeight() - 160), bottom.getPanelHeight());
     bottom.setBounds (r.removeFromBottom (h));
     timeline.setBounds (r);
     if (booth.isVisible())
@@ -567,6 +599,21 @@ void MainComponent::startRecording()
     // Punch markers win, then the selection (it stays after the pass, R3), else from the playhead.
     const auto map = state.map();
     auto range = vocal::recordRange (song, { state.range.start, state.range.end });
+    const auto plan = vocal::rollPlan (range, map.samplesToTicks (t.getPositionSamples()), state.roll, map.ticksPerBar());
+    const auto loop = doc.getTree().getChildWithName (NodeType::Loop);
+    const bool looping = state.loopRecord && loop.isValid() && (bool) loop[P::enabled]
+                      && (! range || (range->start == (juce::int64) loop[P::start] && range->end == (juce::int64) loop[P::end]));
+    if (song.getPlayMode() == PlayMode::song)
+    {
+        // Say and show what is about to happen: the song starting early is easy to miss. Set first,
+        // so a problem starting the pass replaces the message.
+        state.beginRoll (looping ? vocal::rollPlan (std::nullopt, (juce::int64) loop[P::start], state.roll, map.ticksPerBar()) : plan);
+        if (const auto text = vocal::describeRoll (*state.activeRoll, map); text.isNotEmpty())
+        {
+            state.transientMessage = text;
+            messageShownAt = 0;
+        }
+    }
     if (range) t.recordRange (std::make_pair (map.ticksToSamples (range->start), map.ticksToSamples (range->end)));
     else t.record();
     state.changed();
@@ -619,18 +666,17 @@ bool MainComponent::startMidiRecording (const Track& track, bool audioToo)
         {
             // No audio pass to drive the transport: pre-roll and post-roll as an audio pass would.
             state.pushRecordSettings();
-            const auto bar = map.ticksPerBar();
-            if (range)
-            {
-                const auto pre = state.roll.enabled ? (juce::int64) std::llround (state.roll.pre() * (double) bar) : 0;
-                const auto post = state.roll.enabled ? (juce::int64) std::llround (state.roll.post() * (double) bar) : 0;
-                t.setPositionSamples (map.ticksToSamples (std::max<juce::int64> (0, range->first - pre)));
-                midiStopAtTick = range->second + post;
-            }
+            std::optional<vocal::Range> r;
+            if (range) r = vocal::Range { range->first, range->second };
+            const auto plan = vocal::rollPlan (r, here, state.roll, map.ticksPerBar());
+            midiStopAtTick = plan.stop;
             state.playStartedAt = t.getPositionSamples();
-            t.play();
+            auto samples = [&] (juce::int64 ticks) { return ticks >= 0 ? map.ticksToSamples (ticks) : -1; };
+            t.playRoll ({ samples (plan.start), samples (plan.in), samples (plan.out), samples (plan.stop), samples (plan.countIn) });
+            state.beginRoll (plan);
         }
-        state.transientMessage = "Recording " + track.getName() + " into a new pattern. Space stops.";
+        const auto rollText = state.activeRoll ? vocal::describeRoll (*state.activeRoll, map) : juce::String();
+        state.transientMessage = "Recording " + track.getName() + " into a new pattern. " + rollText + (rollText.isNotEmpty() ? " " : "") + "Space stops.";
     }
     state.midiRecording = true;
     midiLastTick = 0;
@@ -831,7 +877,7 @@ void MainComponent::finishRender()
     const auto file = done->getRendered().file.file.fromLastOccurrenceOf ("/", false, false);
     if (newTrack.isNotEmpty())
     {
-        if (plan.wholeTrack) state.trackHeights[plan.trackId] = TimelineState::minTrackHeight;   // muted and folded
+        if (plan.wholeTrack) state.trackSizes.setTrackHeight (plan.trackId, sizes::minHeight);   // muted and folded
         state.selectedTracks = { newTrack };
         say ("Rendered " + plan.describe + " to a new track (" + file + "). Right-click its name for Unrender.");
     }
@@ -1001,17 +1047,31 @@ void MainComponent::setMixerOpen (bool open, bool maximise)
 {
     // The mixer is the bottom panel's third tab (beside Step grid and Piano roll, as in the
     // mockups). It needs more height than the grid, so the panel grows to fit when it opens.
-    if (open)
+    if (! open)
     {
-        bottom.showTab (mixerTab);
-        if (mixer.getSelectedStrip().isEmpty() && ! state.selectedTracks.isEmpty())
-            mixer.selectStrip (state.selectedTracks[0]);
+        if (isTabShowing (mixerTab)) closeBottomTab();
+        return;
     }
-    else if (bottom.getCurrentTab() == mixerTab)
-        bottom.showTab (lastPatternTab);
-    bottom.setMaximised (open && maximise);
-    topBar.setMixerOpen (open);
+    bottom.showTab (mixerTab);
+    if (mixer.getSelectedStrip().isEmpty() && ! state.selectedTracks.isEmpty())
+        mixer.selectStrip (state.selectedTracks[0]);
+    bottom.setMaximised (maximise);
+    topBar.setMixerOpen (true);
     resized();
+}
+
+bool MainComponent::secondPressCloses (int tab) const
+{
+    if (! isTabShowing (tab)) return false;
+    return bottom.isMaximised() || bottom.getPanelHeight() > BottomPanel::defaultHeight
+        || bottom.getCurrentContent()->hasKeyboardFocus (true);
+}
+
+void MainComponent::closeBottomTab()
+{
+    bottom.showTab (lastPatternTab);   // also turns the top bar's Mixer button off
+    bottom.shrinkToDefault (getHeight() - topHeight - (state.helpStripOn ? helpHeight : 0));
+    grabKeyboardFocus();
 }
 
 juce::String MainComponent::helpText() const
@@ -1044,11 +1104,12 @@ void MainComponent::timerCallback()
         messageShownAt = 0;
         repaint (0, getHeight() - helpHeight, getWidth(), helpHeight);
     }
+    if (state.rollEnded()) state.changed();   // the pass stopped, by itself or by hand
     if (transport->isPlaying())
     {
         followPlayhead();
         topBar.refresh();
-        timeline.refresh();
+        timeline.refreshView (true);
     }
     grid.playheadMoved();
     piano.playheadMoved();
@@ -1265,9 +1326,12 @@ void MainComponent::perform (Command c)
         case Command::togglePrePostRoll:
             state.roll.enabled = ! state.roll.enabled;
             state.pushRecordSettings();
-            say (state.roll.enabled ? "Pre- and post-roll on: " + juce::String (state.roll.prerollBars, 0) + " bars before, "
-                                          + juce::String (state.roll.postrollBars, 0) + " after."
+        {
+            auto bars = [] (double b) { return juce::String (b, juce::approximatelyEqual (b, std::floor (b)) ? 0 : 1); };
+            say (state.roll.enabled ? "Pre- and post-roll on: the song plays " + bars (state.roll.prerollBars) + " bars before recording starts, and "
+                                          + bars (state.roll.postrollBars) + " after a selection or punch range ends."
                                     : "Pre- and post-roll off: recording starts and stops exactly on the range.");
+        }
             break;
         case Command::toggleLoopRecord:
             state.loopRecord = ! state.loopRecord;
@@ -1486,7 +1550,7 @@ void MainComponent::perform (Command c)
                                  : "The browser stays open.");
             break;
         case Command::toggleHelp: state.helpStripOn = ! state.helpStripOn; resized(); repaint(); break;
-        case Command::toggleMixer: setMixerOpen (bottom.getCurrentTab() != mixerTab, bottom.isMaximised()); break;
+        case Command::toggleMixer: setMixerOpen (! isTabShowing (mixerTab), bottom.isMaximised()); break;
         case Command::toggleSnap: state.snap.enabled = ! state.snap.enabled; break;
         case Command::insertPattern:
         {
@@ -1499,8 +1563,13 @@ void MainComponent::perform (Command c)
             else { state.selectedClips = { clip }; say (p.getName() + " placed at " + formatBarsBeats (playhead, map) + "."); }
             break;
         }
-        case Command::showStepGrid: bottom.showTab (0); grid.grabKeyboardFocus(); break;
-        case Command::showPianoRoll: bottom.showTab (1); piano.frameNotes(); piano.grabKeyboardFocus(); break;
+        case Command::showStepGrid:
+            if (secondPressCloses (0)) { closeBottomTab(); break; }
+            bottom.showTab (0); grid.grabKeyboardFocus(); break;
+        case Command::showPianoRoll:
+            if (secondPressCloses (1)) { closeBottomTab(); break; }
+            bottom.showTab (1); piano.frameNotes(); piano.grabKeyboardFocus(); break;
+        case Command::collapsePanel: bottom.setCollapsed (! bottom.isCollapsed()); break;
         case Command::maximisePanel: bottom.setMaximised (! bottom.isMaximised()); break;
         case Command::showAutomationLane:
         {
@@ -1550,6 +1619,21 @@ void MainComponent::perform (Command c)
                          : "Automation on.");
             break;
         }
+        case Command::waveTaller:
+        case Command::waveShorter:
+        case Command::waveReset:
+        {
+            const auto id = state.lastSelectedTrack();
+            const auto track = doc.getSong().findTrack (id);
+            if (id.isEmpty()) say ("Click a track's name first: the waveform height keys work on the last track you selected.");
+            else if (! TimelineState::hasWaveforms (track)) say (track.getName() + " has no waveforms. Click an audio or vocal track's name first.");
+            else
+            {
+                messageShownAt = 0;
+                state.setWaveSteps (id, c == Command::waveReset ? 0 : state.waveStepsFor (id) + (c == Command::waveTaller ? 1 : -1));
+            }
+            break;
+        }
         case Command::toggleGainLine:
             state.showGainLine = ! state.showGainLine;
             say (state.showGainLine ? "Clip gain line on: the upper half of an audio clip edits it (Draw and Smart tools)."
@@ -1570,8 +1654,8 @@ void MainComponent::perform (Command c)
             break;
         }
         case Command::showPitch:
-            // Ctrl+Shift+T again closes it (back to the grid or piano roll).
-            if (bottom.getCurrentTab() == pitchTab) { bottom.showTab (lastPatternTab); grabKeyboardFocus(); break; }
+            // Ctrl+Shift+T again closes it (back to the grid or piano roll, small).
+            if (isTabShowing (pitchTab)) { closeBottomTab(); break; }
             syncPitchFolder();
             if (! pitchPanel.openSelection() && pitchPanel.getPieces().empty())
                 say ("Record a vocal take first, or select an audio clip, then press Ctrl+Shift+T to tune it.");
@@ -1839,6 +1923,14 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
         case 2:
             item (Command::zoomIn); item (Command::zoomOut); item (Command::zoom1); item (Command::zoom2); item (Command::zoom3);
             item (Command::zoomSong); item (Command::zoomSelection, hasClips || hasRange); m.addSeparator();
+            {
+                const auto last = doc.getSong().findTrack (state.lastSelectedTrack());
+                const bool waves = last.isValid() && TimelineState::hasWaveforms (last);
+                const int steps = waves ? state.waveStepsFor (last.getId()) : 0;
+                item (Command::waveTaller, waves && steps < wavezoom::maxSteps);
+                item (Command::waveShorter, waves && steps > wavezoom::minSteps);
+                item (Command::waveReset, waves && steps != 0); m.addSeparator();
+            }
             m.addItem (followPage, "Follow: Page", true, state.follow == FollowMode::page);
             m.addItem (followSmooth, "Follow: Smooth", true, state.follow == FollowMode::smooth);
             item (Command::stayWhereStopped, true, state.stayWhereStopped); m.addSeparator();
@@ -1846,11 +1938,12 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
             item (Command::toggleGainLine, true, state.showGainLine);
             item (Command::toggleBrowserAutoHide, true, browserAutoHide);
             item (Command::toggleBrowser, true, browserOpen);
-            item (Command::showStepGrid, true, bottom.getCurrentTab() == 0);
-            item (Command::showPianoRoll, true, bottom.getCurrentTab() == 1);
-            item (Command::showPitch, true, bottom.getCurrentTab() == pitchTab);
+            item (Command::showStepGrid, true, isTabShowing (0));
+            item (Command::showPianoRoll, true, isTabShowing (1));
+            item (Command::showPitch, true, isTabShowing (pitchTab));
             item (Command::maximisePanel, true, bottom.isMaximised());
-            item (Command::toggleMixer, true, bottom.getCurrentTab() == mixerTab);
+            item (Command::collapsePanel, true, bottom.isCollapsed());
+            item (Command::toggleMixer, true, isTabShowing (mixerTab));
             item (Command::toggleHelp, true, state.helpStripOn);
             break;
         case 3:

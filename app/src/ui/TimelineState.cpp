@@ -22,7 +22,8 @@ void TimelineState::setDocument (SongDocument& d)
     selectedTracks.clear();
     currentSource.clear();
     lastAudioSource.clear();
-    trackHeights.clear();
+    rememberedTrack.clear();
+    trackSizes.clear();
     foldedGroups.clear();
     foldedTakes.clear();
     takeFilters.clear();
@@ -58,8 +59,7 @@ std::vector<TimelineRow> TimelineState::layoutRows() const
             auto lanes = t.getLanes();
             r.laneId = lanes.empty() ? juce::String() : lanes.front().getId();
         }
-        auto h = trackHeights.find (t.getId());
-        r.mainHeight = r.isGroup ? groupHeight : (h != trackHeights.end() ? h->second : defaultTrackHeight);
+        r.mainHeight = r.isGroup ? groupHeight : trackSizes.trackHeight (t.getId());
         r.height = r.mainHeight;
         r.y = y;
         if (t.getType() == TrackType::vocal)
@@ -68,8 +68,9 @@ std::vector<TimelineRow> TimelineState::layoutRows() const
             if (foldedTakes.count (t.getId()) == 0)
                 for (auto& take : vocal::laneTakes (t, filterFor (t.getId())))
                 {
-                    r.takeLanes.push_back ({ take.getId(), y + r.height, takeLaneHeight });
-                    r.height += takeLaneHeight;
+                    const int h = trackSizes.laneHeight (t.getId(), take.getId());
+                    r.takeLanes.push_back ({ take.getId(), y + r.height, h });
+                    r.height += h;
                 }
         }
         if (! r.isGroup && shownAutomation.count (t.getId()) > 0)
@@ -99,8 +100,7 @@ std::vector<TimelineRow> TimelineState::layoutRows() const
         TimelineRow r;
         r.track = t;
         r.isBusRow = true;
-        auto h = trackHeights.find (t.getId());
-        r.mainHeight = h != trackHeights.end() ? juce::jmax (busRowHeight, h->second) : busRowHeight;
+        r.mainHeight = trackSizes.trackHeight (t.getId(), busRowHeight);
         r.height = r.mainHeight;
         r.y = y;
         if (shownAutomation.count (t.getId()) > 0)
@@ -113,6 +113,45 @@ std::vector<TimelineRow> TimelineState::layoutRows() const
         rows.push_back (r);
     }
     return rows;
+}
+
+void TimelineState::scrollTrackSizes (float wheelDelta, int mouseY)
+{
+    sizeWheel += wheelDelta;
+    if (std::abs (sizeWheel) < 0.05f) return;
+    const double factor = std::pow (1.5, (double) std::exchange (sizeWheel, 0.0f) * 2.0);
+
+    // The spot under the mouse, as a lane of a row and how far down it is.
+    struct Part { int y, height; };
+    auto partsOf = [this]
+    {
+        std::vector<Part> parts;
+        for (auto& r : layoutRows())
+        {
+            parts.push_back ({ r.y, r.mainHeight });
+            for (auto& l : r.takeLanes) parts.push_back ({ l.y, l.height });
+            for (auto& l : r.autoLanes) parts.push_back ({ l.y, l.height });
+        }
+        return parts;
+    };
+    const auto before = partsOf();
+    for (auto& t : edits->timelineTracks())
+    {
+        if (t.getType() == TrackType::group) continue;
+        juce::StringArray takes;
+        for (auto& take : t.getTakes()) takes.add (take.getId());
+        trackSizes.scaleTrack (t.getId(), takes, factor);
+    }
+    const auto after = partsOf();
+    const int contentY = mouseY + verticalScroll;
+    for (size_t i = 0; i < before.size() && i < after.size(); ++i)
+        if (contentY >= before[i].y && contentY < before[i].y + before[i].height)
+        {
+            const double down = (double) (contentY - before[i].y) / before[i].height;
+            verticalScroll = juce::jmax (0, after[i].y + juce::roundToInt (down * after[i].height) - mouseY);
+            break;
+        }
+    changed();   // the panel keeps the scroll inside the song
 }
 
 int TimelineState::contentHeight() const
@@ -142,6 +181,24 @@ juce::String TimelineState::focusTrack() const
     for (auto& r : rows)
         if (! r.isGroup) return r.track.getId();
     return {};
+}
+
+juce::String TimelineState::lastSelectedTrack() const
+{
+    const auto id = selectedTracks.isEmpty() ? rememberedTrack : selectedTracks[selectedTracks.size() - 1];
+    return doc->getSong().findTrack (id).isValid() ? id : juce::String();
+}
+
+void TimelineState::setWaveSteps (const juce::String& trackId, int steps)
+{
+    const auto track = doc->getSong().findTrack (trackId);
+    if (! track.isValid() || ! hasWaveforms (track)) return;
+    steps = wavezoom::clampSteps (steps);
+    trackSizes.setWaveSteps (trackId, steps);
+    transientMessage = track.getName() + ": waveform height " + wavezoom::label (steps)
+                     + (steps == wavezoom::maxSteps ? " (the tallest)" : steps == wavezoom::minSteps ? " (the shortest)" : "")
+                     + ". Only the picture changes, not the sound.";
+    changed();
 }
 
 render::Request TimelineState::renderRequest() const
@@ -207,9 +264,49 @@ void TimelineState::togglePlay()
     {
         playStartedAt = transport.getPositionSamples();
         followPaused = false;
+        activeRoll.reset();
         transport.play();
     }
     changed();
+}
+
+void TimelineState::beginRoll (const RollPlan& plan)
+{
+    activeRoll = plan;
+    rollPlayed = false;
+    rollAskedAt = juce::Time::getMillisecondCounter();
+}
+
+bool TimelineState::rollEnded()
+{
+    if (! activeRoll) return false;
+    if (transport.isPlaying()) { rollPlayed = true; return false; }
+    if (! rollPlayed && juce::Time::getMillisecondCounter() - rollAskedAt < 2000) return false;
+    activeRoll.reset();
+    return true;
+}
+
+std::optional<RollPlan> TimelineState::shownRoll() const
+{
+    if (transport.isPlaying()) return activeRoll;
+    const auto song = doc->getSong();
+    if (! roll.enabled || song.getPlayMode() != PlayMode::song || ! vocal::anyArmed (song)) return std::nullopt;
+    const auto m = map();
+    auto r = vocal::recordRange (song, { range.start, range.end });
+    if (const auto loop = doc->getTree().getChildWithName (NodeType::Loop); ! r && loopRecord && loop.isValid() && (bool) loop[P::enabled])
+        return vocal::rollPlan (std::nullopt, (juce::int64) loop[P::start], roll, m.ticksPerBar());
+    return vocal::rollPlan (r, playheadTick(), roll, m.ticksPerBar());
+}
+
+Transport::RollPhase TimelineState::rollPhase() const
+{
+    using Phase = Transport::RollPhase;
+    if (const auto p = transport.getRollPhase(); p != Phase::none) return p;
+    if (! midiRecording || ! activeRoll || ! transport.isPlaying()) return Phase::none;
+    if (transport.isCountingIn()) return Phase::countIn;
+    const auto now = playheadTick();
+    if (now < activeRoll->in) return Phase::preRoll;
+    return activeRoll->out >= 0 && now >= activeRoll->out ? Phase::postRoll : Phase::none;
 }
 
 void TimelineState::setPlayheadTick (juce::int64 tick)

@@ -9,6 +9,8 @@
 //   Pressing the slot of a window that is open closes it (and does not open it again).
 // - Pin: the pin button in a window's header keeps that window open through click-aways. It is
 //   remembered per insert for this run of Campus, like the window position.
+// - On load: choosing a plug-in for a slot opens its window as soon as it has loaded (owner,
+//   22 Dec 2026). Opening a song, undo, copies and an automatic Duck open nothing.
 // - Keys: "Campus" (default) gives Campus the keys it has a shortcut for (Space plays, Ctrl+S
 //   saves, tool letters...) and the plug-in everything else. "Plug-in" gives the plug-in every key,
 //   for typing preset names. One setting for all plug-in windows, kept in Campus.settings.
@@ -32,6 +34,18 @@ inline bool campusTakesKey (KeyTarget t, bool campusHasShortcut) { return t == K
 /** A press on the main window closes a window unless it is pinned, or it was opened by this very
     press (an instrument slot opens on mouse-down, and the click-away check runs just after it). */
 inline bool closesOnClickAway (bool pinned, bool openedByThisPress) { return ! pinned && ! openedByThisPress; }
+
+/** What to do about the window of a plug-in that was just put in a slot. It loads when the engine
+    takes the edit, so its window has to wait for that. */
+enum class AfterLoad { open, wait, forget };
+/** inSlot: it is still the plug-in in that slot (not undone, removed or replaced meanwhile);
+    canLoad: it is built in, or installed on this PC. When it can't load or the tries run out the
+    answer is open: opening is what tells the user why there is no window. */
+inline AfterLoad afterLoad (bool inSlot, bool canLoad, bool loaded, int triesLeft)
+{
+    if (! inSlot) return AfterLoad::forget;
+    return loaded || ! canLoad || triesLeft <= 0 ? AfterLoad::open : AfterLoad::wait;
+}
 
 /** Remembers the windows one press closed, so the slot's own click (on mouse-up) does not open
     the window it just closed: a click on the slot of an open window closes it. */

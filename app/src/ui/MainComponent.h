@@ -38,6 +38,8 @@ public:
     ~MainComponent() override;
 
     SongSession& getSession() { return session; }
+    /** Keeps track and take lane sizes beside the song (on save, song close and quit). */
+    void saveViewSizes();
     MixerPanel& getMixer() { return mixer; }
     /** The mixer tab of the bottom panel (F9), optionally maximised over the timeline. */
     void setMixerOpen (bool open, bool maximise = false);
@@ -45,6 +47,14 @@ public:
     void showBoothPanel();
     TimelineState& getState() { return state; }
     PatternUi& getPatternUi() { return patternUi; }
+    TimelinePanel& getTimeline() { return timeline; }
+    /** F6 / F7 on the tab already showing: true when the panel is enlarged or has the keyboard, so
+        the press closes it. A small panel without the keyboard gets the keyboard instead. */
+    bool isTabShowing (int tab) const { return bottom.getCurrentTab() == tab && ! bottom.isCollapsed(); }
+    bool secondPressCloses (int tab) const;
+    /** Toggles a bottom tab off (F6, F7, F9, Ctrl+Shift+T): back to the grid or piano roll at the small default
+        height, with the timeline as the biggest part of the window and the keyboard on it. */
+    void closeBottomTab();
     BottomPanel& getBottomPanel() { return bottom; }
     PianoRollPanel& getPianoRoll() { return piano; }
     BrowserPanel& getBrowser() { return browser; }
@@ -117,11 +127,16 @@ private:
         std::function<void()> fn;
         void handleAsyncUpdate() override { if (fn) fn(); }
     };
-    Refresher refresher;
+    Refresher refresher, viewRefresher;
     void songReplaced();
     void refreshAll();
+    /** After a scroll or zoom: the timeline, and what shows its zoom or grid. */
+    void refreshView();
     void followPlayhead();
     void saveAs (std::function<void()> then = {});
+    /** Cache/view-sizes.json in the song folder; none for a song never saved. */
+    juce::File viewSizesFile() const;
+    void loadViewSizes();
     void save (std::function<void()> then = {});
     void openWithChooser();
     void importWithChooser();

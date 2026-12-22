@@ -64,6 +64,10 @@ std::vector<KeyBinding> makeKeymap()
         { Command::zoom3,            "Zoom to about 16 bars",    "Shift+3",          "FL Studio", { key ('3', shift), key ('#', shift) } },
         { Command::zoomSong,         "Zoom to whole song",       "Shift+4, Alt+A",   "FL Studio / Pro Tools", { key ('4', shift), key ('$', shift), key ('A', alt) } },
         { Command::zoomSelection,    "Zoom to selection",        "Shift+5, Alt+F",   "FL Studio / Pro Tools", { key ('5', shift), key ('%', shift), key ('F', alt) } },
+        // Pro Tools' vertical audio zoom keys; here they work on one track, the last one selected.
+        { Command::waveTaller,       "Waveform taller (last selected track)", "Ctrl+Alt+]", "Pro Tools", { key (']', ctrl | alt) } },
+        { Command::waveShorter,      "Waveform shorter (last selected track)", "Ctrl+Alt+[", "Pro Tools", { key ('[', ctrl | alt) } },
+        { Command::waveReset,        "Waveform height back to normal", "Ctrl+Alt+\\", "Campus", { key ('\\', ctrl | alt) } },
         { Command::toggleBrowser,    "Sound browser",            "F8",               "FL Studio", { key (K::F8Key) } },
         { Command::toggleBrowserAutoHide, "Auto-hide sound browser", "Shift+F8",     "Campus", { key (K::F8Key, shift) } },
         { Command::toggleHelp,       "Help strip",               "F1",               "Campus", { key (K::F1Key) } },
@@ -74,6 +78,7 @@ std::vector<KeyBinding> makeKeymap()
         { Command::showPianoRoll,    "Piano roll",               "F7",               "FL Studio", { key (K::F7Key) } },
         { Command::showPitch,        "Pitch editor",             "Ctrl+Shift+T",     "Campus", { key ('T', ctrl | shift) } },
         { Command::maximisePanel,    "Maximise bottom panel",    "F11",              "Campus", { key (K::F11Key) } },
+        { Command::collapsePanel,    "Collapse bottom panel",    "Shift+F11",        "Campus", { key (K::F11Key, shift) } },
         // Spec 17. Pro Tools on Windows uses Start+Shift+Up / Down for clip gain; Windows keeps
         // Start+Shift+Up for itself (stretch window), so Campus offers Ctrl+Shift.
         { Command::toggleGainLine,   "Clip gain line",           "Ctrl+Shift+Minus", "Pro Tools", { key ('-', ctrl | shift), key ('_', ctrl | shift) } },
