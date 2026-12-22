@@ -115,12 +115,15 @@ std::vector<std::shared_ptr<Vst3Insert>> Vst3Insert::live()
 
 bool Vst3Insert::chooseLayout()
 {
-    // Spec 11: stereo first, then mono. Extra outputs stay off in Phase 1. A side-chain input
-    // (the second input bus) is turned on in the main bus's width when the plug-in allows it.
+    // Spec 11: stereo first, then mono. A side-chain input (the second input bus) is turned on in
+    // the main bus's width when the plug-in allows it. The track hears only the main output, but
+    // the extra outputs are on too: a plug-in is told an output that is off has no memory (null
+    // channels), and Omnisphere writes to all 9 of its outputs regardless, which crashed Campus.
+    // They stay off only when the plug-in refuses them.
     const int inBuses = instance->getBusCount (true), outBuses = instance->getBusCount (false);
     if (outBuses < 1) { problem = "has no audio output"; return false; }
 
-    auto tryLayout = [&] (const juce::AudioChannelSet& main, bool withSidechain) -> bool
+    auto tryLayout = [&] (const juce::AudioChannelSet& main, bool withSidechain, bool withExtraOuts) -> bool
     {
         juce::AudioProcessor::BusesLayout l;
         for (int b = 0; b < inBuses; ++b)
@@ -130,14 +133,16 @@ bool Vst3Insert::chooseLayout()
             else l.inputBuses.add (juce::AudioChannelSet::disabled());
         }
         for (int b = 0; b < outBuses; ++b)
-            l.outputBuses.add (b == 0 ? main : juce::AudioChannelSet::disabled());
+            l.outputBuses.add (b == 0 ? main : withExtraOuts ? instance->getBus (false, b)->getLastEnabledLayout()
+                                                             : juce::AudioChannelSet::disabled());
         return instance->setBusesLayout (l);
     };
 
     for (auto set : { juce::AudioChannelSet::stereo(), juce::AudioChannelSet::mono() })
     {
         const bool canSidechain = ! instrument && inBuses > 1;
-        if ((canSidechain && tryLayout (set, true)) || tryLayout (set, false))
+        const auto trySidechain = [&] (bool extraOuts) { return (canSidechain && tryLayout (set, true, extraOuts)) || tryLayout (set, false, extraOuts); };
+        if ((outBuses > 1 && trySidechain (true)) || trySidechain (false))
         {
             const int width = set.size();
             mainIn = instrument || inBuses == 0 ? 0 : width;
@@ -170,6 +175,10 @@ void Vst3Insert::process (float* const* channels, int numChannels, int n, const 
     juce::ScopedNoDenormals noDenormals;
     const auto started = juce::Time::getHighResolutionTicks();
     current = ctx;
+
+    // The buffer the plug-in gets, at this block's length. Never allocates: prepare() made room for
+    // the longest block. (A second AudioBuffer pointing at it would, from 32 channels up.)
+    scratch.setSize (totalChannels, n, false, false, true);
 
     // Main input, then the sidechain right after it (JUCE orders channels bus by bus).
     float* const* s = scratch.getArrayOfWritePointers();
@@ -206,10 +215,8 @@ void Vst3Insert::process (float* const* channels, int numChannels, int n, const 
     if (ctx.midi != nullptr)
         midi.addEvents (*ctx.midi, 0, n, 0);
 
-    // Refers to the scratch buffers: no allocation (up to 32 channels are kept inline).
-    juce::AudioBuffer<float> view (s, totalChannels, n);
     CrashMarker::get().enter (markerNumber);
-    instance->processBlock (view, midi);
+    instance->processBlock (scratch, midi);
     CrashMarker::get().leave();
 
     // Spec 11: NaN or infinite output silences the block and bypasses the plug-in.

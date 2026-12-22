@@ -354,6 +354,20 @@ if(CAMPUS_APP AND CAMPUS_APP_TESTS)
             LIBRARY_OUTPUT_DIRECTORY "${CAMPUS_TEST_SHELL}/Contents/${CMAKE_SYSTEM_PROCESSOR}-linux")
     endif()
 
+    # Instruments with 9 and 40 stereo outputs that write to all of them (as Omnisphere does).
+    add_library(CampusTestMultiOut MODULE tests/plugins/TestMultiOut.cpp)
+    target_include_directories(CampusTestMultiOut PRIVATE
+        "${juce_SOURCE_DIR}/modules/juce_audio_processors_headless/format_types/VST3_SDK")
+    target_compile_definitions(CampusTestMultiOut PRIVATE $<IF:$<CONFIG:Debug>,DEVELOPMENT=1,RELEASE=1>)
+    set(CAMPUS_TEST_MULTI_OUT "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/test-multi-out/CampusTestMultiOut.vst3")
+    if(WIN32)
+        set_target_properties(CampusTestMultiOut PROPERTIES PREFIX "" SUFFIX ".vst3"
+            LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/test-multi-out")
+    else()
+        set_target_properties(CampusTestMultiOut PROPERTIES PREFIX "" SUFFIX ".so"
+            LIBRARY_OUTPUT_DIRECTORY "${CAMPUS_TEST_MULTI_OUT}/Contents/${CMAKE_SYSTEM_PROCESSOR}-linux")
+    endif()
+
     juce_add_console_app(CampusPluginTests PRODUCT_NAME "Campus Plug-in Tests")
     target_sources(CampusPluginTests PRIVATE
         tests/PluginTests.cpp
@@ -367,6 +381,7 @@ if(CAMPUS_APP AND CAMPUS_APP_TESTS)
         JUCE_MODAL_LOOPS_PERMITTED=1 JUCE_PLUGINHOST_VST3=1
         CAMPUS_SCAN_EXE="$<TARGET_FILE:CampusScan>"
         CAMPUS_TEST_SHELL="${CAMPUS_TEST_SHELL}"
+        CAMPUS_TEST_MULTI_OUT="${CAMPUS_TEST_MULTI_OUT}"
         CAMPUS_TEST_FX="$<TARGET_FILE_DIR:CampusTestFx_VST3>"
         CAMPUS_TEST_SYNTH_PLUGIN="$<TARGET_FILE_DIR:CampusTestSynth_VST3>")
     target_link_libraries(CampusPluginTests
@@ -380,6 +395,6 @@ if(CAMPUS_APP AND CAMPUS_APP_TESTS)
         PUBLIC
             juce::juce_recommended_config_flags
             juce::juce_recommended_warning_flags)
-    add_dependencies(CampusPluginTests CampusScan CampusTestShell CampusTestFx_VST3 CampusTestSynth_VST3)
+    add_dependencies(CampusPluginTests CampusScan CampusTestShell CampusTestMultiOut CampusTestFx_VST3 CampusTestSynth_VST3)
     add_test(NAME CampusPluginTests COMMAND CampusPluginTests)
 endif()
