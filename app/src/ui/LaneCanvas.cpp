@@ -2,6 +2,7 @@
 #include "LaneCanvas.h"
 #include "AudioImport.h"
 #include "ClipGain.h"
+#include "StarterKit.h"
 #include <cmath>
 
 namespace campus
@@ -1292,10 +1293,19 @@ void LaneCanvas::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWhe
 
 // ---- Drops -------------------------------------------------------------------------------------
 
-bool LaneCanvas::isInterestedInDragSource (const SourceDetails& d)
+/** The sound file a browser drag carries, or none: "file:" is a full path (a library sound or a
+    capture, Specs 19, 20), "kit:" a starter kit sound by name. */
+static juce::File draggedSound (const juce::DragAndDropTarget::SourceDetails& d)
 {
     const auto s = d.description.toString();
-    return s.startsWith ("source:") || s.startsWith ("file:"); // file: a capture from the browser (Spec 19)
+    if (s.startsWith ("file:")) return juce::File (s.fromFirstOccurrenceOf ("file:", false, false));
+    if (s.startsWith ("kit:") && kit::folder() != juce::File()) return kit::folder().getChildFile (s.fromFirstOccurrenceOf ("kit:", false, false));
+    return {};
+}
+
+bool LaneCanvas::isInterestedInDragSource (const SourceDetails& d)
+{
+    return d.description.toString().startsWith ("source:") || draggedSound (d) != juce::File();
 }
 
 void LaneCanvas::itemDragMove (const SourceDetails& d)
@@ -1321,16 +1331,16 @@ void LaneCanvas::itemDragExit (const SourceDetails&)
 void LaneCanvas::itemDropped (const SourceDetails& d)
 {
     auto rs = rows();
-    if (const auto s = d.description.toString(); s.startsWith ("file:"))
+    if (const auto sound = draggedSound (d); sound != juce::File())
     {
-        // A capture: imported like a file dragged in from outside (copied into Audio/).
+        // A sound: imported like a file dragged in from outside (copied into Audio/).
         juce::String lane;
         if (dropRow >= 0 && dropRow < (int) rs.size() && ! rs[(size_t) dropRow].noClips() && rs[(size_t) dropRow].track.getType() != TrackType::instrument)
             lane = rs[(size_t) dropRow].laneId;
         const auto tick = juce::jmax<juce::int64> (0, dropTick);
         dropTick = -1;
         dropRow = -1;
-        if (onFilesDropped) onFilesDropped ({ s.fromFirstOccurrenceOf ("file:", false, false) }, lane, tick);
+        if (onFilesDropped) onFilesDropped ({ sound.getFullPathName() }, lane, tick);
         state.changed();
         return;
     }
