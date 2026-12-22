@@ -195,6 +195,27 @@ void testTools()
     expect (zoneAt (narrow, { 110, 60 }, true) == ClipZone::lowerHalf, "a narrow clip keeps a move zone");
     expect (zoneAt (narrow, { 100.5f, 60 }, true) == ClipZone::trimStart, "and still has trim edges");
 
+    section ("A drawn fade is grabbed again by its length handle");
+    for (float height : { 14.0f, 33.0f, 60.0f, 300.0f }) // low lanes, take lanes, tall tracks
+    {
+        const auto at = " at " + juce::String ((int) height) + " px";
+        juce::Rectangle<float> c (100, 10, 200, height);
+        const FadeWidths fades { 60, 50 };
+        expect (zoneAt (c, { 160, 14 }, fades) == ClipZone::fadeIn, "the end of the fade-in" + at);
+        expect (zoneAt (c, { 153, 14 }, fades) == ClipZone::fadeIn && zoneAt (c, { 167, 14 }, fades) == ClipZone::fadeIn, "either side of it" + at);
+        expect (zoneAt (c, { 250, 14 }, fades) == ClipZone::fadeOut, "the start of the fade-out" + at);
+        expect (zoneAt (c, { 130, 14 }, fades) != ClipZone::fadeIn, "not the middle of the fade" + at);
+        expect (zoneAt (c, { 160, 10 + height * 0.75f }, fades) == ClipZone::lowerHalf, "the body under the handle stays the body" + at);
+        expect (zoneAt (c, { 160, 14 }, FadeWidths {}) == ClipZone::upperHalf, "no fade, no handle" + at);
+        expect (zoneAt (c, { 104, 14 }, FadeWidths {}) == ClipZone::fadeIn, "the corner still starts a fade" + at);
+    }
+    expect (zoneAt (clip, { 297, 14 }, FadeWidths { 200, 0 }) == ClipZone::fadeIn, "a fade-in over the whole clip can be pulled back");
+    expect (zoneAt (clip, { 103, 14 }, FadeWidths { 0, 200 }) == ClipZone::fadeOut, "so can a fade-out");
+    expect (zoneAt (clip, { 197, 14 }, FadeWidths { 100, 100 }) == ClipZone::fadeIn, "fades that meet: the fade-in from its side");
+    expect (zoneAt (clip, { 203, 14 }, FadeWidths { 100, 100 }) == ClipZone::fadeOut, "and the fade-out from its side");
+    expect (zoneAt (clip, { 191, 14 }, FadeWidths { 90, 98 }) == ClipZone::fadeIn, "close together: the nearer one");
+    expect (zoneAt (clip, { 103, 50 }, FadeWidths { 3, 0 }) == ClipZone::trimStart, "a short fade leaves the edge to trim");
+
     expect (actionOnClip (Tool::smart, ClipZone::upperHalf) == ClipAction::selectRange, "Smart upper half selects");
     expect (actionOnClip (Tool::smart, ClipZone::lowerHalf) == ClipAction::move, "Smart lower half moves");
     for (auto t : allTools)
