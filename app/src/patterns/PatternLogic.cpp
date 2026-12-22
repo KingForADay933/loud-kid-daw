@@ -500,4 +500,74 @@ std::vector<int> foldedRows (Fold fold, SongKey key, const std::vector<int>& use
     return { rows.begin(), rows.end() };
 }
 
+// ---- The playhead inside a pattern ----------------------------------------------------------
+
+namespace
+{
+std::vector<Clip> clipsOf (const Song& song, const Pattern& p)
+{
+    std::vector<Clip> out;
+    for (auto& lane : song.findTrack (p.getTrackId()).getLanes())
+        for (auto& c : lane.getClips())
+            if (c.getSource() == p.getId() && c.getLength() > 0) out.push_back (c);
+    return out;
+}
+
+/** The nearest tick to `tick` that one of the clips covers. */
+juce::int64 nearestOnClips (const std::vector<Clip>& clips, juce::int64 tick)
+{
+    juce::int64 best = -1;
+    for (auto& c : clips)
+    {
+        const auto t = juce::jlimit (c.getStart(), c.getStart() + c.getLength() - 1, tick);
+        if (best < 0 || std::abs (t - tick) < std::abs (best - tick)) best = t;
+    }
+    return best;
+}
+} // namespace
+
+juce::int64 playheadInPattern (const Song& song, const Pattern& p, juce::int64 songTick)
+{
+    if (! p.isValid() || p.getLengthTicks() <= 0) return -1;
+    if (song.getPlayMode() == PlayMode::pattern) return songTick % p.getLengthTicks();
+    for (auto& c : clipsOf (song, p))
+        if (songTick >= c.getStart() && songTick < c.getStart() + c.getLength())
+            return (songTick - c.getStart() + c.getOffset()) % p.getLengthTicks();
+    return -1;
+}
+
+RestingPlayhead restingPlayhead (const Song& song, const Pattern& p, juce::int64 songTick)
+{
+    if (! p.isValid() || p.getLengthTicks() <= 0) return {};
+    if (const auto t = playheadInPattern (song, p, songTick); t >= 0) return { t, true };
+    const auto clips = clipsOf (song, p);
+    if (clips.empty()) return { songTick % p.getLengthTicks(), false };
+    return { playheadInPattern (song, p, nearestOnClips (clips, songTick)), false };
+}
+
+juce::int64 songTickForPattern (const Song& song, const Pattern& p, juce::int64 patternTick, juce::int64 songTick)
+{
+    if (! p.isValid() || p.getLengthTicks() <= 0) return songTick;
+    const auto len = p.getLengthTicks();
+    patternTick = juce::jlimit<juce::int64> (0, len - 1, patternTick);
+    if (song.getPlayMode() == PlayMode::pattern) return patternTick;
+    const auto clips = clipsOf (song, p);
+    if (clips.empty()) return patternTick;
+
+    // The same repeat first, so a drag along the ruler never hops to the next one.
+    if (const auto now = playheadInPattern (song, p, songTick); now >= 0)
+        if (const auto t = songTick - now + patternTick; t >= 0 && playheadInPattern (song, p, t) == patternTick)
+            return t;
+
+    juce::int64 best = -1;
+    for (auto& c : clips)
+    {
+        const auto end = c.getStart() + c.getLength();
+        auto t = c.getStart() + (((patternTick - c.getOffset()) % len) + len) % len;   // first time this clip plays it
+        if (t >= end) continue;
+        if (songTick > t) t += juce::jmin ((songTick - t + len / 2) / len, (end - 1 - t) / len) * len;
+        if (best < 0 || std::abs (t - songTick) < std::abs (best - songTick)) best = t;
+    }
+    return best >= 0 ? best : nearestOnClips (clips, songTick);
+}
 } // namespace campus::patterns

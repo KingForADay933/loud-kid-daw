@@ -166,4 +166,23 @@ enum class Fold { off, scale, used };
     hold an out-of-key note. Used: rows holding a note of the row or its ghosts (all rows when
     there are none, so an empty row can still be drawn on). */
 std::vector<int> foldedRows (Fold, SongKey, const std::vector<int>& rowNotesUsed, const std::vector<int>& ghostNotesUsed);
+// ---- The playhead inside a pattern ----------------------------------------------------------
+
+/** Where the song position `songTick` falls inside a pattern, or -1 in Song mode when no clip of
+    the pattern is there. Pattern mode loops the pattern from tick 0. */
+juce::int64 playheadInPattern (const Song&, const Pattern&, juce::int64 songTick);
+
+struct RestingPlayhead
+{
+    juce::int64 tick = -1;   // inside the pattern; -1 = nothing to show (no pattern)
+    bool onClip = true;      // false: Song mode, and the song's playhead is not on a clip of this pattern
+};
+/** Where the piano roll shows the playhead while stopped. Off the pattern's clips it rests at the
+    nearest edge of the nearest clip; with no clips at all it counts from the song's start. */
+RestingPlayhead restingPlayhead (const Song&, const Pattern&, juce::int64 songTick);
+
+/** The song position that puts the playhead on `patternTick` (a click on the piano roll's ruler).
+    Song mode keeps to the repeat the playhead is in, else takes the nearest place a clip plays that
+    tick, else the nearest clip edge. With no clips the pattern counts from the song's start. */
+juce::int64 songTickForPattern (const Song&, const Pattern&, juce::int64 patternTick, juce::int64 songTick);
 } // namespace campus::patterns

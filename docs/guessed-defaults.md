@@ -108,6 +108,8 @@ To change one, say the PR and number (for example "22.3: change").
 - Swing moves a rolled note's hits together and never swings hits inside a roll. (#38.14)
 - Inner roll hits never slide; only the last hit glides into the next note when the note has Slide. (#38.15)
 - Mute tool (T) in the piano roll: click a note to mute or unmute it; a click on a selected note does the whole selection, all one way. Dragging across notes does each one the same way as the first (owner asked for drag-across), as one undo step. *(open)* (#51.5)
+- Stopped, the piano roll always shows the playhead. In Song mode, when the song's playhead is not on a clip of the pattern, the line is faint and rests at the nearest clip edge. *(open)* (#70.1)
+- In Song mode, clicking the piano roll's ruler moves the song to where a clip plays that spot: the repeat under the playhead first, else the nearest. *(open)* (#70.2)
 - Muted notes are drawn grey in the piano roll, step grid and clip thumbnails, and still count for chord names and ghost notes. *(open)* (#51.5)
 
 ## 808 generator
