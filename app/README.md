@@ -67,7 +67,8 @@ Not yet (each waits on another piece): the step grid and piano roll in the botto
 ## VST3 hosting and WAV export (Specs 11, 12)
 
 - `src/plugins/`: `PluginCatalog` (plugins.json scan cache, blocked list, Recent), `PluginScanner`
-  + `CampusScan` helper (`scan/ScanMain.cpp`, one file per process, 30 s limit), `Vst3Insert`
+  + `CampusScan` helper (`scan/ScanMain.cpp`, one file per process, 30 s limit, then a second try with 5 min; `Vst3Listing` reads shells such as
+  WaveShell without starting their plug-ins), `Vst3Insert`
   (a VST3 as an engine Processor: stereo/mono layouts, side-chain bus, play head, NaN guard,
   state bytes), `CrashMarker` (which plug-in was running), `PluginHost` (the app's one service).
 - `src/export/ExportLogic` (headless: settings, names, ranges, tail, TPDF dither, loudness range,

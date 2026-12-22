@@ -180,7 +180,7 @@ if(CAMPUS_APP)
     # VST3 hosting (Spec 11). Plug-ins are scanned in CampusScan, a helper next to Campus.exe,
     # so a plug-in that crashes while being scanned takes down the helper, not Campus.
     juce_add_console_app(CampusScan PRODUCT_NAME "CampusScan")
-    target_sources(CampusScan PRIVATE scan/ScanMain.cpp src/plugins/PluginCatalog.cpp)
+    target_sources(CampusScan PRIVATE scan/ScanMain.cpp src/plugins/PluginCatalog.cpp src/plugins/Vst3Listing.cpp)
     target_include_directories(CampusScan PRIVATE src/plugins ${CMAKE_SOURCE_DIR}/model/src)
     target_compile_definitions(CampusScan PRIVATE ${CAMPUS_APP_DEFS} JUCE_PLUGINHOST_VST3=1)
     target_link_libraries(CampusScan
@@ -312,6 +312,21 @@ if(CAMPUS_APP AND CAMPUS_APP_TESTS)
         target_link_libraries(${t} PRIVATE juce::juce_audio_utils PUBLIC juce::juce_recommended_config_flags)
     endforeach()
 
+    # A shell: 300 plug-ins in one VST3, like WaveShell. Needs only the VST3 interface headers.
+    # One bare .vst3 file on Windows (as Waves ships it), a bundle elsewhere.
+    add_library(CampusTestShell MODULE tests/plugins/TestShell.cpp)
+    target_include_directories(CampusTestShell PRIVATE
+        "${juce_SOURCE_DIR}/modules/juce_audio_processors_headless/format_types/VST3_SDK")
+    target_compile_definitions(CampusTestShell PRIVATE $<IF:$<CONFIG:Debug>,DEVELOPMENT=1,RELEASE=1>)
+    set(CAMPUS_TEST_SHELL "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/test-shell/CampusTestShell.vst3")
+    if(WIN32)
+        set_target_properties(CampusTestShell PROPERTIES PREFIX "" SUFFIX ".vst3"
+            LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/test-shell")
+    else()
+        set_target_properties(CampusTestShell PROPERTIES PREFIX "" SUFFIX ".so"
+            LIBRARY_OUTPUT_DIRECTORY "${CAMPUS_TEST_SHELL}/Contents/${CMAKE_SYSTEM_PROCESSOR}-linux")
+    endif()
+
     juce_add_console_app(CampusPluginTests PRODUCT_NAME "Campus Plug-in Tests")
     target_sources(CampusPluginTests PRIVATE
         tests/PluginTests.cpp
@@ -324,6 +339,7 @@ if(CAMPUS_APP AND CAMPUS_APP_TESTS)
     target_compile_definitions(CampusPluginTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0
         JUCE_MODAL_LOOPS_PERMITTED=1 JUCE_PLUGINHOST_VST3=1
         CAMPUS_SCAN_EXE="$<TARGET_FILE:CampusScan>"
+        CAMPUS_TEST_SHELL="${CAMPUS_TEST_SHELL}"
         CAMPUS_TEST_FX="$<TARGET_FILE_DIR:CampusTestFx_VST3>"
         CAMPUS_TEST_SYNTH_PLUGIN="$<TARGET_FILE_DIR:CampusTestSynth_VST3>")
     target_link_libraries(CampusPluginTests
@@ -337,6 +353,6 @@ if(CAMPUS_APP AND CAMPUS_APP_TESTS)
         PUBLIC
             juce::juce_recommended_config_flags
             juce::juce_recommended_warning_flags)
-    add_dependencies(CampusPluginTests CampusScan CampusTestFx_VST3 CampusTestSynth_VST3)
+    add_dependencies(CampusPluginTests CampusScan CampusTestShell CampusTestFx_VST3 CampusTestSynth_VST3)
     add_test(NAME CampusPluginTests COMMAND CampusPluginTests)
 endif()

@@ -4,6 +4,7 @@
 // The application makes one at startup (PluginHost::instance() is null in screenshots and tests
 // that do not), so every caller checks for null.
 #pragma once
+#include "CrashMarker.h"
 #include "PluginCatalog.h"
 #include "Processor.h"
 #include <juce_audio_processors/juce_audio_processors.h>
@@ -28,7 +29,7 @@ public:
     int startScan();
     void skipScan() { if (scanner != nullptr) scanner->skip(); }
     bool isScanning() const { return scanner != nullptr && scanner->isRunning(); }
-    struct Progress { int done = 0, total = 0; juce::String file; };
+    struct Progress { int done = 0, total = 0; juce::String file; bool slow = false; };
     Progress getProgress() const { return progress; }
     /** Message thread: something about the catalog or the scan changed (windows refresh). */
     std::function<void()> onChanged;
@@ -40,9 +41,12 @@ public:
 
     /** The plug-in the last run crashed in (empty if it quit normally), read at startup. */
     juce::String getLastCrash() const { return lastCrash; }
+    /** It died while being loaded. It is already blocked: a song that uses it could never open. */
+    bool lastCrashWasLoading() const { return CrashMarker::get().diedLoading(); }
     void clearLastCrash() { lastCrash.clear(); }
-    /** Puts a plug-in's files on the blocked list (a plug-in that crashed Campus twice). */
-    void block (const juce::String& pluginName);
+    /** Puts a plug-in on the blocked list (one that crashed Campus). Others in the same file, such
+        as the rest of a Waves shell, stay available. */
+    void block (const juce::String& pluginName, const juce::String& reason = "crashed Campus twice");
 
 private:
     void changed();

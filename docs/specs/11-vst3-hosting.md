@@ -12,8 +12,9 @@ Campus scans for plug-ins in a separate helper process, so a plug-in that crashe
 
 1. **Folders.** The standard Windows folder `C:\Program Files\Common Files\VST3` is always scanned. Users can add more folders in Preferences > Plug-ins.
 2. **When.** The first launch scans everything (with a progress bar and a Skip button). Later launches scan only new or changed files, in the background, so startup is never held up.
-3. **Helper process.** `CampusScan.exe` loads each plug-in, reads its name, vendor, version, category and VST3 class id, and reports back. If it crashes or takes more than 30 seconds on one file, that file goes on the blocked list and the scan carries on.
-4. **Blocked list.** Shown in Preferences > Plug-ins with the reason ("crashed while scanning", "timed out"). Each entry has "Try again".
+3. **Helper process.** `CampusScan.exe` loads each plug-in, reads its name, vendor, version, category and VST3 class id, and reports back. If it crashes on one file, that file goes on the blocked list and the scan carries on. A file that takes more than 30 seconds is put aside and tried once more, with a 5-minute limit, after all the others; it is blocked only if that fails too.
+   - **Shells.** One file can hold hundreds of plug-ins (Waves' WaveShell). For a file with more than 8 plug-ins, or one named WaveShell, the scan reads the file's own list and starts none of them. Starting them all took over a minute on a real WaveShell, and one that crashed on start lost the whole shell.
+4. **Blocked list.** Shown in Preferences > Plug-ins with the reason ("crashed while scanning", "timed out"). Each entry has "Try again". An entry can be one plug-in inside a shell; the rest of the shell stays available. A plug-in that crashes Campus while it is being loaded is blocked at the next launch, because a song that uses it could not open otherwise.
 5. **Cache.** Results are kept in `%APPDATA%\Loud Kid Audio\Campus\plugins.json`, not in any song, so a song never depends on one machine's scan.
 
 LKA products in the list are shown once, as built-ins (Spec 10). If the VST3 versions of VStrip, Assembly or Honor Roll are installed, they are hidden from the list by default so users do not load the plug-in when they meant the built-in.
@@ -58,7 +59,7 @@ Third-party plug-ins run in Campus's own process in Phase 1; the optional out-of
 
 Each has a default the build uses unless the owner changes it.
 
-- [ ] **Scan in a helper process.** Default: yes, with a 30-second limit per file and a blocked list.
+- [ ] **Scan in a helper process.** Default: yes, with a 30-second limit per file, one 5-minute second try, and a blocked list.
 - [ ] **Background rescans.** Default: full scan on first launch, then only new or changed files, in the background.
 - [ ] **Hide installed VST3 copies of LKA plug-ins.** Default: yes, the built-ins are shown instead.
 - [x] **Side-chain inputs.** Connected in Phase 1 through Spec 10's routing view (owner, 11 Dec 2026).

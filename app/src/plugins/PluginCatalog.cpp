@@ -135,20 +135,9 @@ std::vector<juce::PluginDescription> readScanResult (const juce::File& f)
     return out;
 }
 
-ScanOutcome scanHere (const juce::String& file)
-{
-    ScanOutcome out;
-    juce::VST3PluginFormatHeadless format;
-    juce::OwnedArray<juce::PluginDescription> found;
-    format.findAllTypesForFile (found, file);
-    for (auto* d : found)
-        out.found.push_back (*d);
-    return out;
-}
-
 ScanFunction helperScanner (const juce::File& helperExe, int timeoutMs, juce::StringArray extraArgs)
 {
-    return [helperExe, timeoutMs, extraArgs] (const juce::String& file) -> ScanOutcome
+    return [helperExe, timeoutMs, extraArgs] (const juce::String& file, const ScanCancelled& cancelled) -> ScanOutcome
     {
         ScanOutcome out;
         const auto result = juce::File::createTempFile (".campusscan.json");
@@ -161,7 +150,19 @@ ScanFunction helperScanner (const juce::File& helperExe, int timeoutMs, juce::St
             out.detail = "could not start CampusScan";
             return out;
         }
-        if (! child.waitForProcessToFinish (timeoutMs))
+        const auto start = juce::Time::getMillisecondCounter();
+        bool finished = false, stop = false;
+        while (! (finished = child.waitForProcessToFinish (100)))
+        {
+            stop = cancelled && cancelled();
+            if (stop || juce::Time::getMillisecondCounter() - start >= (juce::uint32) timeoutMs) break;
+        }
+        if (stop)
+        {
+            child.kill();
+            out.status = ScanOutcome::Status::cancelled;
+        }
+        else if (! finished)
         {
             child.kill();
             out.status = ScanOutcome::Status::timedOut;
@@ -225,7 +226,18 @@ bool PluginCatalog::load()
     if (auto* a = v["plugins"].getArray())
         for (auto& p : *a) plugins.push_back ({ descFromVar (p) });
     if (auto* a = v["blocked"].getArray())
-        for (auto& b : *a) blocked.push_back ({ stampFromVar (b), b["reason"].toString() });
+        for (auto& b : *a) blocked.push_back ({ stampFromVar (b), b["reason"].toString(), b["classId"].toString(), b["name"].toString() });
+    // Before rules 2 there was no second try, and shells were slow to list: give files that timed
+    // out back then another go, and list every WaveShell again, since the old way left out
+    // plug-ins that would not start in the helper.
+    if ((int) v["scanRules"] < 2)
+    {
+        std::erase_if (blocked, [] (auto& b) { return b.reason == "timed out"; });
+        std::erase_if (scanned, [] (auto& s)
+        {
+            return s.file.replaceCharacter ('\\', '/').fromLastOccurrenceOf ("/", false, false).startsWithIgnoreCase ("WaveShell");
+        });
+    }
     return true;
 }
 
@@ -233,6 +245,7 @@ juce::Result PluginCatalog::save() const
 {
     auto* o = new juce::DynamicObject();
     o->setProperty ("format", 1);
+    o->setProperty ("scanRules", 2);
     o->setProperty ("firstScanDone", firstScanDone);
     o->setProperty ("folders", stringsToVar (extraFolders));
     o->setProperty ("recent", stringsToVar (recent));
@@ -243,6 +256,11 @@ juce::Result PluginCatalog::save() const
     {
         auto v = stampToVar (b.stamp);
         v.getDynamicObject()->setProperty ("reason", b.reason);
+        if (b.classId.isNotEmpty())
+        {
+            v.getDynamicObject()->setProperty ("classId", b.classId);
+            v.getDynamicObject()->setProperty ("name", b.name);
+        }
         blockedList.add (v);
     }
     o->setProperty ("files", files);
@@ -255,11 +273,12 @@ juce::Result PluginCatalog::save() const
 
 namespace
 {
-std::vector<juce::PluginDescription> listOf (const std::vector<KnownPlugin>& all, bool instruments)
+std::vector<juce::PluginDescription> listOf (const std::vector<KnownPlugin>& all, bool instruments,
+                                             const std::function<bool (const juce::PluginDescription&)>& isBlocked)
 {
     std::vector<juce::PluginDescription> out;
     for (auto& p : all)
-        if (p.desc.isInstrument == instruments && ! isLkaProductCopy (p.desc))
+        if (p.desc.isInstrument == instruments && ! isLkaProductCopy (p.desc) && ! isBlocked (p.desc))
             out.push_back (p.desc);
     std::sort (out.begin(), out.end(), [] (auto& a, auto& b)
     {
@@ -270,13 +289,13 @@ std::vector<juce::PluginDescription> listOf (const std::vector<KnownPlugin>& all
 }
 } // namespace
 
-std::vector<juce::PluginDescription> PluginCatalog::effects() const     { return listOf (plugins, false); }
-std::vector<juce::PluginDescription> PluginCatalog::instruments() const { return listOf (plugins, true); }
+std::vector<juce::PluginDescription> PluginCatalog::effects() const     { return listOf (plugins, false, [this] (auto& d) { return isPluginBlocked (d); }); }
+std::vector<juce::PluginDescription> PluginCatalog::instruments() const { return listOf (plugins, true, [this] (auto& d) { return isPluginBlocked (d); }); }
 
 std::optional<juce::PluginDescription> PluginCatalog::find (const juce::String& classId) const
 {
     for (auto& p : plugins)
-        if (classIdOf (p.desc).equalsIgnoreCase (classId))
+        if (classIdOf (p.desc).equalsIgnoreCase (classId) && ! isPluginBlocked (p.desc))
             return p.desc;
     return std::nullopt;
 }
@@ -294,7 +313,7 @@ juce::StringArray PluginCatalog::filesToScan (const std::vector<FileStamp>& onDi
     for (auto& s : onDisk)
     {
         const bool known = std::find (scanned.begin(), scanned.end(), s) != scanned.end();
-        const bool stillBlocked = std::any_of (blocked.begin(), blocked.end(), [&] (auto& b) { return b.stamp == s; });
+        const bool stillBlocked = std::any_of (blocked.begin(), blocked.end(), [&] (auto& b) { return b.classId.isEmpty() && b.stamp == s; });
         if (! known && ! stillBlocked)
             out.add (s.file);
     }
@@ -314,6 +333,7 @@ void PluginCatalog::forgetMissing (const std::vector<FileStamp>& onDisk)
 
 void PluginCatalog::applyScan (const FileStamp& stamp, const ScanOutcome& outcome)
 {
+    if (outcome.status == ScanOutcome::Status::cancelled) return;
     std::erase_if (scanned, [&] (auto& s) { return s.file == stamp.file; });
     std::erase_if (blocked, [&] (auto& b) { return b.stamp.file == stamp.file; });
     std::erase_if (plugins, [&] (auto& p) { return p.desc.fileOrIdentifier == stamp.file; });
@@ -335,21 +355,38 @@ void PluginCatalog::applyScan (const FileStamp& stamp, const ScanOutcome& outcom
     if (onChanged) onChanged();
 }
 
-void PluginCatalog::unblock (const juce::String& file)
+bool PluginCatalog::isPluginBlocked (const juce::PluginDescription& d) const
 {
-    std::erase_if (blocked, [&] (auto& b) { return b.stamp.file == file; });
+    return std::any_of (blocked.begin(), blocked.end(), [&, id = classIdOf (d)] (auto& b)
+    {
+        return b.classId == id && b.stamp.file == d.fileOrIdentifier;
+    });
+}
+
+void PluginCatalog::blockPlugin (const juce::String& name, const juce::String& reason)
+{
+    for (auto& p : plugins)
+        if (p.desc.name == name && ! isPluginBlocked (p.desc))
+            blocked.push_back ({ FileStamp::of (juce::File (p.desc.fileOrIdentifier)), reason, classIdOf (p.desc), name });
+    if (onChanged) onChanged();
+}
+
+void PluginCatalog::unblock (const juce::String& file, const juce::String& classId)
+{
+    std::erase_if (blocked, [&] (auto& b) { return b.stamp.file == file && b.classId == classId; });
     if (onChanged) onChanged();
 }
 
 // ---- The background scanner -------------------------------------------------------------------
 
-PluginScanner::PluginScanner (ScanFunction s, std::vector<FileStamp> f)
-    : juce::Thread ("Campus plug-in scan"), scan (std::move (s)), files (std::move (f)) {}
+PluginScanner::PluginScanner (ScanFunction s, std::vector<FileStamp> f, ScanFunction slow)
+    : juce::Thread ("Campus plug-in scan"), scan (std::move (s)), slowScan (std::move (slow)), files (std::move (f)) {}
 
 PluginScanner::~PluginScanner()
 {
     alive->store (false);
-    stopThread (35000);   // waits for the helper's own 30-second limit at worst
+    signalThreadShouldExit();   // a running helper is ended at once, and its file scanned next launch
+    stopThread (5000);
 }
 
 std::vector<FileStamp> PluginScanner::listFiles (const juce::FileSearchPath& where)
@@ -361,23 +398,51 @@ std::vector<FileStamp> PluginScanner::listFiles (const juce::FileSearchPath& whe
     return out;
 }
 
+void PluginScanner::report (const FileStamp& stamp, const ScanOutcome& outcome)
+{
+    juce::MessageManager::callAsync ([a = alive, this, stamp, outcome]
+    {
+        if (a->load() && onFileScanned) onFileScanned (stamp, outcome);
+    });
+}
+
+void PluginScanner::reportProgress (int done, const juce::String& file, bool slow)
+{
+    juce::MessageManager::callAsync ([a = alive, this, done, file, slow]
+    {
+        if (a->load() && onProgress) onProgress (done, getTotal(), file, slow);
+    });
+}
+
 void PluginScanner::run()
 {
-    const int total = (int) files.size();
     bool skipped = false;
-    for (int i = 0; i < total; ++i)
+    std::vector<FileStamp> slowFiles;
+    // Closing Campus ends the helper at once; Skip lets a quick scan finish its file.
+    const ScanCancelled quitting = [this] { return threadShouldExit() && ! skipPressed; };
+    for (int i = 0; i < getTotal(); ++i)
     {
         if (threadShouldExit()) { skipped = true; break; }
         const auto stamp = files[(size_t) i];
-        juce::MessageManager::callAsync ([a = alive, this, i, total, f = stamp.file]
+        reportProgress (i, stamp.file, false);
+        const auto outcome = scan (stamp.file, quitting);
+        if (outcome.status == ScanOutcome::Status::timedOut && slowScan)
+            slowFiles.push_back (stamp);
+        else
+            report (stamp, outcome);
+    }
+    for (size_t i = 0; i < slowFiles.size(); ++i)
+    {
+        if (threadShouldExit()) { skipped = true; break; }   // not reported: tried again next launch
+        reportProgress (getTotal() - (int) (slowFiles.size() - i), slowFiles[i].file, true);
+        auto outcome = slowScan (slowFiles[i].file, [this] { return threadShouldExit(); });
+        if (outcome.status == ScanOutcome::Status::cancelled && skipPressed)
         {
-            if (a->load() && onProgress) onProgress (i, total, f);
-        });
-        auto outcome = scan (stamp.file);
-        juce::MessageManager::callAsync ([a = alive, this, stamp, outcome]
-        {
-            if (a->load() && onFileScanned) onFileScanned (stamp, outcome);
-        });
+            outcome.status = ScanOutcome::Status::timedOut;
+            outcome.detail = "timed out";
+            skipped = i + 1 < slowFiles.size();
+        }
+        report (slowFiles[i], outcome);
     }
     juce::MessageManager::callAsync ([a = alive, this, skipped]
     {
