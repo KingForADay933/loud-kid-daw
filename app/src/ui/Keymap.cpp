@@ -64,6 +64,10 @@ std::vector<KeyBinding> makeKeymap()
         { Command::zoom3,            "Zoom to about 16 bars",    "Shift+3",          "FL Studio", { key ('3', shift), key ('#', shift) } },
         { Command::zoomSong,         "Zoom to whole song",       "Shift+4, Alt+A",   "FL Studio / Pro Tools", { key ('4', shift), key ('$', shift), key ('A', alt) } },
         { Command::zoomSelection,    "Zoom to selection",        "Shift+5, Alt+F",   "FL Studio / Pro Tools", { key ('5', shift), key ('%', shift), key ('F', alt) } },
+        // Pro Tools' vertical audio zoom keys; here they work on one track, the last one selected.
+        { Command::waveTaller,       "Waveform taller (last selected track)", "Ctrl+Alt+]", "Pro Tools", { key (']', ctrl | alt) } },
+        { Command::waveShorter,      "Waveform shorter (last selected track)", "Ctrl+Alt+[", "Pro Tools", { key ('[', ctrl | alt) } },
+        { Command::waveReset,        "Waveform height back to normal", "Ctrl+Alt+\\", "Campus", { key ('\\', ctrl | alt) } },
         { Command::toggleBrowser,    "Sound browser",            "F8",               "FL Studio", { key (K::F8Key) } },
         { Command::toggleHelp,       "Help strip",               "F1",               "Campus", { key (K::F1Key) } },
         { Command::toggleMixer,      "Mixer",                    "F9",               "FL Studio", { key (K::F9Key) } },

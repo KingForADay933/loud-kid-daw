@@ -23,6 +23,8 @@
 //                                  35 pre- and post-roll in the ruler around a selection
 //                                  33 detailed waveforms on tall tracks (stereo pad left over right),
 //                                  34 detailed waveforms zoomed all the way in on the vocal
+//                                  36 waveform height per track: a vocal stretched, the guitar squashed,
+//                                  37 the same tracks at the normal height
 //                                  opens the demo, saves a picture of the window, then quits
 //   Campus --no-audio              runs without the audio engine (silent; the playhead still moves)
 //   Campus --bounce out.wav [--seconds N] [--pattern] [song.campus]
@@ -925,6 +927,22 @@ private:
             {
                 s.view.showBars (8, bar, 0);
             }
+        }
+        else if (scene == 36 || scene == 37)
+        {
+            // Waveform height per track. 36: Vocal 1 stretched (comp and take lane), the guitar squashed.
+            // 37: the same view at the normal height, to compare.
+            main.getBottomPanel().setPanelHeight (0);
+            for (auto& r : s.layoutRows())
+            {
+                const auto name = r.track.getName();
+                s.trackSizes.setTrackHeight (r.track.getId(), TimelineState::hasWaveforms (r.track) ? 90 : 34);
+                if (name == "Vocal 1") s.selectedTracks = { r.track.getId() };
+                if (scene == 37) continue;
+                if (name == "Vocal 1") s.setWaveSteps (r.track.getId(), 4);
+                if (name == "Guitar loop") s.setWaveSteps (r.track.getId(), -2);
+            }
+            s.view.showBars (8, bar, 0);
         }
         else if (scene == 40 || scene == 41)
         {

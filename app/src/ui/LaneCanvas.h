@@ -108,10 +108,12 @@ private:
     void drawPatternMiniature (juce::Graphics&, const Clip&, const Track&, juce::Rectangle<float>, juce::int64 start, juce::int64 end);
     // Waveforms (LaneCanvasWave.cpp): drawn at the screen's real pixel size, peaks light and
     // loudness (RMS) solid, left and right apart on tall clips.
-    void drawWaveform (juce::Graphics&, const Clip&, juce::Rectangle<float>, juce::int64 start, juce::int64 end, juce::Colour);
+    void drawWaveform (juce::Graphics&, const Clip&, juce::Rectangle<float>, juce::int64 start, juce::int64 end, juce::Colour,
+                       float heightScale);
+    /** heightScale: the track's waveform height (wavezoom), a picture setting only. */
     void paintWave (juce::Graphics&, const wave::Peaks&, juce::Rectangle<float> body, float x0, float x1,
                     const std::function<double (double x)>& fileSampleAt, const std::function<float (double x)>& gainAt,
-                    juce::Colour);
+                    juce::Colour, float heightScale);
     /** Song samples at a fractional tick (a pixel at deep zoom is less than two ticks). */
     double samplesAtTick (double tick) const;
     void drawFades (juce::Graphics&, const Clip&, juce::Rectangle<float>, const Preview*);
@@ -121,7 +123,7 @@ private:
     void drawTakeLanes (juce::Graphics&, const TimelineRow&);
     void drawSwipePreview (juce::Graphics&, const TimelineRow&);
     void drawAudioWaveform (juce::Graphics&, const juce::String& audioId, juce::Rectangle<float>, juce::int64 fileStartOnTimeline, juce::Colour,
-                            const Clip* withGain = nullptr);
+                            float heightScale, const Clip* withGain = nullptr);
     juce::Rectangle<float> takeLaneRect (const TakeLaneRow&, juce::int64 startSample, juce::int64 endSample) const;
     juce::int64 sampleAt (float x, bool noSnap) const;
     int compBoundaryAt (const TimelineRow&, juce::Point<float>, bool& onFadeHandle) const;

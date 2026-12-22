@@ -76,6 +76,15 @@ const Preset* Sizes::lockedTo (const juce::String& trackId) const
     return it != locks.end() ? findPreset (it->second) : nullptr;
 }
 
+int Sizes::waveSteps (const juce::String& trackId) const { return find (waves, trackId, 0); }
+
+void Sizes::setWaveSteps (const juce::String& trackId, int steps)
+{
+    steps = wavezoom::clampSteps (steps);
+    if (steps == 0) waves.erase (trackId);
+    else waves[trackId] = steps;
+}
+
 juce::String Sizes::toJson() const
 {
     auto heights = [] (const std::map<juce::String, int>& m)
@@ -91,6 +100,7 @@ juce::String Sizes::toJson() const
     root->setProperty ("tracks", heights (tracks));
     root->setProperty ("takeLanes", heights (lanes));
     root->setProperty ("boothLanes", heights (booths));
+    root->setProperty ("waveformSteps", heights (waves));
     root->setProperty ("lockedLanes", juce::var (lockObject.release()));
     return juce::JSON::toString (juce::var (root.release()));
 }
@@ -109,6 +119,9 @@ Sizes Sizes::fromJson (const juce::String& text)
     readHeights ("tracks", s.tracks);
     readHeights ("takeLanes", s.lanes);
     readHeights ("boothLanes", s.booths);
+    if (auto* o = root["waveformSteps"].getDynamicObject())
+        for (auto& p : o->getProperties())
+            if (p.value.isInt() || p.value.isInt64() || p.value.isDouble()) s.setWaveSteps (p.name.toString(), (int) p.value);
     if (auto* o = root["lockedLanes"].getDynamicObject())
         for (auto& p : o->getProperties()) s.lockLanes (p.name.toString(), p.value.toString());
     return s;

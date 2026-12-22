@@ -398,7 +398,7 @@ void LaneCanvas::drawClip (juce::Graphics& g, const Clip& c, const TimelineRow& 
     const auto ink = c.isMuted() ? Pal::muted() : Pal::ink();
     auto body = r.withTrimmedTop (take != nullptr ? nameBarHeight : 16.0f);
     if (c.getKind() == ClipKind::pattern) drawPatternMiniature (g, c, row.track, body.reduced (0, 2), start, end);
-    else if (! missing) drawWaveform (g, c, body, start, end, ink);
+    else if (! missing) drawWaveform (g, c, body, start, end, ink, wavezoom::scaleFor (state.waveStepsFor (row.track.getId())));
     else
     {
         g.setColour (Pal::ink().withAlpha (0.3f));

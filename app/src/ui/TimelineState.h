@@ -11,6 +11,7 @@
 #include "TrackSizes.h"
 #include "Transport.h"
 #include "VocalLogic.h"
+#include "WaveZoom.h"
 #include <map>
 #include <set>
 
@@ -94,11 +95,17 @@ public:
     static constexpr int autoLaneHeight = 48, busRowHeight = 30;   // Spec 18
     /** Tracks whose automation lanes show (the header's "A"; folded by default). */
     std::set<juce::String> shownAutomation;
-    /** Track and take lane heights, and which booths' lanes are locked to a preset. */
+    /** Track and take lane heights, and which booths' lanes are locked to a preset. Also
+        the waveform height per track (a picture setting, never the sound). */
     sizes::Sizes trackSizes;
     /** Alt+scroll: every track and take lane grows or shrinks; what is under the mouse (y in the
         lanes) stays there. Bus rows (automation only) and locked lanes keep their size. */
     void scrollTrackSizes (float wheelDelta, int mouseY);
+    int waveStepsFor (const juce::String& trackId) const { return trackSizes.waveSteps (trackId); }
+    /** Audio and vocal tracks have waveforms; the others have nothing to stretch. */
+    static bool hasWaveforms (const Track& t) { return t.getType() == TrackType::audio || t.getType() == TrackType::vocal; }
+    /** Sets a track's waveform height and says so in the help strip. */
+    void setWaveSteps (const juce::String& trackId, int steps);
     std::set<juce::String> foldedGroups;
     std::vector<TimelineRow> layoutRows() const;
     int contentHeight() const;
@@ -155,6 +162,9 @@ public:
     // ---- Selection ----------------------------------------------------------------------
     std::set<juce::String> selectedClips;
     juce::StringArray selectedTracks;
+    /** The track selected last, also after the selection was cleared (empty if none, or deleted).
+        The waveform height keys work on it. */
+    juce::String lastSelectedTrack() const;
     TimeRange range; // Ctrl-drag range; empty = none
     juce::StringArray selectedClipArray() const;
     void clearSelection() { selectedClips.clear(); range = {}; }
@@ -214,9 +224,14 @@ public:
     bool showGainLine = false;
     juce::String transientMessage; // shown in the help strip until the mouse moves on
     std::function<void()> onChanged; // repaint everything that shows this state
-    void changed() { if (onChanged) onChanged(); }
+    void changed()
+    {
+        if (! selectedTracks.isEmpty()) rememberedTrack = selectedTracks[selectedTracks.size() - 1];
+        if (onChanged) onChanged();
+    }
 
 private:
+    juce::String rememberedTrack;
     float sizeWheel = 0.0f;   // small trackpad moves add up until they are worth a pixel
     SongDocument* doc;
     Transport& transport;

@@ -54,6 +54,14 @@ void runTrackSizesTests (int& checks, int& failures)
     expect (z.trackHeight ("v1") == minHeight && z.laneHeight ("v1", "a") == minHeight, "scaling stops at the smallest size");
 
     expect (Sizes::fromJson ("not json {").laneHeight ("v1", "a") == defaultLane, "a damaged file gives the defaults");
+    s.setWaveSteps ("v1", 4);
+    s.setWaveSteps ("g1", -2);
+    const auto waves = Sizes::fromJson (s.toJson());
+    expect (waves.waveSteps ("v1") == 4 && waves.waveSteps ("g1") == -2 && waves.waveSteps ("x") == 0, "waveform heights survive saving");
+    expect (Sizes::fromJson (R"({"waveformSteps":{"v1":99}})").waveSteps ("v1") == campus::wavezoom::maxSteps, "an odd waveform height is limited");
+    s.setWaveSteps ("v1", 0);
+    s.setWaveSteps ("g1", 0);
+    expect (! s.toJson().contains ("g1"), "a normal height leaves nothing behind");
     const auto odd = Sizes::fromJson (R"({"takeLanes":{"a":9999,"b":"tall"},"lockedLanes":{"v1":"gigantic"}})");
     expect (odd.laneHeight ("v1", "a") == maxHeight && odd.laneHeight ("v1", "b") == defaultLane && odd.lockedTo ("v1") == nullptr, "odd values are limited or skipped");
 }

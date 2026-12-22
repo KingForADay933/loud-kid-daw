@@ -1508,6 +1508,21 @@ void MainComponent::perform (Command c)
                          : "Automation on.");
             break;
         }
+        case Command::waveTaller:
+        case Command::waveShorter:
+        case Command::waveReset:
+        {
+            const auto id = state.lastSelectedTrack();
+            const auto track = doc.getSong().findTrack (id);
+            if (id.isEmpty()) say ("Click a track's name first: the waveform height keys work on the last track you selected.");
+            else if (! TimelineState::hasWaveforms (track)) say (track.getName() + " has no waveforms. Click an audio or vocal track's name first.");
+            else
+            {
+                messageShownAt = 0;
+                state.setWaveSteps (id, c == Command::waveReset ? 0 : state.waveStepsFor (id) + (c == Command::waveTaller ? 1 : -1));
+            }
+            break;
+        }
         case Command::toggleGainLine:
             state.showGainLine = ! state.showGainLine;
             say (state.showGainLine ? "Clip gain line on: the upper half of an audio clip edits it (Draw and Smart tools)."
@@ -1797,6 +1812,14 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
         case 2:
             item (Command::zoomIn); item (Command::zoomOut); item (Command::zoom1); item (Command::zoom2); item (Command::zoom3);
             item (Command::zoomSong); item (Command::zoomSelection, hasClips || hasRange); m.addSeparator();
+            {
+                const auto last = doc.getSong().findTrack (state.lastSelectedTrack());
+                const bool waves = last.isValid() && TimelineState::hasWaveforms (last);
+                const int steps = waves ? state.waveStepsFor (last.getId()) : 0;
+                item (Command::waveTaller, waves && steps < wavezoom::maxSteps);
+                item (Command::waveShorter, waves && steps > wavezoom::minSteps);
+                item (Command::waveReset, waves && steps != 0); m.addSeparator();
+            }
             m.addItem (followPage, "Follow: Page", true, state.follow == FollowMode::page);
             m.addItem (followSmooth, "Follow: Smooth", true, state.follow == FollowMode::smooth);
             item (Command::stayWhereStopped, true, state.stayWhereStopped); m.addSeparator();

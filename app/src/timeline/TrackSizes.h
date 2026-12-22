@@ -3,6 +3,7 @@
 // Headless, so the timeline tests check it. Sizes belong to the view, not the song: they are not
 // undo steps and don't mark the song unsaved. They are kept in the song folder's Cache/.
 #pragma once
+#include "WaveZoom.h"
 #include <juce_core/juce_core.h>
 #include <map>
 #include <vector>
@@ -50,6 +51,11 @@ public:
     /** The preset the booth's lanes are locked to, or nullptr. */
     const Preset* lockedTo (const juce::String& trackId) const;
 
+    // ---- Waveforms ----
+    /** How tall a track's waveforms are drawn inside its clips, in wavezoom steps (0 = normal). */
+    int waveSteps (const juce::String& trackId) const;
+    void setWaveSteps (const juce::String& trackId, int steps);
+
     void clear() { *this = {}; }
     juce::String toJson() const;
     /** Ignores anything it can't read: a damaged file only means default sizes. */
@@ -57,6 +63,7 @@ public:
 
 private:
     std::map<juce::String, int> tracks, lanes, booths;   // by track id, take id, vocal track id
+    std::map<juce::String, int> waves;                   // by track id; only tracks not at normal
     std::map<juce::String, juce::String> locks;          // vocal track id -> preset key
 };
 } // namespace campus::sizes
