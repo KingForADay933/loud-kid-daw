@@ -58,7 +58,7 @@ The view starts scrolled so the row's notes are centred; an empty row starts aro
 
 ## Gestures
 
-Draw is the default tool. The piano roll uses the timeline's FL-style tools and letters (Spec 9; owner, 11 Dec 2026, behavior study T4): Draw (P), Paint (B, drag to lay a run of notes at the New note length), Slice (C, cut notes), Slip (S, slide notes inside the pattern without moving its edges), Mute (T, muted notes stay but do not play), Delete (D), Select (E) and Playback (Y, click to hear from there). Holding a letter borrows the tool while held, and Alt turns snap off, as on the timeline. Every gesture is one undo step (Spec 1).
+Draw is the default tool. The piano roll uses the timeline's FL-style tools and letters (Spec 9; owner, 11 Dec 2026, behavior study T4): Draw (P), Paint (B, drag to lay a run of notes at the New note length), Slice (C, cut notes), Slip (S, slide notes inside the pattern without moving its edges), Mute (T, muted notes stay but do not play), Delete (D), Select (E) and Playback (Y, click to hear from there). Holding a letter borrows the tool while held, and Alt pressed during a drag turns snap off, as on the timeline. Every gesture is one undo step (Spec 1).
 
 | Gesture | Result |
 | --- | --- |
@@ -68,7 +68,8 @@ Draw is the default tool. The piano roll uses the timeline's FL-style tools and 
 | Right-click a note, or click it with Delete (D) | Deletes it |
 | Ctrl-drag on an empty spot | Box-selects notes (Ctrl selects in every tool, Spec 9) |
 | Shift-drag a note or selection | Copies it (as on the timeline, Spec 9) |
-| Alt while dragging | No snap, as on the timeline (Spec 9) |
+| Alt pressed during a drag | No snap, as on the timeline (Spec 9) |
+| Alt+click (left or right button) | Plays every note of the row in line with the pointer, for as long as the button is held; drag to scrub. Works in every tool and changes nothing (owner, 22 Dec 2026) |
 | Double-click a note | Toggles slide (Spec 6: glides into the next note, for 808s) |
 
 **Keys.** Delete removes the selection. Up / Down move it one scale step in the song key (with Keep in key on) or one semitone (off); Shift + Up / Down moves an octave. Left / Right nudge by the snap value. Ctrl+D duplicates the selection right after itself. Ctrl+A selects every note in the row. Q quantizes the selection's starts to the snap value (the whole row when nothing is selected). Space plays and stops.

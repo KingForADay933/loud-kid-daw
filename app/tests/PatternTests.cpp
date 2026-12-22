@@ -127,6 +127,34 @@ void testPianoRollEdits()
     auto rn = rowNotes (pat(), keys);
     check (rn.size() == pat().getNotes().size(), "every note is on the keys row");
 }
+void testNotesAt()
+{
+    std::printf ("Alt+click: the notes in line with the pointer (Spec 13)\n");
+    auto doc = createNewSong();
+    SongEditor ed (*doc);
+    auto s = doc->getSong();
+    const auto kit = s.getTracks().front();
+    const auto beat = s.getPatterns().front().getId();
+    const auto keys = kit.getRows()[7].getId(), other = kit.getRows()[6].getId();
+    NoteData muted { keys, 0, 960, 100, 70, false };
+    muted.muted = true;
+    ed.addNotes (beat, { { keys, 0, 960, 90, 60, false }, { keys, 240, 960, 100, 64, false }, { keys, 960, 480, 100, 67, false },
+                         { keys, 480, 960, 50, 60, false }, muted, { other, 0, 960, 100, 72, false } });
+    auto at = [&] (juce::int64 tick)
+    {
+        std::vector<std::pair<int, int>> out;   // note, velocity
+        for (auto& rn : notesAt (s.findPattern (beat), keys, tick)) out.push_back ({ rn.data.note, rn.data.velocity });
+        std::sort (out.begin(), out.end());
+        return out;
+    };
+    using V = std::vector<std::pair<int, int>>;
+    check (at (0) == V { { 60, 90 } }, "a note sounds from its start; muted notes and other rows don't");
+    check (at (239) == V { { 60, 90 } } && at (240) == V { { 60, 90 }, { 64, 100 } }, "every note crossing the pointer, at its own velocity");
+    check (at (480) == V { { 60, 50 }, { 64, 100 } }, "one pitch twice: the later note wins");
+    check (at (1200) == V { { 60, 50 }, { 67, 100 } }, "a note is over at its end");
+    check (at (1440).empty() && at (-1).empty() && at (3840).empty(), "nothing in a gap or outside the pattern");
+}
+
 void testScales()
 {
     std::printf ("Scales: the nine scales, key names, parents, spelling (Spec 15)\n");
@@ -242,6 +270,7 @@ int runPatternTests (int& checks, int& failures)
     testKeys();
     testCells();
     testPianoRollEdits();
+    testNotesAt();
     testScales();
     testChords();
     testGhostsAndFold();

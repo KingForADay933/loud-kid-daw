@@ -83,6 +83,10 @@ To change one, say the PR and number (for example "22.3: change").
 - The bottom panel opens 400 px tall; the height isn't remembered yet. (#21.6)
 - Each scroll notch changes velocity by 8. (#21.7)
 
+- Alt+click in the piano roll plays the edited row's notes only (not ghosts, not muted notes), at their own velocity, held until the button is let go; it works with Hear notes off. *(open)* (#68.1)
+- Alt+right-click does the same, as in FL (it used to delete). *(open)* (#68.2)
+- Dragging without snap in the piano roll now means pressing Alt after the drag starts; Alt first means listen. *(open)* (#68.3)
+
 ### Chords, scales and ghosts (Spec 15)
 
 - Pressing C again turns the Chord tool off; any other tool letter or button also leaves it. (#31.2)

@@ -7,6 +7,7 @@
 #include "DeviceHost.h"
 #include "MixerAudio.h"
 #include <deque>
+#include <optional>
 
 namespace campus
 {
@@ -47,6 +48,7 @@ public:
 
     void setCurrentPattern (const juce::String& trackId, const juce::String& patternId) override;
     void previewNote (const juce::String& trackId, const juce::String& rowId, int note, int velocity) override;
+    void holdNotes (const juce::String& trackId, const juce::String& rowId, const std::vector<HeldNote>&) override;
     void setMetronome (bool on) override { engine.setMetronome (on); }
     bool getMetronome() const override { return engine.getMetronome(); }
 
@@ -119,6 +121,11 @@ private:
     std::map<juce::String, juce::String> currentPatterns;
     struct Held { juce::String track; int channel, note; juce::uint32 offAt; };
     std::vector<Held> held;   // preview notes waiting for their note-off
+    struct LiveNote { int channel = 1, note = 60; };
+    /** The MIDI channel and note that play `note` of a row on its track's instrument. */
+    std::optional<LiveNote> liveNoteFor (const juce::String& trackId, const juce::String& rowId, int note) const;
+    struct Pinned { juce::String track; int channel, note; juce::int64 start; };
+    std::vector<Pinned> pinned;   // notes holdNotes() keeps sounding
     juce::String rateTriedFor;   // "<device>@<rate>" we last tried to switch, so a refusal is said once
     mutable juce::String cachedStatus;
     uint64_t lateSeen = 0;
