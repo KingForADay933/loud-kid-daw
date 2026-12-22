@@ -55,6 +55,12 @@ To change one, say the PR and number (for example "22.3: change").
 - A click without a drag in Smart's upper half, or a Ctrl-click, moves the playhead (Pro Tools). (#18.5)
 - Imported audio lands on the selected audio or vocal track at the playhead, or on a new audio track named after the file. (#18.6)
 
+- Dragging a group moves its tracks with it, in the playlist and the mixer. *(open)* (#53.1)
+- Dropping a track between a group's tracks puts it in the group and routes it there; dragging it out routes it to what the group fed. *(open)* (#53.2)
+- Dragging a mixer strip only changes the order, never groups or routing. *(open)* (#53.3)
+- The mix bus and master never move; in the playlist, buses reorder among themselves at the bottom. *(open)* (#53.4)
+- A split kit's own channels follow the kit while they still sit right after it. *(open)* (#53.5)
+
 ## Starter kit and Talent Show
 
 - Starter kit pads start at -12 dB. **Later changed** to -6 dB in PR 22. (#19.1)
