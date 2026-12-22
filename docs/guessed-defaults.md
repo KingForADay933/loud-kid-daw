@@ -143,6 +143,9 @@ To change one, say the PR and number (for example "22.3: change").
 - "Route to this channel only" keeps FX and cue sends and sidechains; it removes only normal sends to other buses. *(open)* (#55.1)
 - Removing a sidechain also removes Duck when nothing else feeds it and its settings are untouched; a Duck with changed settings or automation stays. *(open)* (#55.2)
 - A channel can have no output (heard only through its sends); the mix bus, cue bus and master always have one. *(open)* (#55.3)
+- Toggling a bottom panel off (F6, F7, F9, Ctrl+Shift+T) shrinks the bottom panel to 400 px, or 45% of the space it shares with the playlist if that is less; a panel already smaller keeps its height. *(open)* (#59.1)
+- F6 / F7 on the tab already showing: shrinks an enlarged panel or one with the keyboard; a small panel without the keyboard gets the keyboard first. The step grid or piano roll stays visible, small. *(open)* (#59.2)
+- Collapse the bottom panel to its 30 px tab strip: Shift+F11, the Collapse button, View menu, or dragging the top edge down past 90 px. Picking a tab or its key opens it; toggling that tab off returns to the strip. Not remembered between runs. *(open)* (#59.3)
 - A live-monitored track with no output is still heard by the singer on the main outs. *(open)* (#55.4)
 - A plain click on an arrow still makes a send at 0 dB; only the right-click became a menu. *(open)* (#55.5)
 - The mixer strip's automation mode chip sets every lane on the track; it reads "Mix" when lanes differ. (#34.18)
@@ -296,6 +299,8 @@ To change one, say the PR and number (for example "22.3: change").
 - Arrow keys count as Campus shortcuts in Campus mode. (#28.7)
 - A new VST3 instrument track is named after the plug-in. *(open)* (#44.2)
 - The instrument editor waits about 4 s for the plug-in to load, then says it didn't. *(open)* (#44.3)
+- A plug-in's window opens when you choose it for a slot, not on song open, undo, copies or an automatic Duck. *(open)* (#57.1)
+- Effects chosen for a clip open their window too. *(open)* (#57.2)
 - Slow plug-in hint: checked 4 times a second; late blocks are blamed on the VST3 with the slowest block since the last check; more than 10 in 2 s names it in the help strip, at most once per plug-in every 30 s. Built-in effects are never named. *(open)* (#51.1)
 - Plug-in scan: a file that passes 30 s gets a second try with a 5-minute limit after the others; Skip during that try blocks it. *(open)* (#54.1)
 - A file with more than 8 plug-ins, or named WaveShell, is listed without starting its plug-ins. *(open)* (#54.2)
@@ -326,4 +331,4 @@ To change one, say the PR and number (for example "22.3: change").
 
 - Metronome = numpad 7 (Pro Tools). (#19.3)
 - Export file name boxes also open focused with text selected. *(open)* (#43)
-- Other key choices are listed in their area above: F6/F7/F9/F11 (#21.3, #22.3), Ctrl+Shift+P (#23.6), Ctrl+Shift+T (#30.1), Ctrl+F (#36.10), Ctrl+Alt+B / Ctrl+Alt+Shift+B (#37.1), R and Alt for rolls (#38.13).
+- Other key choices are listed in their area above: F6/F7/F9/F11 (#21.3, #22.3), Shift+F11 (#59.3), Ctrl+Shift+P (#23.6), Ctrl+Shift+T (#30.1), Ctrl+F (#36.10), Ctrl+Alt+B / Ctrl+Alt+Shift+B (#37.1), R and Alt for rolls (#38.13).

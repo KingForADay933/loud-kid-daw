@@ -73,6 +73,7 @@ std::vector<KeyBinding> makeKeymap()
         { Command::showPianoRoll,    "Piano roll",               "F7",               "FL Studio", { key (K::F7Key) } },
         { Command::showPitch,        "Pitch editor",             "Ctrl+Shift+T",     "Campus", { key ('T', ctrl | shift) } },
         { Command::maximisePanel,    "Maximise bottom panel",    "F11",              "Campus", { key (K::F11Key) } },
+        { Command::collapsePanel,    "Collapse bottom panel",    "Shift+F11",        "Campus", { key (K::F11Key, shift) } },
         // Spec 17. Pro Tools on Windows uses Start+Shift+Up / Down for clip gain; Windows keeps
         // Start+Shift+Up for itself (stretch window), so Campus offers Ctrl+Shift.
         { Command::toggleGainLine,   "Clip gain line",           "Ctrl+Shift+Minus", "Pro Tools", { key ('-', ctrl | shift), key ('_', ctrl | shift) } },
