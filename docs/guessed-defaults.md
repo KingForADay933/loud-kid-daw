@@ -143,7 +143,7 @@ To change one, say the PR and number (for example "22.3: change").
 - "Route to this channel only" keeps FX and cue sends and sidechains; it removes only normal sends to other buses. *(open)* (#55.1)
 - Removing a sidechain also removes Duck when nothing else feeds it and its settings are untouched; a Duck with changed settings or automation stays. *(open)* (#55.2)
 - A channel can have no output (heard only through its sends); the mix bus, cue bus and master always have one. *(open)* (#55.3)
-- Toggling the mixer or pitch editor off shrinks the bottom panel to 400 px, or 45% of the space it shares with the playlist if that is less; a panel already smaller keeps its height. *(open)* (#PRNUM.1)
+- Toggling the mixer or pitch editor off shrinks the bottom panel to 400 px, or 45% of the space it shares with the playlist if that is less; a panel already smaller keeps its height. *(open)* (#59.1)
 - A live-monitored track with no output is still heard by the singer on the main outs. *(open)* (#55.4)
 - A plain click on an arrow still makes a send at 0 dB; only the right-click became a menu. *(open)* (#55.5)
 - The mixer strip's automation mode chip sets every lane on the track; it reads "Mix" when lanes differ. (#34.18)
