@@ -261,11 +261,11 @@ To change one, say the PR and number (for example "22.3: change").
 - Browser filters, chosen place and Auto-play are saved per user in the library database. (#36.16)
 - Empty folders (no audio) don't show in the tree; filters hide folders with no matches. (#39)
 - Every save (not just the first) copies pads that still play a library file into Audio/, named like imports, as one undo step "Copy library sounds into the song". *(open)* (#51.4)
-- Auto-hide is off until you turn it on (Spec 9: open at launch), then it stays on for every song. *(open)* (#63.1)
-- The hidden browser leaves a 10 px strip at the left edge; it opens after the mouse rests there 150 ms and closes 350 ms after it leaves. *(open)* (#63.2)
-- It opens over the timeline instead of pushing it aside, also over a maximised bottom panel. *(open)* (#63.3)
-- Dragging a sound off it hides it at once. F8, Ctrl+F or typing a search keeps it until a click elsewhere, F8 or Esc. *(open)* (#63.4)
-- Auto-hide on / off is Shift+F8, View > Auto-hide sound browser, or the pin beside the search box. *(open)* (#63.5)
+- Auto-hide is off until you turn it on (Spec 9: open at launch), then it stays on for every song. *(open)* (#64.1)
+- The hidden browser leaves a 10 px strip at the left edge; it opens after the mouse rests there 150 ms and closes 350 ms after it leaves. *(open)* (#64.2)
+- It opens over the timeline instead of pushing it aside, also over a maximised bottom panel. *(open)* (#64.3)
+- Dragging a sound off it hides it at once. F8, Ctrl+F or typing a search keeps it until a click elsewhere, F8 or Esc. *(open)* (#64.4)
+- Auto-hide on / off is Shift+F8, View > Auto-hide sound browser, or the pin beside the search box. *(open)* (#64.5)
 
 ## Import
 
