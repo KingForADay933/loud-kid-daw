@@ -59,6 +59,7 @@ struct Fixture
         kit = s.getTracks().front().getId();
         kitLane = tl.firstLaneOf (kit);
         beat1 = s.getPatterns().front().getId();
+        ed.setPatternBars (beat1, 1);   // these tests count in one-bar loops
         audioTrack = ed.addTrack (TrackType::audio, "Gtr");
         audioLane = tl.firstLaneOf (audioTrack);
         audio2Track = ed.addTrack (TrackType::audio, "Gtr 2");

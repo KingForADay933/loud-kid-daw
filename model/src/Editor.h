@@ -233,6 +233,7 @@ public:
     void setAutomationSuspended (bool);
 
     // ---- Patterns and rows --------------------------------------------------------------
+    static constexpr int newPatternBars = 4; // length of a new pattern (Spec 6)
     juce::String addPattern (const juce::String& trackId, const juce::String& name = {});
     /** New / Clone: a copy with a new id and the next numbered name. */
     juce::String clonePattern (const juce::String& patternId);

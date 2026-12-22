@@ -77,6 +77,7 @@ juce::File writeDemoSong (const juce::File& parent)
     auto kit = song.getTracks().front();
     auto rows = kit.getRows();
     auto beat1 = song.getPatterns().front().getId();
+    ed.setPatternBars (beat1, 1);   // the demo beats are one-bar loops
     auto setSteps = [&] (const juce::String& pattern, int row, std::initializer_list<int> steps)
     {
         for (int s : steps) ed.setStep (pattern, rows[(size_t) row].getId(), s, true);

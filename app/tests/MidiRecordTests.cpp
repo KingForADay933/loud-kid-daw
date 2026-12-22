@@ -54,6 +54,7 @@ struct KitSong
         auto s = doc->getSong();
         kit = s.getTracks().front();
         beat = s.getPatterns().front();
+        SongEditor (*doc).setPatternBars (beat.getId(), 1);   // these tests count in one-bar loops
         keys = kit.getRows()[7].getId();
         for (auto& r : kit.getRows()) if (r.getKind() == RowKind::hit && r.getTarget().equalsIgnoreCase ("A1")) kickRow = r.getId();
     }

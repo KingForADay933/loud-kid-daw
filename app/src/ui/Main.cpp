@@ -824,7 +824,7 @@ private:
             const auto bass = ed.add808Track ("808");
             const auto p808 = ed.addPattern (bass, "808 slides");
             const auto row = doc.getSong().findTrack (bass).getRows()[0].getId();
-            if (doc.getSong().findPattern (p808).getLengthTicks() < bar * 2) ed.setPatternBars (p808, 2);
+            ed.setPatternBars (p808, 2);
             ed.addNotes (p808, { { row, 0, 720, 120, 36, true }, { row, 720, 480, 110, 39, false },
                                  { row, 1920, 960, 120, 31, true }, { row, 2880, 480, 100, 36, false },
                                  { row, 3840, 720, 120, 36, false }, { row, 4800, 480, 110, 43, true }, { row, 5280, 1200, 110, 41, false },

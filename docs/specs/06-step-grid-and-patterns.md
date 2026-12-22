@@ -11,7 +11,7 @@ A new song makes sound in ten seconds: the step grid is open on launch with the 
 The grid lives in the bottom panel under the timeline (design plan, main surfaces), the same way the piano roll does (Spec 13), and shows one pattern at a time. It opens there on a new song, not full-window (owner, 11 Dec 2026); a Maximise button gives it the whole window below the transport bar and Restore puts it back. Each row is one sound; each column is one step.
 
 ```
- Pattern: [Beat 1 v]  [+ New] [Clone]  Length [1 bar v] [x2]  Steps [1/16 v]  Swing [ 0 %]  [Link: off]
+ Pattern: [Beat 1 v]  [+ New] [Clone]  Length [4 bars v] [x2]  Steps [1/16 v]  Swing [ 0 %]  [Link: off]
  ------------------------------------------------------------------------------------------------
  M S  Kick      [x][ ][ ][ ] [x][ ][ ][ ] [x][ ][ ][ ] [x][ ][ ][ ]
  M S  Snare     [ ][ ][ ][ ] [x][ ][ ][ ] [ ][ ][ ][ ] [x][ ][ ][ ]
@@ -24,7 +24,7 @@ The grid lives in the bottom panel under the timeline (design plan, main surface
 | --- | --- |
 | Pattern picker | Shows the current pattern; lists every pattern in the pool with its colour |
 | New / Clone | New makes an empty pattern with the same rows; Clone duplicates the current one (new id, Spec 1) |
-| Length | Any whole number of bars from 1 to 16. Default 1 bar |
+| Length | Any whole number of bars from 1 to 16. Default 4 bars (owner, 22 Dec 2026; was 1 bar) |
 | x2 (Double) | Doubles the pattern's length and copies its notes into the new half, so bar 2 starts as an editable copy of bar 1 (Ableton's Duplicate Loop; owner adopted, 11 Dec 2026, behavior study M1). Greyed at 16 bars. One undo step |
 | Steps | Step size: 1/8, 1/16 (default), 1/32, or 1/16 triplets (12 per bar) |
 | Swing | 0 to 100 %. Delays every second step; 100 % lands it on the triplet. Default 0 % |
