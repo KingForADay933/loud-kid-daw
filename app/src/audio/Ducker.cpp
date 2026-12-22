@@ -4,18 +4,6 @@
 
 namespace campus
 {
-const std::array<Ducker::Param, 5>& Ducker::params()
-{
-    static const std::array<Param, 5> p { {
-        { "threshold", "Threshold", -60.0, 0.0, -24.0, "dB" },
-        { "ratio",     "Ratio",       1.0, 20.0,  4.0, ":1" },
-        { "attack",    "Attack",      0.1, 50.0,  2.0, "ms" },
-        { "release",   "Release",    10.0, 1000.0, 120.0, "ms" },
-        { "depth",     "Depth",     -48.0, 0.0, -24.0, "dB" },
-    } };
-    return p;
-}
-
 Ducker::Ducker (const juce::var& savedParams)
 {
     if (auto* obj = savedParams.getDynamicObject())

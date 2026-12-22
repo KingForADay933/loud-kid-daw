@@ -1003,6 +1003,33 @@ void testMonitoring()
     expect (std::abs (r2.engine.liveLatencyMs() - 150.0 / 48.0) < 1e-9, "live latency readout = driver in + out");
 }
 
+void testNoOutput()
+{
+    section ("Mixer: a track with no output is heard only through its sends");
+    Rig rig ("no-output");
+    const auto audio = rig.addNoiseFile ("a.wav", 2, 96000, 0);
+    const auto a = rig.ed->addTrack (TrackType::audio, "A");
+    const auto bus = rig.ed->addTrack (TrackType::bus, "Vox bus");
+    rig.ed->addAudioClip (rig.laneOf (a), audio, 0, LockMode::time);
+    expect (rig.ed->setOutput (a, {}).wasOk(), "output taken off");
+    auto loudest = [&]
+    {
+        rig.rebuild();
+        rig.engine.play();
+        const auto from = rig.left.size();
+        rig.run (20);
+        float peak = 0.0f;
+        for (size_t i = from; i < rig.left.size(); ++i) peak = juce::jmax (peak, std::abs (rig.left[i]), std::abs (rig.right[i]));
+        rig.engine.stop();
+        rig.run (4);
+        return peak;
+    };
+    expect (juce::exactlyEqual (loudest(), 0.0f), "no output, no sends: silent (it must not fall through to Out 1-2)");
+    const auto send = rig.ed->addSend (a, bus, false);
+    rig.ed->setSendLevel (a, send, 0.0);
+    expect (loudest() > 0.05f, "a send still carries it");
+}
+
 void testMixerTaps()
 {
     section ("Mixer: RMS meters, the master tap, sidechain into a track (Spec 10)");
@@ -1606,6 +1633,7 @@ int main (int argc, char** argv)
     testDiscard();
     testMonitoring();
     testMixerTaps();
+    testNoOutput();
     testMetronome();
     testAutomation();
     testCountIn();

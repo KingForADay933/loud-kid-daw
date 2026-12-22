@@ -1008,7 +1008,7 @@ public:
                 if (sendRow (l, i).contains (e.getPosition()))
                 {
                     hot = sends[(size_t) (sendScroll + i)].getId();
-                    tip = sendLabel (panel.doc().getSong(), sends[(size_t) (sendScroll + i)]) + ": drag to set, double-click for 0 dB, right-click for pre/post";
+                    tip = sendLabel (panel.doc().getSong(), sends[(size_t) (sendScroll + i)]) + ": drag to set, double-click for 0 dB, right-click for pre/post or to remove it";
                 }
         }
         if (t.isValid())
@@ -1227,7 +1227,7 @@ void MixerPanel::paint (juce::Graphics& g)
     g.setColour (Pal::muted());
     g.setFont (font (11.0f));
     g.drawText (selected.isEmpty() ? "Click a strip's name to see and change its routing, double-click it to rename, drag it to reorder"
-                                   : "Arrow: click = send at 0 dB, Ctrl-click = output, right-click = sidechain",
+                                   : "Arrow: click = send at 0 dB, Ctrl-click = output, right-click = more. Cable end: click to change or remove it",
                 header.reduced (64, 0).withTrimmedRight (260), juce::Justification::centredLeft, true);
 
     auto pa = pinnedArea.getBounds();
@@ -1249,6 +1249,56 @@ int MixerPanel::stripCentreX (const juce::String& id) const
         if (s->trackId == id)
             return pinnedArea.getX() + s->getBounds().getCentreX();
     return -1;
+}
+
+bool MixerPanel::isStripCentreVisible (const juce::String& id) const
+{
+    for (auto& s : strips)
+        if (s->trackId == id)
+            return viewport.getViewArea().getHorizontalRange().contains (s->getBounds().getCentreX());
+    return stripCentreX (id) >= 0;   // the pinned strips never scroll
+}
+
+std::vector<MixerPanel::SidechainCross> MixerPanel::sidechainCrosses() const
+{
+    std::vector<SidechainCross> v;
+    if (selected.isEmpty()) return v;
+    auto as = arrows();
+    for (auto& e : cableEnds()) as.push_back (e);
+    const auto b = band();
+    for (auto& c : cablesFor (state.getDocument().getSong(), selected))
+    {
+        if (c.kind != Cable::Kind::sidechain) continue;
+        const auto other = c.incoming ? c.from : c.to;
+        // Only on a strip in view: at the edge it would sit on other strips' arrows.
+        if (! isStripCentreVisible (other)) continue;
+        int x = stripCentreX (other);
+        // A send arrow or another cable's end keeps its place; the x goes beside it.
+        if (std::any_of (as.begin(), as.end(), [&] (auto& a) { return a.target == other; })) x += 24;
+        v.push_back ({ c.from, c.to, other, { x - 7, b.getBottom() - 15, 14, 14 } });
+    }
+    return v;
+}
+
+std::vector<MixerPanel::Arrow> MixerPanel::cableEnds() const
+{
+    std::vector<Arrow> v;
+    if (selected.isEmpty()) return v;
+    auto song = state.getDocument().getSong();
+    const auto b = band();
+    const auto as = arrows();
+    std::set<juce::String> done;
+    for (auto& a : as) done.insert (a.target);
+    for (auto& c : cablesFor (song, selected))
+    {
+        if (c.kind == Cable::Kind::sidechain) continue;   // has its orange x
+        if (c.kind == Cable::Kind::send && ! std::isfinite (c.levelDb)) continue;
+        const auto other = c.incoming ? c.from : c.to;
+        if (! isStripCentreVisible (other) || routeOptions (song, selected, other).empty()) continue;
+        if (done.insert (other).second)
+            v.push_back ({ other, { stripCentreX (other) - 5, b.getBottom() - 10, 10, 10 }, false });
+    }
+    return v;
 }
 
 std::vector<MixerPanel::Arrow> MixerPanel::arrows() const
@@ -1375,12 +1425,44 @@ void MixerPanel::paintOverChildren (juce::Graphics& g)
             g.fillPath (tri);
         }
     }
+
+    for (auto& c : cableEnds())
+    {
+        g.setColour (Pal::bg());
+        g.fillEllipse (c.area.toFloat());
+        g.setColour (Pal::text());
+        g.drawEllipse (c.area.toFloat().reduced (1.0f), 1.8f);
+    }
+
+    for (auto& c : sidechainCrosses())
+    {
+        auto r = c.area.toFloat();
+        g.setColour (Pal::tangerine());
+        g.fillEllipse (r);
+        g.setColour (Pal::ink());
+        auto x = r.reduced (4.5f);
+        g.drawLine ({ x.getTopLeft(), x.getBottomRight() }, 1.8f);
+        g.drawLine ({ x.getTopRight(), x.getBottomLeft() }, 1.8f);
+    }
     g.restoreState();
 }
 
 void MixerPanel::mouseDown (const juce::MouseEvent& e)
 {
     if (! band().contains (e.getPosition())) return;
+    for (auto& c : sidechainCrosses())
+        if (c.area.expanded (3).contains (e.getPosition()))
+        {
+            if (e.mods.isPopupMenu()) showRouteMenu (c.strip, c.area);
+            else unsidechain (c.from, c.to);
+            return;
+        }
+    for (auto& c : cableEnds())
+        if (c.area.expanded (5).contains (e.getPosition()))
+        {
+            showRouteMenu (c.target, c.area);
+            return;
+        }
     for (auto& a : arrows())
         if (a.area.expanded (4).contains (e.getPosition()))
         {
@@ -1395,34 +1477,117 @@ void MixerPanel::mouseMove (const juce::MouseEvent& e)
     for (auto& a : arrows())
         if (a.area.expanded (4).contains (e.getPosition()))
             overArrow = true;
+    const auto crosses = sidechainCrosses();
+    const auto ends = cableEnds();
+    for (auto& c : ends) overArrow = overArrow || c.area.expanded (5).contains (e.getPosition());
+    for (auto& c : crosses) overArrow = overArrow || c.area.expanded (3).contains (e.getPosition());
     setMouseCursor (overArrow ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
     juce::String tip;
     for (auto& a : arrows())
         if (a.area.expanded (4).contains (e.getPosition()))
         {
             const auto name = doc().getSong().findTrack (a.target).getName();
-            tip = a.sidechainOnly ? "Right-click: sidechain to " + name
-                                  : "Send to " + name + " at 0 dB. Ctrl+click routes the output there; right-click sidechains";
+            tip = a.sidechainOnly ? "Right-click to sidechain to " + name
+                                  : "Send to " + name + " at 0 dB. Ctrl+click routes the output there; right-click for more: route here only, sidechain";
+        }
+    for (auto& c : ends)
+        if (c.area.expanded (5).contains (e.getPosition()))
+            tip = "Routing between " + doc().getSong().findTrack (selected).getName() + " and " + doc().getSong().findTrack (c.target).getName()
+                  + ": click to change or remove it";
+    for (auto& c : crosses)
+        if (c.area.expanded (3).contains (e.getPosition()))
+        {
+            auto song = doc().getSong();
+            tip = "Remove the sidechain from " + song.findTrack (c.from).getName() + " to " + song.findTrack (c.to).getName() + " (right-click for more)";
         }
     setTooltip (tip);
 }
 
 void MixerPanel::mouseExit (const juce::MouseEvent&) { setMouseCursor (juce::MouseCursor::NormalCursor); }
 
+void MixerPanel::unsidechain (const juce::String& fromId, const juce::String& toId)
+{
+    const auto done = removeSidechain (doc(), fromId, toId);
+    if (done == SidechainRemoval::none) return;
+    auto song = doc().getSong();
+    const auto targetName = song.findTrack (toId).getName();
+    auto text = song.findTrack (fromId).getName() + " no longer sidechains " + targetName + ".";
+    if (done == SidechainRemoval::duckRemoved) text << " Its Duck is gone too.";
+    if (done == SidechainRemoval::duckKept)    text << " Duck stays on " << targetName << " with your settings; it does nothing until something feeds it.";
+    say (text);
+}
+
+void MixerPanel::showRouteMenu (const juce::String& otherId, juce::Rectangle<int> area)
+{
+    auto song = doc().getSong();
+    const auto options = routeOptions (song, selected, otherId);
+    if (options.empty()) return;
+    juce::PopupMenu m;
+    m.addSectionHeader (song.findTrack (selected).getName() + " and " + song.findTrack (otherId).getName());
+    for (size_t i = 0; i < options.size(); ++i)
+        m.addItem ((int) i + 1, routeOptionText (song, options[i], selected), ! options[i].ticked, options[i].ticked);
+    auto sp = juce::Component::SafePointer<MixerPanel> (this);
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea (localAreaToGlobal (area)), [this, sp, options] (int r)
+    {
+        if (sp != nullptr && r > 0) applyRoute (options[(size_t) r - 1]);
+    });
+}
+
+void MixerPanel::applyRoute (const RouteOption& o)
+{
+    auto song = doc().getSong();
+    const auto from = song.findTrack (o.from).getName(), to = song.findTrack (o.to).getName();
+    SongEditor ed (doc());
+    switch (o.action)
+    {
+        case RouteAction::only:
+        {
+            auto r = routeOnlyTo (doc(), o.from, o.to);
+            say (r.wasOk() ? from + " now goes only to " + to + ". Its FX sends and sidechains are unchanged." : r.getErrorMessage());
+            break;
+        }
+        case RouteAction::send:
+            say (addSendAt0dB (doc(), o.from, o.to).isEmpty() ? juce::String ("That send would make a loop.")
+                                                              : "Send from " + from + " to " + to + " at 0 dB.");
+            break;
+        case RouteAction::removeOutput:
+        {
+            auto r = ed.setOutput (o.from, {});
+            say (r.wasOk() ? from + " no longer goes to " + to + ". It has no output now, so only its sends are heard." : r.getErrorMessage());
+            break;
+        }
+        case RouteAction::removeSend:
+        {
+            const auto kind = song.findTrack (o.to).getBusKind();
+            const bool knob = kind == BusKind::fx || kind == BusKind::cue;   // every strip keeps its knob
+            ScopedCommand cmd (doc(), "Remove send");
+            for (auto& s : song.findTrack (o.from).getStrip().getSends())
+            {
+                if (s.isSidechainOnly() || s.getTarget() != o.to) continue;
+                if (knob) ed.setSendLevel (o.from, s.getId(), -std::numeric_limits<double>::infinity());
+                else ed.removeSend (o.from, s.getId());
+            }
+            say (from + " no longer sends to " + to + ".");
+            break;
+        }
+        case RouteAction::sidechain:
+        {
+            if (sidechainTo (doc(), o.from, o.to).isEmpty()) { say ("That sidechain would make a loop."); break; }
+            say (sidechainInserts (doc().getSong().findTrack (o.to)).empty()
+                     ? from + " now feeds " + to + "'s sidechain; add a plug-in with a sidechain input to use it."
+                     : from + " now ducks " + to + " (Duck). Open Duck to set how far, or click the orange x to remove it.");
+            break;
+        }
+        case RouteAction::removeSidechain: unsidechain (o.from, o.to); break;
+    }
+}
+
 void MixerPanel::arrowClicked (const Arrow& a, const juce::MouseEvent& e)
 {
     auto song = doc().getSong();
     const auto targetName = song.findTrack (a.target).getName();
     const auto fromName = song.findTrack (selected).getName();
-    if (e.mods.isPopupMenu())
-    {
-        const auto id = sidechainTo (doc(), selected, a.target);
-        if (id.isEmpty()) { say ("That sidechain would make a loop."); return; }
-        auto t = doc().getSong().findTrack (a.target);
-        say (sidechainInserts (t).empty() ? fromName + " now feeds " + targetName + "'s sidechain; add a plug-in with a sidechain input to use it."
-                                          : fromName + " now ducks " + targetName + " (Duck). Open Duck to set how far.");
-        return;
-    }
+    if (e.mods.isPopupMenu()) { showRouteMenu (a.target, a.area); return; }
     if (a.sidechainOnly)
     {
         say (targetName + " is a track, so it takes no sends. Right-click the arrow to sidechain to it.");
@@ -1630,10 +1795,16 @@ void MixerPanel::showOutputMenu (const juce::String& trackId)
     for (size_t i = 0; i < targets.size(); ++i)
         m.addItem ((int) i + 1, targets[i].getType() == TrackType::master ? juce::String ("Master") : targets[i].getName(),
                    true, targets[i].getId() == t.getOutput());
+    enum { noOutput = 100000 };
+    if (t.getBusKind() != BusKind::mix && t.getBusKind() != BusKind::cue)
+    {
+        m.addSeparator();
+        m.addItem (noOutput, "None (only its sends are heard)", true, t.getOutput().isEmpty());
+    }
     m.showMenuAsync (juce::PopupMenu::Options(), [this, trackId, targets] (int r)
     {
         if (r <= 0) return;
-        auto res = SongEditor (doc()).setOutput (trackId, targets[(size_t) r - 1].getId());
+        auto res = SongEditor (doc()).setOutput (trackId, r == noOutput ? juce::String() : targets[(size_t) r - 1].getId());
         if (res.failed()) say (res.getErrorMessage());
     });
 }
@@ -1645,25 +1816,31 @@ void MixerPanel::showSendMenu (const juce::String& trackId, const juce::String& 
     for (auto& s : song.findTrack (trackId).getStrip().getSends())
         if (s.getId() == sendId) send = s;
     if (! send.isValid()) return;
-    const bool fx = song.findTrack (send.getTarget()).getBusKind() == BusKind::fx;
+    // Every strip keeps its send to an FX bus, but a sidechain into one can go.
+    const bool sidechain = send.isSidechainOnly();
+    const bool fx = ! sidechain && song.findTrack (send.getTarget()).getBusKind() == BusKind::fx;
     juce::PopupMenu m;
     m.addSectionHeader (sendLabel (song, send));
     m.addItem (1, "Pre fader", true, send.isPreFader());
     m.addItem (2, "Set to 0 dB");
     m.addItem (3, "Set to -inf");
     m.addSeparator();
-    m.addItem (4, fx ? "Remove (FX bus sends come back on new tracks)" : "Remove", ! fx);
+    m.addItem (4, fx ? "Remove (FX bus sends come back on new tracks)" : sidechain ? "Remove sidechain" : "Remove", ! fx);
     const ParamRef aref { trackId, autom::ParamId::sendPrefix + sendId, {} };
     m.addSeparator();
     addAutomationItems (m, aref);
-    m.showMenuAsync (juce::PopupMenu::Options(), [this, trackId, sendId, pre = send.isPreFader(), aref] (int r)
+    m.showMenuAsync (juce::PopupMenu::Options(), [this, trackId, sendId, pre = send.isPreFader(), aref, sidechain, target = send.getTarget()] (int r)
     {
         if (handleAutomationItem (r, aref)) return;
         SongEditor ed (doc());
         if (r == 1) ed.setSendPreFader (trackId, sendId, ! pre);
         if (r == 2) ed.setSendLevel (trackId, sendId, 0.0);
         if (r == 3) ed.setSendLevel (trackId, sendId, -std::numeric_limits<double>::infinity());
-        if (r == 4) ed.removeSend (trackId, sendId);
+        if (r == 4)
+        {
+            if (sidechain) unsidechain (trackId, target);
+            else ed.removeSend (trackId, sendId);
+        }
     });
 }
 
@@ -1732,6 +1909,13 @@ void MixerPanel::showStripMenu (const juce::String& trackId)
     m.addItem (1, "Show routing", true, selected == trackId);
     m.addItem (2, "Reset fader to 0 dB");
     m.addItem (3, "Delete " + juce::String (t.getType() == TrackType::group ? "group" : "bus"), isDeletable (t) && t.isBus());
+    std::vector<Cable> sidechains;
+    for (auto& c : cablesFor (doc().getSong(), trackId))
+        if (c.kind == Cable::Kind::sidechain) sidechains.push_back (c);
+    if (! sidechains.empty()) m.addSeparator();
+    for (size_t i = 0; i < sidechains.size(); ++i)
+        m.addItem (100 + (int) i, "Remove sidechain " + juce::String (sidechains[i].incoming ? "from " : "to ")
+                                      + doc().getSong().findTrack (sidechains[i].incoming ? sidechains[i].from : sidechains[i].to).getName());
     m.addSeparator();
     juce::PopupMenu modes;
     for (int i = 0; i < 5; ++i) modes.addItem (40 + i, autom::modeName ((autom::Mode) i));
@@ -1746,8 +1930,10 @@ void MixerPanel::showStripMenu (const juce::String& trackId)
         m.addItem (8, "Give every sound its own mixer channel");
         m.addItem (9, "Send every sound back to this channel", anyRouted);
     }
-    m.showMenuAsync (juce::PopupMenu::Options(), [this, trackId] (int r)
+    m.showMenuAsync (juce::PopupMenu::Options(), [this, trackId, sidechains] (int r)
     {
+        if (r >= 100 && r < 100 + (int) sidechains.size())
+            unsidechain (sidechains[(size_t) (r - 100)].from, sidechains[(size_t) (r - 100)].to);
         if (r == 8)
         {
             const int made = SongEditor (doc()).splitKitToChannels (trackId);

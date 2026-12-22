@@ -1298,6 +1298,9 @@ static void testMixerAndTracks()
     const auto bus = ed.addTrack (TrackType::bus, "Drum bus");
     expect (ed.setOutput (kit, bus).wasOk(), "track to a bus");
     expect (ed.setOutput (bus, kit).failed(), "output to a non-bus refused");
+    expect (ed.setOutput (kit, {}).wasOk() && s.findTrack (kit).getOutput().isEmpty(), "a track can have no output");
+    expect (ed.setOutput (s.getMixBus().getId(), {}).failed(), "the mix bus always has one");
+    expect (ed.setOutput (kit, bus).wasOk(), "and it can be routed again");
     const auto bus2 = ed.addTrack (TrackType::bus, "Bus 2");
     ed.setOutput (bus2, bus);
     expect (ed.setOutput (bus, bus2).failed(), "route loop refused");

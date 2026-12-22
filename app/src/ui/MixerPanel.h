@@ -133,6 +133,8 @@ private:
     bool openVst3Window (const juce::String& insertId, const juce::String& title, const Insert&);
     /** Centre x of a strip's top, in panel coordinates (clamped into the visible area), or -1. */
     int stripCentreX (const juce::String& trackId) const;
+    /** False for a strip whose centre is scrolled out of view (stripCentreX clamps it). */
+    bool isStripCentreVisible (const juce::String& trackId) const;
     juce::Rectangle<int> band() const;
 
     // Dragging a strip by its name to reorder (the playlist shows the same order).
@@ -143,6 +145,16 @@ private:
     int dropX = 0;   // content coordinates
     struct Arrow { juce::String target; juce::Rectangle<int> area; bool sidechainOnly; };
     std::vector<Arrow> arrows() const;
+    /** The orange x on a strip at the other end of one of the selected strip's sidechains. */
+    struct SidechainCross { juce::String from, to, strip; juce::Rectangle<int> area; };
+    std::vector<SidechainCross> sidechainCrosses() const;
+    /** The menu on another strip's arrow or cable end: route only, send, sidechain, and removals. */
+    void showRouteMenu (const juce::String& otherId, juce::Rectangle<int> area);
+    void applyRoute (const mixer::RouteOption&);
+    /** Cable ends on other strips (where there is no arrow): click or right-click for the menu. */
+    std::vector<Arrow> cableEnds() const;
+    /** Removes a sidechain (and an untouched Duck) and says what happened. */
+    void unsidechain (const juce::String& fromId, const juce::String& toId);
     void arrowClicked (const Arrow&, const juce::MouseEvent&);
 
     TimelineState& state;

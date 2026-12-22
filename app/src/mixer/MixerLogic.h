@@ -73,6 +73,33 @@ juce::String addSendAt0dB (SongDocument&, const juce::String& fromId, const juce
 /** Right-click > Sidechain to this: a sidechain-only send, plus Duck on the target's first free
     slot when it has no insert that reads a sidechain. One undo step. */
 juce::String sidechainTo (SongDocument&, const juce::String& fromId, const juce::String& toId);
+/** True when `fromId` has a sidechain-only send into `toId`. */
+bool isSidechained (const Song&, const juce::String& fromId, const juce::String& toId);
+enum class SidechainRemoval
+{
+    none,        // there was no such sidechain
+    removed,     // the sidechain is gone; the target had no Duck, or another strip still feeds it
+    duckRemoved, // Duck went too: it was still at its defaults and nothing else feeds it
+    duckKept     // nothing feeds Duck now, but it has settings or automation of its own, so it stays
+};
+/** The way back from sidechainTo. One undo step. */
+SidechainRemoval removeSidechain (SongDocument&, const juce::String& fromId, const juce::String& toId);
+/** "Route to this channel only": `toId` becomes the output, and normal sends to other buses go, so
+    the strip isn't heard twice. FX and cue bus knobs and sidechains stay. One undo step. */
+juce::Result routeOnlyTo (SongDocument&, const juce::String& fromId, const juce::String& toId);
+
+enum class RouteAction { only, send, removeOutput, removeSend, sidechain, removeSidechain };
+struct RouteOption
+{
+    RouteAction action;
+    juce::String from, to;
+    bool ticked = false;            // "only", when it is already so
+};
+/** The right-click menu of another strip's routing point while `selectedId` is selected: what the
+    selected strip can do to it, then what it feeds into the selected strip and can stop feeding. */
+std::vector<RouteOption> routeOptions (const Song&, const juce::String& selectedId, const juce::String& otherId);
+/** The option's menu text, as read with `selectedId` selected. */
+juce::String routeOptionText (const Song&, const RouteOption&, const juce::String& selectedId);
 /** "+ FX bus": an FX bus named "Reverb", "Delay", then "FX 3"... which puts a send knob on every
     strip (S1). Returns its id. */
 juce::String addFxBus (SongDocument&);

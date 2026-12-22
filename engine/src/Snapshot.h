@@ -106,7 +106,7 @@ struct InsertInfo
 struct OutputInfo
 {
     int track = -1;                 // index of the bus/group/master it feeds, or -1
-    int firstChannel = -1;          // physical output (0 = Out 1) when track is -1
+    int firstChannel = -1;          // physical output (0 = Out 1) when track is -1; -1 too = no output
     int numChannels = 2;
 };
 
