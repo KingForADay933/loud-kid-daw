@@ -235,6 +235,35 @@ void testGhostsAndFold()
     check (used == std::vector<int> { 40, 64 }, "used fold: the row's and the ghosts' notes");
     check (foldedRows (Fold::used, cMajor, {}, {}).size() == 128, "used fold on an empty row shows everything");
 }
+
+void testPlayheadInPattern()
+{
+    std::printf ("Playhead inside a pattern: stopped, off its clips, ruler clicks\n");
+    auto doc = createNewSong();
+    SongEditor ed (*doc);
+    auto kit = doc->getSong().getTracks().front();
+    const auto lane = kit.getLanes().front().getId();
+    const auto p = doc->getSong().getPatterns().front();
+    const auto len = p.getLengthTicks();
+    auto rest = [&] (juce::int64 t) { return restingPlayhead (doc->getSong(), p, t); };
+    auto click = [&] (juce::int64 t, juce::int64 now) { return songTickForPattern (doc->getSong(), p, t, now); };
+
+    ed.setPlayMode (PlayMode::pattern);
+    check (rest (0).tick == 0 && rest (0).onClip && rest (len + 240).tick == 240, "Pattern mode: always shown, looping");
+    check (click (480, len * 3) == 480 && click (len, 0) == len - 1, "Pattern mode: a click counts from the pattern's start and stays inside it");
+
+    ed.setPlayMode (PlayMode::song);
+    check (rest (240).tick == 240 && ! rest (240).onClip && click (480, 0) == 480, "Song mode with no clips: counts from the song's start");
+
+    ed.setClipBounds (ed.addPatternClip (lane, p.getId(), len * 4), len * 4, len * 2, 0);   // plays the pattern twice
+    check (playheadInPattern (doc->getSong(), p, 0) == -1, "off the clip the pattern is not playing");
+    check (rest (0).tick == 0 && ! rest (0).onClip, "before the clip: rests at its start");
+    check (rest (len * 9).tick == len - 1 && ! rest (len * 9).onClip, "after the clip: rests at its end");
+    check (rest (len * 5 + 240).tick == 240 && rest (len * 5 + 240).onClip, "on the clip: where the pattern would play");
+    check (click (480, 0) == len * 4 + 480, "a click from before the clip goes into its first repeat");
+    check (click (480, len * 9) == len * 5 + 480, "a click from after the clip goes into its last repeat");
+    check (click (0, len * 5 - 1) == len * 4 && click (len - 1, len * 5) == len * 6 - 1, "a drag stays in the same repeat");
+}
 } // namespace
 
 int runPatternTests (int& checks, int& failures)
@@ -245,6 +274,7 @@ int runPatternTests (int& checks, int& failures)
     testScales();
     testChords();
     testGhostsAndFold();
+    testPlayheadInPattern();
     checks += pchecks;
     failures += pfailures;
     return pfailures;

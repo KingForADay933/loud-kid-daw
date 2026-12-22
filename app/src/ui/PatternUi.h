@@ -130,17 +130,8 @@ struct PatternUi
         auto& t = state.getTransport();
         if (! p.isValid() || ! t.isPlaying() || p.getLengthTicks() <= 0) return -1;
         const auto s = song();
-        const auto tick = state.playheadTick();
-        if (s.getPlayMode() == PlayMode::pattern)
-        {
-            if (state.sourceForTrack (s.findTrack (p.getTrackId())) != p.getId()) return -1;
-            return tick % p.getLengthTicks();
-        }
-        for (auto& lane : s.findTrack (p.getTrackId()).getLanes())
-            for (auto& c : lane.getClips())
-                if (c.getSource() == p.getId() && tick >= c.getStart() && tick < c.getStart() + c.getLength())
-                    return (tick - c.getStart() + c.getOffset()) % p.getLengthTicks();
-        return -1;
+        if (s.getPlayMode() == PlayMode::pattern && state.sourceForTrack (s.findTrack (p.getTrackId())) != p.getId()) return -1;
+        return patterns::playheadInPattern (s, p, state.playheadTick());
     }
 };
 } // namespace campus
