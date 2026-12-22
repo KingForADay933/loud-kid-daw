@@ -183,6 +183,20 @@ void testSongMode()
     k.doc->undoLast();
     check (k.doc->getSong().getPatterns().size() == patternsBefore, "a Song mode pass is one undo step");
 
+    {
+        KitSong pre;
+        auto ps = MidiRecordSession::forSong (*pre.doc, pre.kit.getId(), 3840 * 2, std::nullopt, {});
+        ps->add (on (60), 3840, pre.keys);               // a bar early: played along with the pre-roll
+        ps->add (off (60), 3840 + 100, pre.keys);
+        ps->add (on (62), 3840 * 2 - 40, pre.keys);      // just early: meant for the first beat
+        ps->add (off (62), 3840 * 2 + 400, pre.keys);
+        ps->finish (3840 * 3);
+        Pattern got;
+        for (auto& pp : pre.doc->getSong().getPatterns()) if (pp.getName().contains (" rec ")) got = pp;
+        check (got.isValid() && got.getLengthTicks() == 3840 && rowNotes (got, pre.keys).size() == 1 && rowNotes (got, pre.keys)[0].data.tick == 0,
+               "pre-roll from the playhead: notes played along with it are dropped, a late pickup lands on the first beat");
+    }
+
     KitSong r;
     auto rs = MidiRecordSession::forSong (*r.doc, r.kit.getId(), 0, std::make_pair<juce::int64, juce::int64> (3840 * 4, 3840 * 6), {});
     rs->add (on (60), 3840 * 3, r.keys);

@@ -313,6 +313,20 @@ juce::String MidiRecordSession::finish (juce::int64 stopTick)
         }
         played = kept;
     }
+    else
+    {
+        // Pre-roll before the playhead: a pickup in its last beat lands on the first beat recorded;
+        // earlier notes were played along with the pre-roll and are dropped, as in a count-in.
+        std::vector<NoteAssembler::Played> kept;
+        for (auto p : played)
+        {
+            if (p.start < fromTick - ticksPerQuarter) continue;
+            p.start = juce::jmax (p.start, fromTick);
+            p.end = juce::jmax (p.end, p.start + 1);
+            kept.push_back (p);
+        }
+        played = kept;
+    }
     if (played.empty()) return "Nothing was played.";
 
     auto song = doc.getSong();

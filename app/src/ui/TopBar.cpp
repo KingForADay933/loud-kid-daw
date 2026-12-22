@@ -32,7 +32,7 @@ TopBar::TopBar (TimelineState& s) : state (s)
     help (stayButton, "Stay where stopped: Space stops without going back to where playback started. N");
     help (snapButton, "Snap to the grid. The grid follows zoom, from bars down to 1/16. Hold Alt to drag without snap.");
     help (boothButton, "Add vocal booth: a vocal track with VStrip, the mic input, monitoring and buffer size in one step (Spec 8). Ctrl+Shift+B");
-    help (rollButton, "Pre-roll | post-roll in bars for selection and punch recording. Click to choose; Ctrl+K turns both off and on.");
+    help (rollButton, "Pre-roll | post-roll in bars. Pre-roll plays before every recording; post-roll plays after a selection or punch range ends. Ctrl+K turns both off and on.");
     help (punchButton, "Punch markers: Ctrl+Space records between the pink flags in the ruler (Shift-drag there to set them). Ctrl+Shift+P");
     help (loopRecButton, "Loop record: with the loop on, each cycle becomes a take; the last full one wins the comp. Alt+L");
     help (clickButton, "Metronome: plays in playback and recording when on, never recorded. Numpad 7");
@@ -121,9 +121,17 @@ void TopBar::refresh()
     stayButton.setFilledWhenOn (false);
     snapButton.setButtonText ("Snap " + gridName (state.gridTicks(), state.map().ticksPerBar()));
     auto barsText = [] (double b) { return juce::String (b, juce::approximatelyEqual (b, std::floor (b)) ? 0 : 1); };
-    rollButton.setButtonText ("Roll " + barsText (state.roll.prerollBars) + "|" + barsText (state.roll.postrollBars));
-    rollButton.setToggleState (state.roll.enabled, juce::dontSendNotification);
-    rollButton.setFilledWhenOn (false);
+    {
+        // While a roll plays the chip says so, filled; otherwise it shows the lengths.
+        using Phase = Transport::RollPhase;
+        const auto phase = state.rollPhase();
+        rollButton.setButtonText (phase == Phase::countIn ? juce::String ("Count-in")
+                                  : phase == Phase::preRoll ? juce::String ("Pre-roll")
+                                  : phase == Phase::postRoll ? juce::String ("Post-roll")
+                                  : "Roll " + barsText (state.roll.prerollBars) + "|" + barsText (state.roll.postrollBars));
+        rollButton.setToggleState (state.roll.enabled || phase != Phase::none, juce::dontSendNotification);
+        rollButton.setFilledWhenOn (phase != Phase::none);
+    }
     auto punch = state.getDocument().getTree().getChildWithName (NodeType::Punch);
     punchButton.setToggleState (punch.isValid() && (bool) punch[P::enabled], juce::dontSendNotification);
     loopRecButton.setToggleState (state.loopRecord, juce::dontSendNotification);

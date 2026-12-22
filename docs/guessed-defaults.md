@@ -159,6 +159,11 @@ To change one, say the PR and number (for example "22.3: change").
 
 - VStrip preset "Off" keeps VStrip in place, bypassed, rather than removing it. (#23.1)
 - Pre/post-roll lengths and loop record are window settings, not saved in the song; punch markers are saved. (#23.2)
+- With nothing selected, pre-roll plays before the playhead and the take starts at the playhead; there is no post-roll, because nothing says where the take ends. *(open)* (#57.1)
+- Pre-roll that does not fit before bar 1 becomes a count-in of clicks, even with the metronome off. *(open)* (#57.2)
+- A selection or punch pass ignores a loop that ends inside it, for that pass only. *(open)* (#57.3)
+- With Loop rec on and a selection that is exactly the loop, the loop is recorded in cycles. *(open)* (#57.4)
+- MIDI from the playhead: notes played along with the pre-roll are dropped; a pickup in its last beat lands on the first beat. *(open)* (#57.5)
 - The Show filter always shows a take the comp is playing, even if rated below the filter. (#23.3)
 - A click on a take lane over silence fills that gap up to the take's own edges. (#23.4)
 - Up / Down only offer takes that cover the whole segment. (#23.5)

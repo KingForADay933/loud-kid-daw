@@ -195,6 +195,22 @@ void Ruler::paint (juce::Graphics& g)
         g.fillPath (out);
     }
 
+    // Pre- and post-roll around the recording (Spec 4): dashed lines out to where playback starts
+    // and stops, with an end tick on each.
+    if (const auto roll = state.shownRoll())
+    {
+        const float y = (float) h - 4.5f, dashes[] { 4.0f, 3.0f };
+        auto stretch = [&] (juce::int64 from, juce::int64 to, juce::int64 edge)
+        {
+            const float a = (float) view.tickToX ((double) from), b = (float) view.tickToX ((double) to), e = (float) view.tickToX ((double) edge);
+            g.drawDashedLine ({ juce::jmax (a, -10.0f), y, juce::jmin (b, (float) getWidth() + 10.0f), y }, dashes, 2, 2.0f);
+            g.fillRect (e - 1.0f, (float) h / 2, 2.0f, (float) h / 2 - 2.0f);
+        };
+        g.setColour (Pal::pink());
+        if (roll->start < roll->in) stretch (roll->start, roll->in, roll->start);
+        if (roll->hasPostroll())    stretch (roll->out, roll->stop, roll->stop);
+    }
+
     // Markers (bottom half)
     for (auto mk : state.getDocument().getTree().getChildWithName (P::markers))
     {

@@ -806,6 +806,7 @@ struct RecordRig : Rig
         engine.rebuildNow();
         engine.setDeviceLatencies (100, 50);
         engine.setLoopbackCorrection (-3);
+        engine.setPrerollBars (0.0);                 // tests that are about the roll set their own
         engine.onPassFinished = [this] (const PassResult& p, const CommitResult& c) { lastPass = p; lastCommit = c; ++passes; };
         liveInput = true;
     }
@@ -931,6 +932,65 @@ void testSelectionRecord()
         expect (takes[0].getStart() == s && takes[0].getLength() == e - s, "take covers exactly the selection");
         expect (takes[0].getOffset() == (s - 1000) + 147, "offset = frames since the pre-roll started + shift");
     }
+}
+
+void testRollFromPlayhead()
+{
+    section ("Pre-roll from the playhead: the song starts early, the take starts at the playhead");
+    RecordRig rig ("roll-playhead");
+    const auto bar = rig.doc->getSong().getTempoMap().ticksToSamples (3840);
+    const auto at = 3 * bar;
+    rig.engine.setPrerollBars (2.0);
+    rig.engine.setPostrollBars (1.0);
+    rig.engine.locate (at);
+    rig.run (2);
+    expect (rig.engine.record().wasOk(), "record with nothing selected");
+    rig.run (1);
+    expect (rig.engine.getPosition() == at - 2 * bar + block, "playback starts 2 bars before the playhead");
+    expect (rig.engine.isRecording() && ! rig.engine.isPunchedIn(), "the file is written, the take has not started");
+    rig.run ((int) (2 * bar / block) + 2);
+    expect (rig.engine.isPunchedIn(), "punched in once the playhead's place is reached");
+    rig.run (200);
+    expect (rig.engine.isPlaying(), "no end was given, so it records until stop");
+    rig.engine.stop();
+    rig.run (3);
+    auto takes = rig.takes();
+    expect (takes.size() == 1 && takes[0].getStart() == at, "one take, from exactly the playhead's place");
+    if (takes.size() == 1) expect (takes[0].getOffset() == 2 * bar + 147, "the pre-roll is kept as a handle");
+
+    section ("Pre-roll with no room before bar 1: the missing bars are counted in");
+    RecordRig r2 ("roll-bar1");
+    r2.engine.setPrerollBars (2.0);
+    r2.left.clear();
+    expect (r2.engine.record().wasOk(), "record at the very start");
+    r2.run ((int) (bar / block));
+    expect (r2.engine.getPosition() == 0 && r2.engine.isPlaying() && ! r2.engine.isPunchedIn(), "the position holds at bar 1 while the clicks play");
+    float loudest = 0.0f;
+    for (auto v : r2.left) loudest = juce::jmax (loudest, std::abs (v));
+    expect (loudest > 0.05f, "the clicks are heard with the metronome off");
+    r2.run ((int) (bar / block) + 100);
+    expect (r2.engine.isPunchedIn() && r2.engine.getPosition() > 0, "then it records from bar 1");
+    r2.engine.stop();
+    r2.run (3);
+    takes = r2.takes();
+    expect (takes.size() == 1 && takes[0].getStart() == 0 && takes[0].getOffset() == 147, "the take starts at bar 1, in time");
+
+    section ("Selection over the loop range: the loop does not swallow the punch-out or the post-roll");
+    RecordRig r3 ("roll-loop");
+    r3.ed->setLoop (3840, 2 * 3840, true);
+    r3.rebuild();
+    r3.engine.setPrerollBars (1.0);
+    r3.engine.setPostrollBars (1.0);
+    expect (r3.engine.record (Engine::RecordRange { bar, 2 * bar }).wasOk(), "record the looped bar");
+    r3.run (1);
+    r3.runUntilStopped ((int) (4 * bar / block));
+    r3.run (3);
+    expect (! r3.engine.isPlaying() && r3.engine.getPosition() == 3 * bar, "stops one bar after the selection");
+    takes = r3.takes();
+    expect (takes.size() == 1 && takes[0].getStart() == bar && takes[0].getLength() == bar, "one take over the selection");
+    juce::Thread::sleep (30);
+    r3.run (3);
+    expect (r3.engine.currentSnapshot()->loopEnabled, "the loop is back after the pass");
 }
 
 void testLoopRecord()
@@ -1629,6 +1689,7 @@ int main (int argc, char** argv)
     testRecordFromHere();
     testQuickPunch();
     testSelectionRecord();
+    testRollFromPlayhead();
     testLoopRecord();
     testDiscard();
     testMonitoring();
