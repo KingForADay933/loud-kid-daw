@@ -290,7 +290,7 @@ void LaneCanvas::paint (juce::Graphics& g)
         for (auto& [id, pv] : previews)
         {
             if (pv.row < 0 || pv.row >= (int) slots.size()) continue;
-            Clip c (state.getEdits().findClip (id));
+            Clip c (pv.clip);
             if (! c.isValid()) continue;
             const auto& slot = slots[(size_t) pv.row];
             Take take (slot.take ? song.findById (slot.laneId) : juce::ValueTree());
@@ -671,6 +671,7 @@ void LaneCanvas::beginMoveDrag (const Hit& h, bool copy)
         const auto span = spanOf (c, map);
         pv.start = span.start;
         pv.end = span.end;
+        pv.clip = c.state;
         pv.row = slotOfLane (slotsOf (rs), c.state.getParent().getParent()[P::id].toString()); // a slot index while moving
         previews[cid] = pv;
     }
@@ -937,12 +938,12 @@ void LaneCanvas::updateMoveDrag (const juce::MouseEvent& e)
     const auto map = state.map();
     // Nothing may start before 0; nothing may land on a group row or off the list.
     juce::int64 minStart = std::numeric_limits<juce::int64>::max();
-    for (auto& id : selectionAtDown)
-        if (Clip c (state.getEdits().findClip (id)); c.isValid()) minStart = juce::jmin (minStart, spanOf (c, map).start);
+    for (auto& [id, pv] : previews)
+        if (Clip c (pv.clip); c.isValid()) minStart = juce::jmin (minStart, spanOf (c, map).start);
     if (minStart + dragDelta < 0) dragDelta = -minStart;
     for (auto& [id, pv] : previews)
     {
-        Clip c (state.getEdits().findClip (id));
+        Clip c (pv.clip);
         const auto span = spanOf (c, map);
         pv.start = span.start + dragDelta;
         pv.end = span.end + dragDelta;
@@ -1021,10 +1022,9 @@ void LaneCanvas::updateBoxSelection()
     state.selectedClips = selectionAtDown;
     auto rs = rows();
     const auto map = state.map();
-    auto song = state.getDocument().getSong();
     for (auto& slot : slotsOf (rs))
     {
-        for (auto& c : Lane (song.findById (slot.laneId)).getClips())
+        for (auto& c : rs[(size_t) slot.row].lane (slot.laneId).getClips())
         {
             const auto span = spanOf (c, map);
             if (slotRect (rs, slot, span.start, span.end).intersects (dragRect))

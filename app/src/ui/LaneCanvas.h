@@ -45,6 +45,8 @@ public:
 
     /** Shift+right-click (or right-click in tools where it does not delete): the clip menu. */
     void showClipMenu (const juce::String& clipId);
+    /** A mouse drag is under way: clips, comp edges, gain or automation. */
+    bool isDragging() const { return drag != Drag::none || autoDrag != AutoDrag::none; }
 
 private:
     enum class Drag { none, move, copy, trimStart, trimEnd, fadeIn, fadeOut, fadeCurveIn, fadeCurveOut,
@@ -76,7 +78,8 @@ private:
     };
 
     /** How a clip looks while it is being dragged. */
-    struct Preview { juce::int64 start = 0, end = 0; int row = -1; double fadeIn = -1, fadeOut = -1, curveIn = 2, curveOut = 2; };
+    struct Preview { juce::int64 start = 0, end = 0; int row = -1; double fadeIn = -1, fadeOut = -1, curveIn = 2, curveOut = 2;
+                     juce::ValueTree clip; /* set while moving or copying */ };
 
     std::vector<TimelineRow> rows() const { return state.layoutRows(); }
     std::vector<Slot> slotsOf (const std::vector<TimelineRow>&) const;

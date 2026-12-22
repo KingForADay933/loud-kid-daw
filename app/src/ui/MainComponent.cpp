@@ -29,7 +29,18 @@ MainComponent::MainComponent (std::unique_ptr<Transport> t)
       topBar (state), browser (state), timeline (state, waveforms),
       mixer (state, dynamic_cast<MixerAudio*> (transport.get()))
 {
-    refresher.fn = [this] { refreshAll(); };
+    refresher.fn = [this]
+    {
+        // Mid-drag on the lanes only the timeline has to keep up with the mouse. The other panels
+        // catch up when the button is let go (timerCallback makes sure of it).
+        if (timeline.getCanvas().isDragging())
+        {
+            refreshAfterDrag = true;
+            refreshView();
+            timeline.getHeaders().repaint();
+        }
+        else refreshAll();
+    };
     viewRefresher.fn = [this] { refreshView(); };
     juce::LookAndFeel::setDefaultLookAndFeel (&look.laf);
     setLookAndFeel (&look.laf);
@@ -391,6 +402,7 @@ void MainComponent::pushCurrentPatterns()
 
 void MainComponent::refreshAll()
 {
+    refreshAfterDrag = false;
     pushCurrentPatterns();
     topBar.setSongTitle (session.getSongName(), session.getDocument().isDirty());
     topBar.refresh();
@@ -1089,6 +1101,7 @@ juce::String MainComponent::helpText() const
 
 void MainComponent::timerCallback()
 {
+    if (refreshAfterDrag && ! timeline.getCanvas().isDragging()) refreshAll();
     pumpRender();
     pumpImport();
     updateMidiTarget();
