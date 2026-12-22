@@ -334,6 +334,21 @@ std::vector<RowNote> rowNotes (const Pattern& p, const juce::String& rowId)
     return out;
 }
 
+std::vector<RowNote> notesAt (const Pattern& p, const juce::String& rowId, juce::int64 tick)
+{
+    std::vector<RowNote> out;
+    if (! p.isValid() || tick < 0 || tick >= p.getLengthTicks()) return out;
+    for (auto& rn : rowNotes (p, rowId))
+    {
+        const auto& d = rn.data;
+        if (d.muted || tick < d.tick || tick >= d.tick + d.length) continue;
+        auto twin = std::find_if (out.begin(), out.end(), [&] (const RowNote& o) { return o.data.note == d.note; });
+        if (twin == out.end()) out.push_back (rn);
+        else if (d.tick >= twin->data.tick) *twin = rn;
+    }
+    return out;
+}
+
 namespace
 {
 std::vector<NoteData> dataOf (const Pattern& p, const std::vector<int>& indices)

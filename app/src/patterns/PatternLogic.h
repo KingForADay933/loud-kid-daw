@@ -123,6 +123,9 @@ juce::int64 floorToGrid (juce::int64 tick, juce::int64 grid);
 struct RowNote { int index; NoteData data; };
 /** The notes of one row, with their indices in the pattern. */
 std::vector<RowNote> rowNotes (const Pattern&, const juce::String& rowId);
+/** The notes of one row sounding at a tick (Alt+click, Spec 13): muted notes and any past the
+    pattern's end are left out, and of two on one pitch only the later-starting one is kept. */
+std::vector<RowNote> notesAt (const Pattern&, const juce::String& rowId, juce::int64 tick);
 
 /** Selection edits. Each is one undo step and returns the notes' new indices. */
 std::vector<int> transpose (SongEditor&, const Pattern&, const std::vector<int>& indices, int steps, bool keepInKey, SongKey);

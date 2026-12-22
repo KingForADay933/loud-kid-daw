@@ -92,6 +92,13 @@ public:
         `note` is the pitch for note rows and ignored for hit rows. */
     virtual void previewNote (const juce::String& /*trackId*/, const juce::String& /*rowId*/, int /*note*/, int /*velocity*/) {}
 
+    /** Alt+click in the piano roll (Spec 13): holds these notes of a row until the next call.
+        Notes not already held start, held notes missing from the list stop; an empty list stops
+        them all. `start` is the note's place in the pattern: it tells a repeated pitch from the
+        same note still held. */
+    struct HeldNote { int note = 60, velocity = 100; juce::int64 start = 0; };
+    virtual void holdNotes (const juce::String& /*trackId*/, const juce::String& /*rowId*/, const std::vector<HeldNote>&) {}
+
     // ---- Sound browser preview (Spec 20) -------------------------------------------------------
     /** Plays a sound file on the preview bus: -6 dB (gainDb), straight to the main outputs after
         the master, so the master's Honor Roll never limits it. A loop asked for while the

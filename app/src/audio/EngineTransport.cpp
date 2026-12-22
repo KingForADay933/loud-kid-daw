@@ -57,6 +57,7 @@ void EngineTransport::setSong (SongDocument* s)
 {
     if (engine.isPlaying()) engine.stop();
     song = s;
+    pinned.clear();
     if (s == nullptr) { engine.detach(); return; }
     kit::fillEmptyKits (*s);
     currentPatterns.clear();
@@ -204,12 +205,12 @@ bool EngineTransport::previewSound (const juce::File& file, bool startOnBar, dou
     return true;
 }
 
-void EngineTransport::previewNote (const juce::String& trackId, const juce::String& rowId, int note, int velocity)
+std::optional<EngineTransport::LiveNote> EngineTransport::liveNoteFor (const juce::String& trackId, const juce::String& rowId, int note) const
 {
-    if (song == nullptr) return;
+    if (song == nullptr) return {};
     auto track = song->getSong().findTrack (trackId);
     auto rowTree = track.state.getChildWithName (P::rows).getChildWithProperty (P::id, rowId);
-    if (! rowTree.isValid()) return;
+    if (! rowTree.isValid()) return {};
     Row row (rowTree);
     int channel = 1;
     if (row.getKind() == RowKind::hit)
@@ -226,9 +227,44 @@ void EngineTransport::previewNote (const juce::String& trackId, const juce::Stri
         if (track.getInstrument().getType() == InsertType::vst3) channel = 1;   // most synths listen on 1
         if (note < 0) note = row.getRoot();
     }
-    note = juce::jlimit (0, 127, note);
-    engine.sendLiveMidi (trackId, juce::MidiMessage::noteOn (channel, note, (juce::uint8) juce::jlimit (1, 127, velocity)));
-    held.push_back ({ trackId, channel, note, juce::Time::getMillisecondCounter() + 350 });
+    return LiveNote { channel, juce::jlimit (0, 127, note) };
+}
+
+void EngineTransport::previewNote (const juce::String& trackId, const juce::String& rowId, int note, int velocity)
+{
+    const auto live = liveNoteFor (trackId, rowId, note);
+    if (! live) return;
+    engine.sendLiveMidi (trackId, juce::MidiMessage::noteOn (live->channel, live->note, (juce::uint8) juce::jlimit (1, 127, velocity)));
+    held.push_back ({ trackId, live->channel, live->note, juce::Time::getMillisecondCounter() + 350 });
+}
+
+void EngineTransport::holdNotes (const juce::String& trackId, const juce::String& rowId, const std::vector<HeldNote>& notes)
+{
+    struct Wanted { Pinned at; int velocity; };
+    std::vector<Wanted> wanted;
+    for (auto& n : notes)
+        if (const auto live = liveNoteFor (trackId, rowId, n.note))
+            wanted.push_back ({ { trackId, live->channel, live->note, n.start }, n.velocity });
+    const auto same = [] (const Pinned& a, const Pinned& b)
+    {
+        return a.track == b.track && a.channel == b.channel && a.note == b.note && a.start == b.start;
+    };
+
+    // Note-offs first, so a repeated pitch is let go before it is struck again.
+    for (auto it = pinned.begin(); it != pinned.end();)
+    {
+        if (std::any_of (wanted.begin(), wanted.end(), [&] (const Wanted& w) { return same (w.at, *it); })) { ++it; continue; }
+        engine.sendLiveMidi (it->track, juce::MidiMessage::noteOff (it->channel, it->note));
+        it = pinned.erase (it);
+    }
+    for (auto& w : wanted)
+    {
+        if (std::any_of (pinned.begin(), pinned.end(), [&] (const Pinned& p) { return same (w.at, p); })) continue;
+        // A brief preview of the same pitch must not cut this note off when its time is up.
+        std::erase_if (held, [&] (const Held& h) { return h.track == w.at.track && h.channel == w.at.channel && h.note == w.at.note; });
+        engine.sendLiveMidi (w.at.track, juce::MidiMessage::noteOn (w.at.channel, w.at.note, (juce::uint8) juce::jlimit (1, 127, w.velocity)));
+        pinned.push_back (w.at);
+    }
 }
 
 void EngineTransport::followSongRate()
