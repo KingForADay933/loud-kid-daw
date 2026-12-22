@@ -923,16 +923,16 @@ private:
                 s.view.showBars (8, bar, 0);
             }
         }
-        else if (scene >= 35 && scene <= 38)
+        else if (scene >= 40 && scene <= 43)
         {
-            // Spec 25: Reverb's window in Simple (35) and Advanced (36), Delay's in both (37, 38).
-            const bool advanced = scene == 36 || scene == 38;
+            // Spec 25: Reverb's window in Simple (40) and Advanced (41), Delay's in both (42, 43).
+            const bool advanced = scene == 41 || scene == 43;
             engine::InsertInfo info;
-            info.type = scene <= 36 ? InsertType::reverb : InsertType::delay;
+            info.type = scene <= 41 ? InsertType::reverb : InsertType::delay;
             shotInsert = makeBuiltinInsert (info);
             auto& effect = dynamic_cast<ModuleEffect&> (dynamic_cast<PluginInsert&> (*shotInsert).getAudioProcessor());
             for (auto p : effect.getPresets())
-                if (p.name == (scene == 35 ? "Vocal Plate" : scene == 36 ? "Long Plate" : "Quarter Throw")) effect.loadPreset (p);
+                if (p.name == (scene == 40 ? "Vocal Plate" : scene == 41 ? "Long Plate" : "Quarter Throw")) effect.loadPreset (p);
             auto editor = std::make_unique<EffectEditor> (effect);
             editor->isBypassed = [] { return false; };
             editor->setAdvanced (advanced);

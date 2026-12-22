@@ -16,7 +16,7 @@ include_guard(GLOBAL)
 
 # The loud-kid-audio commit Campus builds against. Bump this in its own small PR
 # after a LoudKidCore change has merged in loud-kid-audio.
-set(CAMPUS_LKA_COMMIT "c2a328a6438936b974a78c479f638afb6abde1e2") # PR 77: new Reverb and Delay modes, effect presets
+set(CAMPUS_LKA_COMMIT "bfd9d740873eeeceaba5b153a1cefca7496d2a01") # PR 77: new Reverb and Delay modes, effect presets
 set(CAMPUS_LKA_REPOSITORY "https://github.com/KingForADay933/loud-kid-audio.git")
 
 set(CAMPUS_LKA_DIR "" CACHE PATH
