@@ -58,9 +58,9 @@ To change one, say the PR and number (for example "22.3: change").
 - Dragging a group moves its tracks with it, in the playlist and the mixer. *(open)* (#53.1)
 - Dropping a track between a group's tracks puts it in the group and routes it there; dragging it out routes it to what the group fed. *(open)* (#53.2)
 - Dragging a mixer strip only changes the order, never groups or routing. *(open)* (#53.3)
-- Waveform height keys follow Pro Tools (Ctrl+Alt+] taller, Ctrl+Alt+[ shorter) but change one track, not all; Ctrl+Alt+\ puts it back. *(open)* (#60.1)
-- Waveform height goes from 0.25x to 32x, and each key press is 1.4x (two presses double it). *(open)* (#60.2)
-- Waveform height covers a vocal track's comp and all its take lanes, and lasts until the song is closed, like track heights. *(open)* (#60.3)
+- Waveform height keys follow Pro Tools (Ctrl+Alt+] taller, Ctrl+Alt+[ shorter) but change one track, not all; Ctrl+Alt+\ puts it back. *(open)* (#63.1)
+- Waveform height goes from 0.25x to 32x, and each key press is 1.4x (two presses double it). *(open)* (#63.2)
+- Waveform height covers a vocal track's comp and all its take lanes, and lasts until the song is closed, like track heights. *(open)* (#63.3)
 - The mix bus and master never move; in the playlist, buses reorder among themselves at the bottom. *(open)* (#53.4)
 - A split kit's own channels follow the kit while they still sit right after it. *(open)* (#53.5)
 
