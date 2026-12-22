@@ -127,8 +127,8 @@ private:
     bool pendingDiscontinuity = true;
     float peakHold = 0.0f;
 
-    Recorder rec;
     CaptureBuffer capture;
+    Recorder rec;                     // after capture: its writer thread uses it, so it must go first
     PreviewPlayer preview;
 };
 

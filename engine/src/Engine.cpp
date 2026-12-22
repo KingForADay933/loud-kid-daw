@@ -446,6 +446,7 @@ void Engine::stopThreads()
 {
     builder.stop();
     disk.stop();
+    engineCore.recorder().stopWriterThread();
 }
 
 void Engine::prepare (double sampleRate, int maxBlock, int numInputs, int numOutputs)
