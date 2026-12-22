@@ -1306,6 +1306,31 @@ void testThreaded()
     rig.engine.stopThreads();
 }
 
+void testClosing()
+{
+    section ("Closing the engine while its threads run: the take writer stops before the capture buffer goes");
+    {
+        Engine e { testFactory };
+        e.prepare (sr, block, 2, 2);
+        e.startThreads();
+        expect (e.core().recorder().writerRunning(), "startThreads starts the take writer");
+        e.stopThreads();
+        expect (! e.core().recorder().writerRunning(), "stopThreads stops the take writer too");
+    }
+    // The writer wakes every 20 ms and services the capture buffer, so closing at many different
+    // moments is what catches a writer that outlives it (this crashed on Windows now and then).
+    for (int i = 0; i < 200; ++i)
+    {
+        Engine e { testFactory };
+        e.prepare (sr, block, 2, 2);
+        e.startThreads();
+        const auto until = juce::Time::getMillisecondCounterHiRes() + 1.0 + (i % 40) * 0.5;
+        while (juce::Time::getMillisecondCounterHiRes() < until)
+            juce::Thread::yield();
+    }
+    expect (true, "200 engines closed at different moments");
+}
+
 void testSnapshotRouting()
 {
     section ("Snapshot: routing, sends and solo-safe buses (Spec 10)");
@@ -1588,6 +1613,7 @@ void testPreview()
 int main (int argc, char** argv)
 {
     juce::ignoreUnused (argc, argv);
+    std::setvbuf (stdout, nullptr, _IONBF, 0);   // a crash must not swallow the name of the test it was in
     juce::ScopedJuceInitialiser_GUI init;
     testHelpers();
     testTimeAndBeatLockedClips();
@@ -1616,6 +1642,7 @@ int main (int argc, char** argv)
     testCapture();
     testPreview();
     testThreaded();
+    testClosing();
     std::printf ("\n%d checks, %d failed\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }
