@@ -568,6 +568,7 @@ void runImportTests (int& checks, int& failures); // ImportTests.cpp (Spec 2 imp
 void runRenderTests (int& checks, int& failures); // RenderTests.cpp (Spec 21)
 void runInstrumentTests (int& checks, int& failures); // InstrumentTests.cpp (808, rolls)
 void runTrackOrderTests (int& checks, int& failures); // TrackOrderTests.cpp (dragging headers)
+void runTrackSizesTests (int& checks, int& failures); // TrackSizesTests.cpp (presets, take lane sizes)
 void runWaveTests (int& checks, int& failures); // WaveTests.cpp (detailed waveforms)
 
 int main()
@@ -593,6 +594,7 @@ int main()
     runInstrumentTests (checks, failures);
     runWaveTests (checks, failures);
     runTrackOrderTests (checks, failures);
+    runTrackSizesTests (checks, failures);
     std::printf ("\n%d checks, %d failed\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }

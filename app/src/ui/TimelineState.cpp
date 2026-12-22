@@ -22,7 +22,7 @@ void TimelineState::setDocument (SongDocument& d)
     selectedTracks.clear();
     currentSource.clear();
     lastAudioSource.clear();
-    trackHeights.clear();
+    trackSizes.clear();
     foldedGroups.clear();
     foldedTakes.clear();
     takeFilters.clear();
@@ -58,8 +58,7 @@ std::vector<TimelineRow> TimelineState::layoutRows() const
             auto lanes = t.getLanes();
             r.laneId = lanes.empty() ? juce::String() : lanes.front().getId();
         }
-        auto h = trackHeights.find (t.getId());
-        r.mainHeight = r.isGroup ? groupHeight : (h != trackHeights.end() ? h->second : defaultTrackHeight);
+        r.mainHeight = r.isGroup ? groupHeight : trackSizes.trackHeight (t.getId());
         r.height = r.mainHeight;
         r.y = y;
         if (t.getType() == TrackType::vocal)
@@ -68,8 +67,9 @@ std::vector<TimelineRow> TimelineState::layoutRows() const
             if (foldedTakes.count (t.getId()) == 0)
                 for (auto& take : vocal::laneTakes (t, filterFor (t.getId())))
                 {
-                    r.takeLanes.push_back ({ take.getId(), y + r.height, takeLaneHeight });
-                    r.height += takeLaneHeight;
+                    const int h = trackSizes.laneHeight (t.getId(), take.getId());
+                    r.takeLanes.push_back ({ take.getId(), y + r.height, h });
+                    r.height += h;
                 }
         }
         if (! r.isGroup && shownAutomation.count (t.getId()) > 0)
@@ -99,8 +99,7 @@ std::vector<TimelineRow> TimelineState::layoutRows() const
         TimelineRow r;
         r.track = t;
         r.isBusRow = true;
-        auto h = trackHeights.find (t.getId());
-        r.mainHeight = h != trackHeights.end() ? juce::jmax (busRowHeight, h->second) : busRowHeight;
+        r.mainHeight = trackSizes.trackHeight (t.getId(), busRowHeight);
         r.height = r.mainHeight;
         r.y = y;
         if (shownAutomation.count (t.getId()) > 0)
@@ -113,6 +112,45 @@ std::vector<TimelineRow> TimelineState::layoutRows() const
         rows.push_back (r);
     }
     return rows;
+}
+
+void TimelineState::scrollTrackSizes (float wheelDelta, int mouseY)
+{
+    sizeWheel += wheelDelta;
+    if (std::abs (sizeWheel) < 0.05f) return;
+    const double factor = std::pow (1.5, (double) std::exchange (sizeWheel, 0.0f) * 2.0);
+
+    // The spot under the mouse, as a lane of a row and how far down it is.
+    struct Part { int y, height; };
+    auto partsOf = [this]
+    {
+        std::vector<Part> parts;
+        for (auto& r : layoutRows())
+        {
+            parts.push_back ({ r.y, r.mainHeight });
+            for (auto& l : r.takeLanes) parts.push_back ({ l.y, l.height });
+            for (auto& l : r.autoLanes) parts.push_back ({ l.y, l.height });
+        }
+        return parts;
+    };
+    const auto before = partsOf();
+    for (auto& t : edits->timelineTracks())
+    {
+        if (t.getType() == TrackType::group) continue;
+        juce::StringArray takes;
+        for (auto& take : t.getTakes()) takes.add (take.getId());
+        trackSizes.scaleTrack (t.getId(), takes, factor);
+    }
+    const auto after = partsOf();
+    const int contentY = mouseY + verticalScroll;
+    for (size_t i = 0; i < before.size() && i < after.size(); ++i)
+        if (contentY >= before[i].y && contentY < before[i].y + before[i].height)
+        {
+            const double down = (double) (contentY - before[i].y) / before[i].height;
+            verticalScroll = juce::jmax (0, after[i].y + juce::roundToInt (down * after[i].height) - mouseY);
+            break;
+        }
+    changed();   // the panel keeps the scroll inside the song
 }
 
 int TimelineState::contentHeight() const

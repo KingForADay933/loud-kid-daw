@@ -348,7 +348,7 @@ void Ruler::mouseUp (const juce::MouseEvent&)
 
 TrackHeaders::TrackHeaders (TimelineState& s) : state (s)
 {
-    help (*this, "Track: click to select (Ctrl or Shift adds). Double-click the name to rename. Drag it up or down to reorder. Drag the line under a track to resize it; Ctrl+drag resizes every track.");
+    help (*this, "Track: click to select (Ctrl or Shift adds). Double-click the name to rename. Drag it up or down to reorder. Drag the line under a track or take lane to resize it (Ctrl+drag: all of them), right-click for preset sizes, or Alt+scroll to resize everything.");
 }
 
 TrackHeaders::Buttons TrackHeaders::buttonsFor (const TimelineRow& r, int y) const
@@ -394,7 +394,11 @@ TrackHeaders::Buttons TrackHeaders::buttonsFor (const TimelineRow& r, int y) con
         if (r.hasTakes)
         {
             b.takesFold = { getWidth() - 24, y + 7, 16, 16 };
-            b.filter = { getWidth() - 84, y + 24, 76, 15 };
+            if (r.mainHeight >= secondLineHeight)
+            {
+                b.laneSize = { getWidth() - 24, y + 24, 16, 16 };
+                b.filter = { getWidth() - 102, y + 24, 76, 15 };
+            }
             b.tune = { getWidth() - 66, y + 6, 38, 18 };
         }
     }
@@ -403,9 +407,8 @@ TrackHeaders::Buttons TrackHeaders::buttonsFor (const TimelineRow& r, int y) con
 
 TrackHeaders::TakeParts TrackHeaders::takePartsFor (const TakeLaneRow& l, int y) const
 {
-    juce::ignoreUnused (l);
     TakeParts p;
-    const int cy = y + TimelineState::takeLaneHeight / 2;
+    const int cy = y + juce::jmin (l.height, sizes::defaultLane) / 2;   // near the top of a tall lane
     p.swatch = { 14, cy - 6, 12, 12 };
     p.name = { 30, cy - 9, 52, 18 };
     for (int i = 0; i < 5; ++i) p.stars[(size_t) i] = { 84 + i * 13, cy - 7, 13, 14 };
@@ -429,6 +432,91 @@ juce::String inputLabel (const juce::String& in)
     return "In " + in.fromFirstOccurrenceOf ("in", false, false);
 }
 } // namespace
+
+// ---- Track and take lane sizes -----------------------------------------------------------------
+
+namespace
+{
+// Menu item ids: a preset's place in the list is added to these.
+constexpr int laneSizeIds = 100, lockIds = 200, trackSizeIds = 300, unlockId = 299;
+
+const sizes::Preset* presetFor (int choice, int firstId)
+{
+    const int i = choice - firstId;
+    return i >= 0 && i < (int) sizes::presets().size() ? &sizes::presets()[(size_t) i] : nullptr;
+}
+
+juce::PopupMenu sizeMenu (int firstId, int heightNow)
+{
+    juce::PopupMenu m;
+    int id = firstId;
+    for (auto& p : sizes::presets()) m.addItem (id++, p.name, true, p.height == heightNow);
+    return m;
+}
+
+/** A padlock when the lanes are locked to a preset; an up-down arrow when they are not. */
+void paintLaneSizeIcon (juce::Graphics& g, juce::Rectangle<float> area, bool locked)
+{
+    const auto c = area.getCentre();
+    if (locked)
+    {
+        g.setColour (Pal::yellow());
+        g.fillRoundedRectangle (juce::Rectangle<float> (9.0f, 6.5f).withCentre ({ c.x, c.y + 2.0f }), 1.5f);
+        juce::Path shackle;
+        shackle.addCentredArc (c.x, c.y - 1.5f, 2.8f, 3.2f, 0.0f, -juce::MathConstants<float>::halfPi, juce::MathConstants<float>::halfPi, true);
+        g.strokePath (shackle, juce::PathStrokeType (1.4f));
+        return;
+    }
+    g.setColour (Pal::muted());
+    g.fillRect (juce::Rectangle<float> (1.4f, 7.0f).withCentre (c));
+    juce::Path arrows;
+    arrows.addTriangle (c.x - 3.0f, c.y - 2.5f, c.x + 3.0f, c.y - 2.5f, c.x, c.y - 6.0f);
+    arrows.addTriangle (c.x - 3.0f, c.y + 2.5f, c.x + 3.0f, c.y + 2.5f, c.x, c.y + 6.0f);
+    g.fillPath (arrows);
+}
+} // namespace
+
+juce::PopupMenu TrackHeaders::lockMenu (const juce::String& trackId, bool withTitle) const
+{
+    juce::PopupMenu m;
+    if (withTitle) m.addSectionHeader ("Lock all take lanes to");
+    const auto* now = state.trackSizes.lockedTo (trackId);
+    int id = lockIds;
+    for (auto& p : sizes::presets()) m.addItem (id++, p.name, true, now == &p);
+    m.addSeparator();
+    m.addItem (unlockId, "Not locked (drag each lane's bottom edge)", true, now == nullptr);
+    return m;
+}
+
+void TrackHeaders::applyLockChoice (const juce::String& trackId, int choice)
+{
+    const auto* p = presetFor (choice, lockIds);
+    if (p == nullptr && choice != unlockId) return;
+    state.trackSizes.lockLanes (trackId, p != nullptr ? p->key : "");
+    state.transientMessage = p != nullptr ? "Take lanes locked to " + juce::String (p->name) + ", new takes too. Right-click a lane to unlock."
+                                          : juce::String ("Take lanes unlocked: drag a lane's bottom edge to resize it.");
+}
+
+void TrackHeaders::keepingLaneInPlace (const juce::String& takeId, const std::function<void()>& change)
+{
+    auto top = [this, &takeId]
+    {
+        for (auto& r : state.layoutRows())
+            for (auto& l : r.takeLanes)
+                if (l.takeId == takeId) return l.y;
+        return 0;
+    };
+    const int before = top();
+    change();
+    state.verticalScroll = juce::jmax (0, state.verticalScroll + top() - before);
+}
+
+const TakeLaneRow* TrackHeaders::laneEdgeAt (const TimelineRow& r, int mouseY) const
+{
+    for (auto& l : r.takeLanes)
+        if (std::abs (mouseY + state.verticalScroll - (l.y + l.height)) <= 3) return &l;
+    return nullptr;
+}
 
 void TrackHeaders::paintTakeLane (juce::Graphics& g, const TimelineRow& r, const TakeLaneRow& l)
 {
@@ -516,7 +604,7 @@ void TrackHeaders::renameTake (const juce::String& trackId, const juce::String& 
     nameEditor = std::make_unique<juce::TextEditor>();
     nameEditor->setFont (lkc::Fonts::body (12.0f, true));
     nameEditor->setText (vocal::takeName (track, take), false);
-    nameEditor->setBounds (28, y + 8, 110, 22);
+    nameEditor->setBounds (28, y + 6, 110, 22);
     addAndMakeVisible (*nameEditor);
     namebox::focusAndSelectAll (*nameEditor);
     auto finish = [this, takeId] (bool commit)
@@ -540,6 +628,11 @@ void TrackHeaders::showTakeMenu (const juce::String& trackId, const juce::String
     m.addSubMenu (take.getPass().isValid() ? "Colour (whole pass; hold Alt for this lane only)" : "Colour", colours);
     m.addItem (2, "Rate...", false);
     m.addSeparator();
+    auto& sizesNow = state.trackSizes;
+    const bool locked = sizesNow.lockedTo (trackId) != nullptr;
+    m.addSubMenu (locked ? "Lane size (locked)" : "Lane size", sizeMenu (laneSizeIds, sizesNow.laneHeight (trackId, takeId)), ! locked);
+    m.addSubMenu ("Lock all take lanes to", lockMenu (trackId));
+    m.addSeparator();
     m.addItem (3, "Delete take (its comp ranges go silent)");
     m.addItem (4, "Reveal the file");
     m.showMenuAsync (juce::PopupMenu::Options(), [this, trackId, takeId, y] (int choice)
@@ -548,6 +641,11 @@ void TrackHeaders::showTakeMenu (const juce::String& trackId, const juce::String
         auto take = Take (state.getDocument().getSong().findById (takeId));
         if (! take.isValid()) return;
         if (choice == 1) renameTake (trackId, takeId, y);
+        keepingLaneInPlace (takeId, [&]
+        {
+            if (auto* p = presetFor (choice, laneSizeIds)) state.trackSizes.setLaneHeight (trackId, takeId, p->height);
+            applyLockChoice (trackId, choice);
+        });
         if (choice >= 10 && choice < 10 + Colours::accents.size())
         {
             // Spec 19: the colour follows the pass across tracks; Alt while picking = this lane only.
@@ -621,7 +719,7 @@ void TrackHeaders::paint (juce::Graphics& g)
         else
             g.drawText (r.track.getName(), x + 16, y + 5, (b.automation.isEmpty() ? getWidth() - 8 : b.automation.getX() - 4) - x - 16, 20,
                         juce::Justification::centredLeft, true);
-        if (! r.noClips() && r.mainHeight >= 50)
+        if (! r.noClips() && r.mainHeight >= secondLineHeight)
         {
             g.setColour (Pal::muted());
             g.setFont (lkc::Fonts::body (11.0f));
@@ -658,11 +756,12 @@ void TrackHeaders::paint (juce::Graphics& g)
             else arrow.addTriangle (fa.getX(), fa.getY(), fa.getRight(), fa.getY(), fa.getCentreX(), fa.getBottom());
             g.setColour (Pal::muted());
             g.fillPath (arrow);
-            if (r.mainHeight >= 50)
+            if (! b.filter.isEmpty())
             {
                 g.setColour (Pal::muted());
                 g.setFont (lkc::Fonts::body (10.0f, true));
                 g.drawText ("Show: " + vocal::filterLabel (state.filterFor (r.track.getId())), b.filter, juce::Justification::centredRight, true);
+                paintLaneSizeIcon (g, b.laneSize.toFloat(), state.trackSizes.lockedTo (r.track.getId()) != nullptr);
             }
         }
         if (! b.tune.isEmpty())
@@ -756,6 +855,11 @@ juce::String TrackHeaders::getTooltip()
     for (auto& r : state.layoutRows())
     {
         const int y = r.y - state.verticalScroll;
+        if (laneEdgeAt (r, pos.y) != nullptr)
+        {
+            if (auto* p = state.trackSizes.lockedTo (r.track.getId())) return "Take lanes are locked to " + juce::String (p->name) + ": right-click the lane to change that";
+            return "Drag to resize this take lane (Ctrl+drag resizes all of this track's lanes)";
+        }
         if (pos.y < y || pos.y >= y + r.height) continue;
         if (! r.isGroup && std::abs (pos.y - (y + r.mainHeight)) <= 3) return "Drag to resize this track (Ctrl+drag resizes them all)";
         if (! r.isGroup && state.rendering.count (r.track.getId()) > 0 && renderBarFor (r, y).contains (pos))
@@ -785,6 +889,11 @@ juce::String TrackHeaders::getTooltip()
         if (b.solo.contains (pos)) return "Solo: hear only this track and others soloed";
         if (b.fold.contains (pos)) return "Fold or unfold this group";
         if (b.takesFold.contains (pos)) return "Show or hide this track's take lanes";
+        if (b.laneSize.contains (pos))
+        {
+            if (auto* p = state.trackSizes.lockedTo (r.track.getId())) return "Take lanes are locked to " + juce::String (p->name) + ": click to change or unlock";
+            return "Lock all of this track's take lanes to one size";
+        }
         if (b.tune.contains (pos)) return tips::withKeys ("Tune the comp in the pitch editor", Command::showPitch);
         if (b.filter.contains (pos)) return "Which take lanes to show (the comp is unchanged): click to cycle";
         if (b.monitor.contains (pos)) return "Input monitoring: Auto, On or Off (Off when your interface's direct monitor is on)";
@@ -803,6 +912,11 @@ void TrackHeaders::mouseMove (const juce::MouseEvent& e)
     {
         const int bottom = r.y - state.verticalScroll + r.mainHeight;
         if (! r.isGroup && std::abs (e.y - bottom) <= 3)
+        {
+            setMouseCursor (juce::MouseCursor::UpDownResizeCursor);
+            return;
+        }
+        if (laneEdgeAt (r, e.y) != nullptr && state.trackSizes.lockedTo (r.track.getId()) == nullptr)
         {
             setMouseCursor (juce::MouseCursor::UpDownResizeCursor);
             return;
@@ -826,6 +940,21 @@ void TrackHeaders::mouseDown (const juce::MouseEvent& e)
             resizing = r.track.getId();
             resizeStartHeight = r.mainHeight;
             resizeStartY = e.y;
+            resizeAll = e.mods.isCtrlDown();
+            return;
+        }
+        if (auto* lane = laneEdgeAt (r, e.y); lane != nullptr && ! e.mods.isPopupMenu())
+        {
+            if (auto* p = state.trackSizes.lockedTo (r.track.getId()))
+            {
+                state.transientMessage = "This track's take lanes are locked to " + juce::String (p->name) + ". Right-click a lane to unlock them or pick another size.";
+                state.changed();
+                return;
+            }
+            resizing = r.track.getId();
+            resizingTake = lane->takeId;
+            resizeStartHeight = lane->height;
+            resizeStartY = e.y + state.verticalScroll;
             resizeAll = e.mods.isCtrlDown();
             return;
         }
@@ -856,6 +985,16 @@ void TrackHeaders::mouseDown (const juce::MouseEvent& e)
         {
             if (state.foldedTakes.count (id)) state.foldedTakes.erase (id); else state.foldedTakes.insert (id);
             state.changed();
+            return;
+        }
+        if (b.laneSize.contains (e.getPosition()))
+        {
+            auto m = lockMenu (id, true);
+            m.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea (localAreaToGlobal (b.laneSize)), [this, id] (int c)
+            {
+                applyLockChoice (id, c);
+                state.changed();
+            });
             return;
         }
         if (b.tune.contains (e.getPosition()))
@@ -912,6 +1051,12 @@ void TrackHeaders::mouseDown (const juce::MouseEvent& e)
             m.addItem (2, "Duplicate track");
             m.addItem (3, "Delete track");
             if (r.isGroup) m.addItem (4, "Ungroup");
+            else
+            {
+                m.addSeparator();
+                m.addSubMenu ("Track size", sizeMenu (trackSizeIds, r.mainHeight));
+                if (r.hasTakes) m.addSubMenu ("Lock all take lanes to", lockMenu (id));
+            }
             if (r.track.getType() == TrackType::instrument)
             {
                 m.addSeparator();
@@ -949,11 +1094,18 @@ void TrackHeaders::mouseDown (const juce::MouseEvent& e)
                     else
                     {
                         state.selectedTracks = { source };
-                        state.trackHeights.erase (source);
+                        state.trackSizes.resetTrack (source);
                     }
                 }
                 if (choice == 7 && state.onOpenInstrument) state.onOpenInstrument (id);
                 if (choice == 8 && state.onChangeInstrument) state.onChangeInstrument (id);
+                if (auto* p = presetFor (choice, trackSizeIds))
+                {
+                    // One of several selected tracks: they all take the size.
+                    const auto ids = state.selectedTracks.contains (id) ? state.selectedTracks : juce::StringArray (id);
+                    for (auto& each : ids) state.trackSizes.setTrackHeight (each, p->height);
+                }
+                applyLockChoice (id, choice);
                 if (choice == 1) renameTrack (row, y);
                 if (choice == 2) ed.duplicateTrack (id);
                 if (choice == 3) { ed.deleteTrack (id); state.selectedTracks.removeString (id); }
@@ -996,14 +1148,29 @@ void TrackHeaders::mouseDown (const juce::MouseEvent& e)
 void TrackHeaders::mouseDrag (const juce::MouseEvent& e)
 {
     if (resizing.isEmpty()) { dragHeaders (e); return; }
-    const int h = juce::jlimit (TimelineState::minTrackHeight, TimelineState::maxTrackHeight, resizeStartHeight + e.y - resizeStartY);
+    if (resizingTake.isNotEmpty())
+    {
+        // Content coordinates: the wheel may scroll the lanes during the drag.
+        const int laneHeight = resizeStartHeight + e.y + state.verticalScroll - resizeStartY;
+        if (resizeAll)
+        {
+            juce::StringArray takes;
+            for (auto& t : state.getDocument().getSong().findTrack (resizing).getTakes()) takes.add (t.getId());
+            state.trackSizes.setAllLanes (resizing, takes, laneHeight);
+        }
+        else
+            state.trackSizes.setLaneHeight (resizing, resizingTake, laneHeight);
+        state.changed();
+        return;
+    }
+    const int h = resizeStartHeight + e.y - resizeStartY;
     if (resizeAll)
         for (auto& r : state.layoutRows())
         {
-            if (! r.isGroup) state.trackHeights[r.track.getId()] = h;
+            if (! r.isGroup) state.trackSizes.setTrackHeight (r.track.getId(), h);
         }
     else
-        state.trackHeights[resizing] = h;
+        state.trackSizes.setTrackHeight (resizing, h);
     state.changed();
 }
 
@@ -1040,6 +1207,7 @@ void TrackHeaders::dragHeaders (const juce::MouseEvent& e)
 void TrackHeaders::mouseUp (const juce::MouseEvent& e)
 {
     resizing.clear();
+    resizingTake.clear();
     const auto ids = moving;
     const auto alone = collapseTo;
     const bool dragged = moveStarted;
@@ -1102,8 +1270,9 @@ void TrackHeaders::renameTrack (const TimelineRow& r, int y)
     namebox::wireCommitCancel (*nameEditor, finish);
 }
 
-void TrackHeaders::mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& w)
+void TrackHeaders::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
 {
+    if (e.mods.isAltDown() && ! e.mods.isCtrlDown()) { state.scrollTrackSizes (w.deltaY, e.y); return; }
     state.verticalScroll = juce::jlimit (0, juce::jmax (0, state.contentHeight() - getHeight() + 40),
                                          state.verticalScroll - (int) (w.deltaY * 300.0f));
     state.changed();

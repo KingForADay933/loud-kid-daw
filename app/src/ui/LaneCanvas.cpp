@@ -1267,6 +1267,11 @@ void LaneCanvas::mouseDoubleClick (const juce::MouseEvent& e)
 
 void LaneCanvas::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
 {
+    if (e.mods.isAltDown() && ! e.mods.isCtrlDown())
+    {
+        state.scrollTrackSizes (w.deltaY, (int) e.position.y);
+        return;
+    }
     if (e.mods.isCtrlDown())
     {
         state.view.zoomAround (std::pow (1.6, (double) w.deltaY * 4.0), e.position.x);
