@@ -89,7 +89,7 @@ CompiledGraph::CompiledGraph (GraphInput in, int maxBlock, int numOutputs, uint3
     }
     physLatency = 0;
     for (int i = 0; i < count; ++i)
-        if (input.tracks[(size_t) i].info.output.track < 0)
+        if (const auto& o = input.tracks[(size_t) i].info.output; o.track < 0 && o.firstChannel >= 0)
             physLatency = juce::jmax (physLatency, outLat[(size_t) i]);
 
     // ---- Buffers ------------------------------------------------------------------------------
@@ -221,9 +221,13 @@ CompiledGraph::CompiledGraph (GraphInput in, int maxBlock, int numOutputs, uint3
             main.target = rt.info.output.track;
             main.delaySamples = inLat[(size_t) main.target] - outLat[(size_t) i];
         }
+        else if (rt.info.output.track < 0 && rt.info.output.firstChannel < 0)
+        {
+            main.physFirst = -1;   // no output: heard only through its sends
+        }
         else
         {
-            main.physFirst = rt.info.output.track >= 0 ? 0 : juce::jmax (0, rt.info.output.firstChannel);
+            main.physFirst = rt.info.output.track >= 0 ? 0 : rt.info.output.firstChannel;
             main.physCount = rt.info.output.numChannels;
             main.delaySamples = physLatency - outLat[(size_t) i];
         }
@@ -797,6 +801,7 @@ void CompiledGraph::process (const BlockInfo& b, float* const* outputs, int numO
             else
             {
                 const int first = e.physFirst;
+                if (first < 0) return;   // no output
                 if (e.physCount == 1)
                 {
                     if (first < outs)

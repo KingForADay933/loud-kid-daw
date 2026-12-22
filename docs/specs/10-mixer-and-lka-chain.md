@@ -61,13 +61,18 @@ Routing is shown, not hidden in menus: selecting a strip draws its cables (owner
 | Dashed cable | A sidechain feed |
 | Small arrow on another strip | The selected strip may send there. Strips that would make a loop show no arrow |
 
-- **Click an arrow** to add a send to that strip at 0 dB. **Ctrl-click** it to make that strip the output instead. **Right-click** it for "Sidechain to this".
+- **Click an arrow** to add a send to that strip at 0 dB. **Ctrl-click** it to make that strip the output instead. **Right-click** it for a menu: route to this channel only, also send to it, or sidechain to it.
+- **Route to this channel only** makes that strip the output and removes normal sends to other buses. FX and cue sends and sidechains stay.
+- **Click a cable's end** (the ring on the other strip) for the same menu with what can be removed: the output, the send, the sidechain. A strip whose output is removed has no output and is heard only through its sends. The mix bus, cue bus and master always keep theirs.
+- **Click the orange x** on the strip at the other end of a sidechain to remove it. It shows from both ends: with the source selected it is on the ducked strip, with the ducked strip selected it is on the source. Right-clicking a strip's name lists the same removals.
 - **Hovering a send knob** lights its cable, in the mixer or in a track header.
 - With the mixer closed, the selected track's cables show as thin lines beside the track headers.
 
 ### Sidechain
 
 A sidechain send carries audio to a plug-in's sidechain input without being heard on that bus. "Sidechain to this" makes a send marked sidechain-only and offers the target strip's inserts that have a sidechain input: built-ins that support one, and VST3 plug-ins with a sidechain bus (Spec 11). The source still plays through its own output. A plug-in's sidechain picker lists every strip, so it can also be set from the plug-in side.
+
+Removing a sidechain also removes the Duck on the target when nothing else feeds it and its settings are untouched. A Duck with changed settings or automation stays.
 
 ## Finished by default
 

@@ -138,6 +138,70 @@ void testStripsAndRoutes()
     expect (SongEditor (*doc).addSend (bass, kit, true).isEmpty(), "sidechain back to the source is a loop");
     expect (SongEditor (*doc).addSend (kit, bass, false).isEmpty(), "a normal send to a track is refused");
 
+    // Remove sidechain: the way back. An untouched Duck goes with it, in one undo step.
+    auto duckOnBass = [&] { return ! sidechainInserts (doc->getSong().findTrack (bass)).empty(); };
+    expect (isSidechained (doc->getSong(), kit, bass) && ! isSidechained (doc->getSong(), bass, kit), "isSidechained follows the direction");
+    expect (removeSidechain (*doc, vox, bass) == SidechainRemoval::none && duckOnBass(), "no such sidechain: nothing changes");
+    expect (removeSidechain (*doc, kit, bass) == SidechainRemoval::duckRemoved, "the untouched Duck is removed too");
+    expect (! isSidechained (doc->getSong(), kit, bass) && ! duckOnBass(), "the send and Duck are gone");
+    expect (hasTrack (sidechainTargets (doc->getSong(), kit), bass), "the strip can be sidechained again");
+    doc->getUndoManager().undo();
+    expect (isSidechained (doc->getSong(), kit, bass) && duckOnBass(), "one undo brings both back");
+
+    // A second source still feeds Duck, so it stays; then settings of its own keep it.
+    expect (sidechainTo (*doc, vox, bass).isNotEmpty() && sidechainInserts (doc->getSong().findTrack (bass)).size() == 1, "a second source shares Duck");
+    expect (removeSidechain (*doc, vox, bass) == SidechainRemoval::removed && duckOnBass(), "Duck stays while the kit feeds it");
+    SongEditor (*doc).setInsertParam (bass, 0, "ratio", 4.0);
+    expect (removeSidechain (*doc, kit, bass) == SidechainRemoval::duckRemoved, "a Duck put back to its defaults counts as untouched");
+    doc->getUndoManager().undo();
+    SongEditor (*doc).setInsertParam (bass, 0, "ratio", 8.0);
+    expect (removeSidechain (*doc, kit, bass) == SidechainRemoval::duckKept && duckOnBass(), "a Duck with changed settings stays");
+    expect (sidechainTo (*doc, kit, bass).isNotEmpty() && sidechainInserts (doc->getSong().findTrack (bass)).size() == 1, "sidechaining again reuses it");
+
+    // Removing a sidechain into a bus leaves a normal send to that bus alone.
+    const auto busSc = sidechainTo (*doc, kit, bus);
+    const auto busSend = addSendAt0dB (*doc, kit, bus);
+    expect (busSc.isNotEmpty() && busSend.isNotEmpty(), "a bus takes both a send and a sidechain");
+    expect (removeSidechain (*doc, kit, bus) == SidechainRemoval::duckRemoved, "the bus's sidechain is removed");
+    bool sendLeft = false;
+    for (auto& s : doc->getSong().findTrack (kit).getStrip().getSends()) sendLeft = sendLeft || s.getId() == busSend;
+    expect (sendLeft, "its normal send stays");
+    SongEditor (*doc).removeSend (kit, busSend);
+
+    // The routing point's menu, and "Route to this channel only" (a vocal off the mix bus, onto a bus).
+    {
+        auto actions = [&] (const juce::String& sel, const juce::String& other)
+        {
+            juce::String s;
+            for (auto& o : routeOptions (doc->getSong(), sel, other))
+                s << (o.from == sel ? "" : "<") << (int) o.action << (o.ticked ? "* " : " ");
+            return s.trimEnd();
+        };
+        auto numSends = [&] (const juce::String& id) { return doc->getSong().findTrack (id).getStrip().getSends().size(); };
+        const auto mixId = doc->getSong().getMixBus().getId();
+        const auto lead = SongEditor (*doc).addTrack (TrackType::vocal, "Lead");
+        const auto voxBus = SongEditor (*doc).addTrack (TrackType::bus, "Vox bus", BusKind::plain);
+        expect (actions (lead, voxBus) == "0 1 4", "a bus not fed yet: only, send, sidechain (" + actions (lead, voxBus) + ")");
+        expect (actions (lead, mixId) == "0* 2 4", "the mix bus it feeds: ticked, remove, sidechain (" + actions (lead, mixId) + ")");
+        expect (actions (mixId, lead) == "<2", "from the mix bus's side: remove the vocal (" + actions (mixId, lead) + ")");
+        expect (actions (lead, bass) == "4", "a track: sidechain only");
+        const auto knobs = numSends (lead);
+        addSendAt0dB (*doc, lead, voxBus);
+        expect (actions (lead, voxBus) == "0 3 4", "a bus it sends to: only, remove the send, sidechain");
+        expect (routeOnlyTo (*doc, lead, voxBus).wasOk(), "route to the vox bus only");
+        expect (doc->getSong().findTrack (lead).getOutput() == voxBus && numSends (lead) == knobs, "it is the output, the extra send is gone, FX knobs stay");
+        expect (actions (lead, voxBus) == "0* 2 4", "and now ticked");
+        doc->getUndoManager().undo();
+        expect (doc->getSong().findTrack (lead).getOutput() == mixId && numSends (lead) == knobs + 1, "one undo puts it all back");
+        expect (routeOnlyTo (*doc, voxBus, lead).failed(), "a track can't be an output");
+        expect (SongEditor (*doc).setOutput (lead, {}).wasOk() && outputLabel (doc->getSong(), doc->getSong().findTrack (lead)) == "None", "no output reads None");
+        expect (hasTrack (arrowTargets (doc->getSong(), lead), mixId), "and the mix bus gets its arrow back");
+        addSendAt0dB (*doc, lead, verb);
+        expect (numSends (lead) == knobs + 1, "sending to an FX bus turns its knob up, no second send");
+        SongEditor (*doc).deleteTrack (lead);
+        SongEditor (*doc).deleteTrack (voxBus);
+    }
+
     // Cables for the kit: output, FX send, sidechain (outgoing); none incoming.
     auto cables = cablesFor (doc->getSong(), kit);
     int outs = 0, sends = 0, sides = 0, incoming = 0;

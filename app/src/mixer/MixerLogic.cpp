@@ -1,6 +1,9 @@
 // LKA Campus mixer logic. AGPLv3.
 #include "MixerLogic.h"
+#include "Ducker.h"
+#include <algorithm>
 #include <cmath>
+#include <limits>
 #include <set>
 
 namespace campus::mixer
@@ -161,7 +164,11 @@ juce::String addSendAt0dB (SongDocument& doc, const juce::String& fromId, const 
 {
     ScopedCommand cmd (doc, "Add send");
     SongEditor ed (doc);
-    const auto id = ed.addSend (fromId, toId, false);
+    // An FX bus's knob is already there, turned down: turn it up instead of adding a second send.
+    juce::String id;
+    for (auto& s : doc.getSong().findTrack (fromId).getStrip().getSends())
+        if (! s.isSidechainOnly() && s.getTarget() == toId) id = s.getId();
+    if (id.isEmpty()) id = ed.addSend (fromId, toId, false);
     if (id.isNotEmpty())
         ed.setSendLevel (fromId, id, 0.0);
     return id;
@@ -182,6 +189,133 @@ juce::String sidechainTo (SongDocument& doc, const juce::String& fromId, const j
                 break;
             }
     return id;
+}
+
+bool isSidechained (const Song& song, const juce::String& fromId, const juce::String& toId)
+{
+    auto from = song.findTrack (fromId);
+    if (! from.isValid()) return false;
+    for (auto& s : from.getStrip().getSends())
+        if (s.isSidechainOnly() && s.getTarget() == toId) return true;
+    return false;
+}
+
+namespace
+{
+/** A Duck nobody has set up: every setting at its default and no automation lane. */
+bool isUntouchedDuck (const Track& t, const Insert& duck)
+{
+    const auto params = duck.getParams();
+    for (auto& p : Ducker::params())
+        if (params.hasProperty (p.id) && std::abs ((double) params[p.id] - p.def) > 1.0e-6)
+            return false;
+    for (auto& lane : t.getAutomation())
+        if (lane.getInsertId() == duck.getId()) return false;
+    return true;
+}
+} // namespace
+
+SidechainRemoval removeSidechain (SongDocument& doc, const juce::String& fromId, const juce::String& toId)
+{
+    if (! isSidechained (doc.getSong(), fromId, toId)) return SidechainRemoval::none;
+    ScopedCommand cmd (doc, "Remove sidechain");
+    SongEditor ed (doc);
+    for (auto& s : doc.getSong().findTrack (fromId).getStrip().getSends())
+        if (s.isSidechainOnly() && s.getTarget() == toId) ed.removeSend (fromId, s.getId());
+
+    auto song = doc.getSong();
+    if (isSidechained (song, fromId, toId)) return SidechainRemoval::none;   // the song can't be edited
+    for (auto& t : song.getTracks())
+        if (isSidechained (song, t.getId(), toId)) return SidechainRemoval::removed;
+
+    auto target = song.findTrack (toId);
+    const auto ducks = sidechainInserts (target);
+    if (ducks.empty()) return SidechainRemoval::removed;
+    // sidechainTo only ever adds one, so two or more are the user's own.
+    if (ducks.size() > 1 || ! isUntouchedDuck (target, ducks.front())) return SidechainRemoval::duckKept;
+    ed.removeInsert (toId, locateInsert (song, ducks.front().getId()).second);
+    return SidechainRemoval::duckRemoved;
+}
+
+namespace
+{
+/** FX and cue buses have a knob on every strip: their sends are turned down, never removed. */
+bool isKnobBus (const Track& t) { return t.getBusKind() == BusKind::fx || t.getBusKind() == BusKind::cue; }
+
+/** The normal send from one strip to another that lets sound through (a knob at -inf doesn't). */
+Send openSend (const Song& song, const juce::String& fromId, const juce::String& toId)
+{
+    auto from = song.findTrack (fromId);
+    if (from.isValid())
+        for (auto& s : from.getStrip().getSends())
+            if (! s.isSidechainOnly() && s.getTarget() == toId && std::isfinite (s.getLevelDb())) return s;
+    return {};
+}
+
+bool canDropOutput (const Track& t)
+{
+    return t.getType() != TrackType::master && t.getBusKind() != BusKind::mix && t.getBusKind() != BusKind::cue;
+}
+} // namespace
+
+juce::Result routeOnlyTo (SongDocument& doc, const juce::String& fromId, const juce::String& toId)
+{
+    ScopedCommand cmd (doc, "Route to this channel only");
+    SongEditor ed (doc);
+    if (auto r = ed.setOutput (fromId, toId); r.failed()) return r;
+    auto song = doc.getSong();
+    for (auto& s : song.findTrack (fromId).getStrip().getSends())
+    {
+        if (s.isSidechainOnly()) continue;
+        if (! isKnobBus (song.findTrack (s.getTarget()))) ed.removeSend (fromId, s.getId());
+        else if (s.getTarget() == toId) ed.setSendLevel (fromId, s.getId(), -std::numeric_limits<double>::infinity());
+    }
+    return juce::Result::ok();
+}
+
+std::vector<RouteOption> routeOptions (const Song& song, const juce::String& selectedId, const juce::String& otherId)
+{
+    std::vector<RouteOption> v;
+    auto sel = song.findTrack (selectedId), other = song.findTrack (otherId);
+    if (! sel.isValid() || ! other.isValid() || selectedId == otherId) return v;
+    auto has = [&] (const std::vector<Track>& ts) { return std::any_of (ts.begin(), ts.end(), [&] (auto& t) { return t.getId() == otherId; }); };
+
+    const bool isOutput = sel.getOutput() == otherId;
+    const bool sends = openSend (song, selectedId, otherId).isValid();
+    if (has (outputTargets (song, selectedId)))
+    {
+        bool alone = isOutput;
+        for (auto& s : sel.getStrip().getSends())
+            if (! s.isSidechainOnly() && (s.getTarget() == otherId ? std::isfinite (s.getLevelDb()) : ! isKnobBus (song.findTrack (s.getTarget()))))
+                alone = false;
+        v.push_back ({ RouteAction::only, selectedId, otherId, alone });
+        if (! isOutput && ! sends && other.getType() != TrackType::master) v.push_back ({ RouteAction::send, selectedId, otherId });
+    }
+    if (isOutput && canDropOutput (sel)) v.push_back ({ RouteAction::removeOutput, selectedId, otherId });
+    if (sends) v.push_back ({ RouteAction::removeSend, selectedId, otherId });
+    if (isSidechained (song, selectedId, otherId)) v.push_back ({ RouteAction::removeSidechain, selectedId, otherId });
+    else if (has (sidechainTargets (song, selectedId))) v.push_back ({ RouteAction::sidechain, selectedId, otherId });
+
+    if (other.getOutput() == selectedId && canDropOutput (other)) v.push_back ({ RouteAction::removeOutput, otherId, selectedId });
+    if (openSend (song, otherId, selectedId).isValid()) v.push_back ({ RouteAction::removeSend, otherId, selectedId });
+    if (isSidechained (song, otherId, selectedId)) v.push_back ({ RouteAction::removeSidechain, otherId, selectedId });
+    return v;
+}
+
+juce::String routeOptionText (const Song& song, const RouteOption& o, const juce::String& selectedId)
+{
+    const auto from = song.findTrack (o.from).getName(), to = song.findTrack (o.to).getName();
+    const bool outgoing = o.from == selectedId;
+    switch (o.action)
+    {
+        case RouteAction::only:            return "Route to this channel only";
+        case RouteAction::send:            return "Also send to this channel (0 dB)";
+        case RouteAction::sidechain:       return "Sidechain to this channel";
+        case RouteAction::removeOutput:    return outgoing ? "Remove routing to " + to : "Remove " + from + "'s routing to " + to;
+        case RouteAction::removeSend:      return outgoing ? "Remove send to " + to : "Remove " + from + "'s send to " + to;
+        case RouteAction::removeSidechain: return outgoing ? "Remove sidechain to " + to : "Remove sidechain from " + from;
+    }
+    return {};
 }
 
 juce::String addFxBus (SongDocument& doc)

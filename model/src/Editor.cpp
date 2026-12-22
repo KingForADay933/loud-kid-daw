@@ -717,11 +717,13 @@ juce::Result SongEditor::setOutput (const juce::String& trackId, const juce::Str
     auto s = song();
     auto t = s.findTrack (trackId);
     auto target = s.findTrack (targetId);
-    if (! t.isValid() || ! target.isValid() || ! target.isBus())
+    if (! t.isValid() || (targetId.isNotEmpty() && (! target.isValid() || ! target.isBus())))
         return juce::Result::fail ("A track can only output to a bus, a group or the master.");
     if (t.getType() == TrackType::master)
         return juce::Result::fail ("The master goes to the main outputs.");
-    if (wouldLoop (trackId, targetId))
+    if (targetId.isEmpty() && (t.getBusKind() == BusKind::mix || t.getBusKind() == BusKind::cue))
+        return juce::Result::fail ("The mix bus and the cue bus always need an output.");
+    if (targetId.isNotEmpty() && wouldLoop (trackId, targetId))
         return juce::Result::fail ("That route would make a loop.");
     ScopedCommand cmd (doc, "Output");
     t.state.setProperty (P::output, targetId, cmd.um());
