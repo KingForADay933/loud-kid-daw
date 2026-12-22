@@ -122,6 +122,7 @@ private:
         void handleAsyncUpdate() override { if (fn) fn(); }
     };
     Refresher refresher, viewRefresher;
+    bool refreshAfterDrag = false;   // a lane drag changed something the other panels have not shown yet
     void songReplaced();
     void refreshAll();
     /** After a scroll or zoom: the timeline, and what shows its zoom or grid. */
