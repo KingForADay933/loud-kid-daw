@@ -75,7 +75,7 @@ juce::var fixturePitch()
 std::unique_ptr<SongDocument> fixtureSong()
 {
     Ids::seedForTests (20261211);
-    auto doc = createNewSong ({ "Late Night", 48000 });
+    auto doc = createNewSong ({ "Late Night", 48000, true, true, false });   // as songs were before Spec 25's FX buses
     SongEditor ed (*doc);
     auto s = doc->getSong();
     ed.setKey ("F#", "minor");
@@ -222,6 +222,10 @@ static void testNewSong()
     expect (kit.getRows().size() == 8, "eight rows");
     expect (kit.getRows()[6].getKind() == RowKind::note && kit.getRows()[6].getName() == "808", "808 is a note row");
     expect (kit.getOutput() == s.getMixBus().getId(), "Kit routed to the mix bus");
+    auto fx = s.getFxBuses();
+    expect (fx.size() == 2 && fx[0].getName() == "Reverb" && fx[0].getStrip().getInsertInSlot (0).getType() == InsertType::reverb
+            && fx[1].getName() == "Delay" && fx[1].getStrip().getInsertInSlot (0).getType() == InsertType::delay, "FX buses A Reverb and B Delay (Spec 25)");
+    expect (kit.getStrip().getSends().size() == 2, "Kit has a send knob for each");
     auto pats = s.getPatterns();
     expect (pats.size() == 1 && pats[0].getName() == "Beat 1" && pats[0].getLengthTicks() == 3840 && pats[0].getStepTicks() == 240,
             "one empty one-bar Beat 1, 16 steps");
@@ -826,7 +830,7 @@ static void testAutomation()
 static void testUndo()
 {
     section ("Commands and undo (Spec 1)");
-    auto doc = createNewSong();
+    auto doc = createNewSong ({ "Signals", 48000, true, true, false });
     SongEditor ed (*doc);
     auto s = doc->getSong();
     const auto kit = trackNamed (s, "Kit").getId();
@@ -1283,7 +1287,7 @@ static void testTimeAndClips()
 static void testMixerAndTracks()
 {
     section ("Tracks, routing, FX buses, groups (Specs 1, 9, 10)");
-    auto doc = createNewSong();
+    auto doc = createNewSong ({ "Routing", 48000, true, true, false });
     SongEditor ed (*doc);
     auto s = doc->getSong();
     const auto kit = trackNamed (s, "Kit").getId();
@@ -1628,7 +1632,7 @@ static void testKitChannels()
 static void testMoveTracks()
 {
     section ("Reordering tracks (playlist headers, mixer strips)");
-    auto doc = createNewSong();
+    auto doc = createNewSong ({ "Order", 48000, true, true, false });
     SongEditor ed (*doc);
     auto s = doc->getSong();
     const auto a = ed.addTrack (TrackType::audio, "A"), b = ed.addTrack (TrackType::audio, "B"),

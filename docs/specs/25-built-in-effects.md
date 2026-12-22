@@ -67,7 +67,7 @@ Utility, Meter, VPitch, VScream, Hall Monitor and Pocket Protector keep their ow
 - **Mode-only controls.** Advanced shows only the controls the current mode uses. Compressor also gets a **Color** control in every mode (output-stage harmonics, 0 to 100 %); its default is 0 in Clean, about 30 in Opto and Tube, and in between for the rest. Defaults are guesses, to be tuned by ear.
 - **Presets per mode.** Each mode ships at least two factory presets, named after what they do ("Rap Lead FET", "Smooth Opto Leveler"). A preset stores its mode.
 - **Clean-room names.** Mode names describe a circuit type or what the mode does (FET, Opto, Tube, Tape, Ladder). They never name a product, model number, brand or artist, in the UI, presets, docs or code. Settings come from LKA's own listening, never from matching a product.
-- **Modules first.** New modes go into the LoudKidCore module (for example Tube in `ProfileCompressor`), so VStrip, racks and the single-module line get them too. Old VStrip sessions must load unchanged: new modes append to the end of each mode list.
+- **Modules first.** New modes go into the LoudKidCore module (for example Tube in `ProfileCompressor`), so VStrip, racks and the single-module line can get them too. (22 Dec 2026: VStrip still shows its first four Reverb and Delay modes, because other DAWs save an automated mode as a fraction of the list and a longer list would shift it.) Old VStrip sessions must load unchanged: new modes append to the end of each mode list.
 
 ## One family
 

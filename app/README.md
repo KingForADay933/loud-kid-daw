@@ -35,10 +35,10 @@ The last line should read `345 checks, 0 failed`.
 | --- | --- |
 | `src/timeline/` | Headless timeline logic: the view (zoom, scroll, quick zoom levels), the snap grid that follows zoom, the tools and smart-tool zones, and every arrangement edit (`TimelineEditor`) with automatic crossfades on overlaps |
 | `src/transport/` | `Transport`, the interface the window plays through, and the silent `StubTransport` |
-| `src/audio/` | `EngineTransport` (engine + device + saved device settings), Talent Show as a built-in instrument, VStrip, Assembly and Honor Roll as built-in inserts (`BuiltinInserts`), Duck (the built-in sidechain compressor), the starter kit |
+| `src/audio/` | `EngineTransport` (engine + device + saved device settings), Talent Show as a built-in instrument, VStrip, Assembly and Honor Roll as built-in inserts (`BuiltinInserts`), Reverb and Delay (`ModuleEffect`: one LoudKidCore module with presets, A/B, Compare and Wet only, Spec 25), Duck (the built-in sidechain compressor), the starter kit |
 | `src/mixer/` | Headless mixer logic (Spec 10): fader scale, strip order, labels, which routes the routing view offers, cables, Add FX bus / Add bus, Sidechain to this |
 | `src/ui/` | The app: top bar, sound browser, tool bar, ruler, track headers, lanes, overview strip, help strip, menus, keymap, files |
-| `tests/` | `CampusTimelineTests` (timeline and mixer) |
+| `tests/` | `CampusTimelineTests` (timeline and mixer), `CampusEffectTests` (Reverb and Delay) and others |
 
 ## Spec 8 coverage (vocal booth, take lanes, comping)
 

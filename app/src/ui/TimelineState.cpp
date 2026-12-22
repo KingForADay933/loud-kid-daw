@@ -264,6 +264,7 @@ juce::String TimelineState::paramName (const ParamRef& r) const
                          : ins.getType() == InsertType::vstrip ? "VStrip" : ins.getType() == InsertType::assembly ? "Assembly"
                          : ins.getType() == InsertType::honorRoll ? "Honor Roll" : ins.getType() == InsertType::vpitch ? "VPitch"
                          : ins.getType() == InsertType::talentShow ? "Talent Show" : ins.getType() == InsertType::duck ? "Duck"
+                         : ins.getType() == InsertType::reverb ? "Reverb" : ins.getType() == InsertType::delay ? "Delay"
                          : ins.getType() == InsertType::bass808 ? "808" : ins.getType();
     if (r.param == autom::ParamId::bypass) return insName + ": Bypass";
     juce::String name = r.param;

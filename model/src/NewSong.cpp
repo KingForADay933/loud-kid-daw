@@ -115,6 +115,13 @@ std::unique_ptr<SongDocument> createNewSong (const NewSongOptions& o)
         ed.addPattern (kit, "Beat 1");
     }
 
+    if (o.withLkaChain && o.withEffectBuses)
+    {
+        // Spec 25: A Reverb and B Delay, with a send knob for each on every strip at -inf dB.
+        ed.addEffectBus (InsertType::reverb);
+        ed.addEffectBus (InsertType::delay);
+    }
+
     doc->clearUndoHistory();
     doc->markSaved();
     return doc;

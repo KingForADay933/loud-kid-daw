@@ -21,6 +21,11 @@ public:
     void prepare (double sampleRate, int maxBlock) override;
     void process (float* const* channels, int numChannels, int numSamples, const engine::ProcessContext&) noexcept override;
     void setParameter (const juce::String& paramId, double value) override;
+    std::optional<double> defaultValue (const juce::String& paramId) const override
+    {
+        for (auto& p : params()) if (paramId == p.id) return p.def;
+        return std::nullopt;
+    }
     bool hasSidechainInput() const noexcept override { return true; }
     void allNotesOff() noexcept override { env = 0.0f; gain = 1.0f; }
 

@@ -27,6 +27,7 @@
     { "name": "app-tests", "displayName": "Timeline tests (Release)", "configurePreset": "windows", "configuration": "Release", "targets": [ "CampusTimelineTests" ] },
     { "name": "library-tests", "displayName": "Sound library tests (Release)", "configurePreset": "windows", "configuration": "Release", "targets": [ "CampusLibraryTests" ] },
     { "name": "pitch-tests", "displayName": "Inline VPitch tests (Release)", "configurePreset": "windows", "configuration": "Release", "targets": [ "CampusPitchTests" ] },
+    { "name": "effect-tests", "displayName": "Reverb and Delay tests (Release)", "configurePreset": "windows", "configuration": "Release", "targets": [ "CampusEffectTests" ] },
     { "name": "plugin-tests", "displayName": "VST3 hosting and export tests (Release)", "configurePreset": "windows", "configuration": "Release", "targets": [ "CampusPluginTests" ] },
     { "name": "linux-all", "configurePreset": "linux", "configuration": "Release" }
   ]

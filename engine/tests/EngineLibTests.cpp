@@ -120,6 +120,7 @@ struct AutoProc : Processor
     int automationIndex (const juce::String& id) const override { return id == "amount" ? 0 : -1; }
     autom::Range automationRange (int) const override { autom::Range r; r.min = 0; r.max = 10; r.def = 10; return r; }
     void setAutomatedValue (int index, double v) noexcept override { if (index == 0) { amount = v; ++sets; } }
+    void setParameter (const juce::String& id, double v) override { if (id == "amount") amount = v; }
     bool automatesInSubBlocks() const noexcept override { return true; }
     double amount = 10.0;
     int sets = 0, calls = 0;
@@ -1271,6 +1272,28 @@ void testAutomation()
         expect (p->calls == 400 * (block / 32) && p->sets == p->calls, "built-ins get their values every 32 samples, processed piece by piece");
         expect (std::abs (p->amount - 0.0) < 0.05, "the value follows the ramp to its end (" + juce::String (p->amount) + ")");
         expect (std::abs (rig.left[24000] - noise (24000, 0) * 0.5f) < 0.01f, "half way down the ramp: half the level");
+    }
+    {
+        // The song saves only changed parameters, so undoing the first change takes it out of the map.
+        Rig rig ("undoparam");
+        const auto trk = rig.ed->addTrack (TrackType::audio, "T");
+        const auto ins = rig.ed->setInsert (trk, 0, "test.auto");
+        rig.rebuild();
+        auto* p = dynamic_cast<AutoProc*> (made[ins]);
+        if (p == nullptr) { expect (false, "the test processor is in place"); return; }
+        // (setInsertParam only takes Campus's own effects, so the test writes the map itself.)
+        auto* map = new juce::DynamicObject();
+        map->setProperty ("amount", 4.0);
+        rig.doc->getUndoManager().beginNewTransaction();
+        rig.doc->getSong().findById (ins).setProperty (P::params, juce::var (map), &rig.doc->getUndoManager());
+        rig.rebuild();
+        expect (p->amount == 4.0, "a parameter change reaches the processor");
+        rig.doc->getUndoManager().undo();
+        rig.rebuild();
+        expect (p->amount == 10.0, "undoing it puts the default back");
+        rig.doc->getUndoManager().redo();
+        rig.rebuild();
+        expect (p->amount == 4.0, "redo sets it again");
     }
 }
 

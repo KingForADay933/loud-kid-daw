@@ -22,7 +22,7 @@ flowchart LR
 - **Every new track gets a strip** routed to the mix bus, named and coloured like its track. There is no unrouted state.
 - **The mix bus and master always exist** (Spec 1). The mix bus can be routed around (a track's output set straight to the master) but not deleted.
 - **Three kinds of bus,** all routed to the mix bus when made. A bus can feed another bus; the mixer refuses a route that would make a loop.
-    - **FX bus** ("Add FX bus"): for shared effects such as a reverb or delay. Making one puts a send knob for it on every strip, existing and future, at -inf dB, labelled with the bus's letter and name (A Reverb, B Delay...). Turning the knob is the whole job (owner adopted Ableton's return tracks, 11 Dec 2026, behavior study S1). Pre or post fader is set on the bus (default post) and can be flipped on one send. Sends between FX buses are off until turned on in the bus's menu, to prevent feedback. New songs start with no FX buses until Campus ships its own reverb and delay.
+    - **FX bus** ("Add FX bus"): for shared effects such as a reverb or delay. Making one puts a send knob for it on every strip, existing and future, at -inf dB, labelled with the bus's letter and name (A Reverb, B Delay...). Turning the knob is the whole job (owner adopted Ableton's return tracks, 11 Dec 2026, behavior study S1). Pre or post fader is set on the bus (default post) and can be flipped on one send. Sends between FX buses are off until turned on in the bus's menu, to prevent feedback. New songs start with two, A Reverb and B Delay (Spec 25).
     - **Group** (Ctrl+G on selected tracks, Spec 9): a folder track whose strip is the bus its tracks feed (S3).
     - **Bus** ("Add bus"): a plain bus that strips can be routed to by output or by a send made in the routing view. It adds no knobs anywhere.
 - **Kit strips.** A Talent Show kit is one strip until "Split kit to strips" (Spec 7) adds one strip per active group output, in a Group whose strip is the kit's strip.
@@ -125,4 +125,4 @@ Each has a default the build uses unless the owner changes it.
 - [x] **Sends.** An FX bus puts a send knob on every strip automatically; the cue bus is an FX bus defaulting to pre-fader (owner, 11 Dec 2026).
 - [x] **Routing view.** Selecting a strip draws its cables; arrows make sends; right-click makes a sidechain (owner, 11 Dec 2026).
 - [x] **Groups.** Ctrl+G makes a group track that is also a bus (owner, 11 Dec 2026).
-- [ ] **FX buses in new songs.** Default: none until Campus has its own reverb and delay, then two (Reverb and Delay).
+- [x] **FX buses in new songs.** Two, A Reverb and B Delay, now that Campus has its own (Spec 25).

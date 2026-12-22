@@ -1,4 +1,4 @@
-// LKA Campus: VStrip, Assembly and Honor Roll as engine inserts (Spec 10, "Compiling the LKA
+// LKA Campus: VStrip, Assembly, Honor Roll, Reverb and Delay as engine inserts (Spec 10, "Compiling the LKA
 // processors in"). AGPLv3.
 //
 // PluginInsert wraps the product's own juce::AudioProcessor (its processing code, built from the
@@ -31,7 +31,8 @@ private:
 };
 
 class PluginInsert final : public engine::Processor,
-                           private juce::AudioProcessorParameter::Listener
+                           private juce::AudioProcessorParameter::Listener,
+                           private juce::AudioPlayHead
 {
 public:
     PluginInsert (std::unique_ptr<juce::AudioProcessor>, juce::AudioProcessorValueTreeState&,
@@ -64,17 +65,20 @@ public:
 private:
     void parameterValueChanged (int index, float newValue) override;
     void parameterGestureChanged (int index, bool starting) override;
+    // The song's tempo and position, for synced delays (audio thread, during process()).
+    juce::Optional<PositionInfo> getPosition() const override;
 
     std::unique_ptr<juce::AudioProcessor> processor;
     juce::AudioProcessorValueTreeState& state;
     std::function<void (bool)> setLive;
     juce::MidiBuffer midi;
+    engine::ProcessContext current;
     int preparedBlock = 0;
     bool applying = false;   // a change from the song, not the user
     ApvtsAutomation automation { *processor };
 };
 
-/** VStrip, Assembly, Honor Roll or Duck for this insert, or nullptr for another type. */
+/** VStrip, VPitch, Assembly, Honor Roll, Reverb, Delay or Duck for this insert, or nullptr for another type. */
 std::shared_ptr<engine::Processor> makeBuiltinInsert (const engine::InsertInfo&);
 
 /** "VStrip", "Assembly", "Honor Roll", "Talent Show", "Duck", or the type itself. */

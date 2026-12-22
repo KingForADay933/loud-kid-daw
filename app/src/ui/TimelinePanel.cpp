@@ -1302,7 +1302,7 @@ void TrackHeaders::showAddTrackMenu()
                     state.transientMessage = "808 added: paint steps on its row, or double-click the row for the piano roll. Slide notes glide."; break;
             case 3: if (state.onAddVocalBooth) state.onAddVocalBooth(); return;
             case 4: ed.addTrack (TrackType::bus, "Bus", BusKind::plain); state.transientMessage = "Bus added. Buses show in the mixer, not the timeline."; break;
-            case 5: ed.addTrack (TrackType::bus, "FX bus", BusKind::fx); state.transientMessage = "FX bus added: every track now has a send to it in the mixer."; break;
+            case 5: mixer::addFxBus (state.getDocument()); state.transientMessage = "FX bus added: every track now has a send to it in the mixer."; break;
             default: return;
         }
         if (made.isNotEmpty()) state.selectedTracks = { made };

@@ -110,6 +110,9 @@ public:
         bus (Spec 10). Instrument tracks get Talent Show; Vocal tracks get VStrip in slot 1.
         Master and the mix bus cannot be added; for buses pass the bus kind (plain or fx). */
     juce::String addTrack (TrackType type, const juce::String& name, BusKind busKind = BusKind::none);
+    /** An FX bus with Campus's own effect on it (Spec 25): "Reverb" (InsertType::reverb, Vocal
+        Plate) or "Delay" (InsertType::delay, Quarter Throw), both Wet only. Returns its id. */
+    juce::String addEffectBus (const juce::String& effect);
     /** Refuses master and the mix bus. Removes sends to it, reroutes its inputs to the mix bus,
         and removes the patterns it owns (Spec 6, M2). */
     juce::Result deleteTrack (const juce::String& trackId);

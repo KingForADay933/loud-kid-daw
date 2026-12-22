@@ -35,6 +35,8 @@
 //   Campus --scan-plugins          scans the VST3 folders (Spec 11) and lists what it found
 #include "BuiltinInstruments.h"
 #include "DemoSong.h"
+#include "BuiltinInserts.h"
+#include "EffectEditor.h"
 #include "EngineTransport.h"
 #include "ExportPanel.h"
 #include "Exporter.h"
@@ -201,6 +203,7 @@ public:
     void shutdown() override
     {
         shotComponent = nullptr;
+        shotInsert = nullptr;
         if (window != nullptr) window->getMain().getSession().closeCleanly();
         window = nullptr;
         pluginHost = nullptr;   // a normal quit clears the plug-in crash marker
@@ -473,8 +476,7 @@ private:
             SongEditor ed (doc);
             auto song = doc.getSong();
             auto find = [&] (const char* name) { for (auto& t : doc.getSong().getTracks()) if (t.getName() == name) return t.getId(); return juce::String(); };
-            const auto reverb = mixer::addFxBus (doc);
-            ed.renameTrack (reverb, "Room Verb");
+            const auto reverb = find ("Reverb");
             for (auto& [name, db, fader, pan] : std::vector<std::tuple<const char*, double, double, double>> {
                      { "Vocal 1", -12.0, 0.0, 0.0 }, { "Ad-libs", -8.5, -6.5, -0.36 }, { "Guitar loop", -14.0, -11.0, 0.4 }, { "Kit", -100.0, -2.0, 0.0 } })
             {
@@ -921,6 +923,22 @@ private:
                 s.view.showBars (8, bar, 0);
             }
         }
+        else if (scene >= 35 && scene <= 38)
+        {
+            // Spec 25: Reverb's window in Simple (35) and Advanced (36), Delay's in both (37, 38).
+            const bool advanced = scene == 36 || scene == 38;
+            engine::InsertInfo info;
+            info.type = scene <= 36 ? InsertType::reverb : InsertType::delay;
+            shotInsert = makeBuiltinInsert (info);
+            auto& effect = dynamic_cast<ModuleEffect&> (dynamic_cast<PluginInsert&> (*shotInsert).getAudioProcessor());
+            for (auto p : effect.getPresets())
+                if (p.name == (scene == 35 ? "Vocal Plate" : scene == 36 ? "Long Plate" : "Quarter Throw")) effect.loadPreset (p);
+            auto editor = std::make_unique<EffectEditor> (effect);
+            editor->isBypassed = [] { return false; };
+            editor->setAdvanced (advanced);
+            editor->refresh();
+            shotComponent = std::move (editor);
+        }
         else if (scene == 23 || scene == 24)
         {
             // Spec 20. The library is a fresh one in a temp folder (set before the window opened),
@@ -996,6 +1014,7 @@ private:
     std::unique_ptr<plugins::PluginHost> pluginHost;   // before the window: the engine's VST3s use it
     std::unique_ptr<MainWindow> window;
     juce::File screenshotFile;
+    std::shared_ptr<engine::Processor> shotInsert;    // the effect behind shotComponent, when it is one's window
     std::unique_ptr<juce::Component> shotComponent;   // scenes that picture a panel of their own
 };
 } // namespace campus
