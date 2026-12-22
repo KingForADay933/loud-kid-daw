@@ -5,6 +5,7 @@
 #include "ExportPanel.h"
 #include "AudioImport.h"
 #include "PluginsWindow.h"
+#include "Vst3Insert.h"
 #include "Snapshot.h"
 #include "EngineTransport.h"
 #include "StarterKit.h"
@@ -92,7 +93,7 @@ MainComponent::MainComponent (std::unique_ptr<Transport> t)
 
     state.onChanged = [this] { refresher.triggerAsyncUpdate(); };
     session.onSongReplaced = [this] { songReplaced(); };
-    session.onSongClosing = [this] { transport->setSong (nullptr); };
+    session.onSongClosing = [this] { importJob.reset(); transport->setSong (nullptr); };
     session.onNotice = [this] (const juce::String& text)
     {
         state.transientMessage = text;
@@ -185,6 +186,7 @@ MainComponent::~MainComponent()
 {
     juce::Desktop::getInstance().removeFocusChangeListener (this);
     stopTimer();
+    importJob.reset();                 // stops the conversion; the half-written WAV is removed
     libraryScanner.reset();            // its worker stops before the index it writes to goes
     libraryIndex.onChanged = nullptr;
     if (auto* et = dynamic_cast<EngineTransport*> (transport.get())) et->setClipProcessorSource (nullptr);
@@ -935,11 +937,13 @@ juce::String MainComponent::helpText() const
 void MainComponent::timerCallback()
 {
     pumpRender();
+    pumpImport();
     updateMidiTarget();
     updateCapture();
     midiTick();
     // Spec 18: writes automation passes and saves them when playback stops.
     state.getAutomation().tick();
+    watchSlowPlugins();
     if (auto m = state.getAutomation().takeMessage(); m.isNotEmpty())
     {
         state.transientMessage = m;
@@ -970,6 +974,24 @@ void MainComponent::timerCallback()
             lastHelp = h;
             repaint (0, getHeight() - helpHeight, getWidth(), helpHeight);
         }
+    }
+}
+
+void MainComponent::watchSlowPlugins()
+{
+    // Four times a second (the timer runs at 60 Hz). Late blocks are blamed on the VST3 that
+    // was slowest since the last look (Spec 11: a hint, nothing automatic).
+    if (++slowPluginTick < 15) return;
+    slowPluginTick = 0;
+    const auto late = transport->takeLateBlocks();
+    std::vector<mixer::SlowPluginWatch::Sample> samples;
+    for (auto& p : plugins::Vst3Insert::live())
+        samples.push_back ({ p->getName(), p->takePeakBlockMs() });
+    if (auto hint = slowPlugins.update (juce::Time::getMillisecondCounterHiRes() / 1000.0, late, samples))
+    {
+        state.transientMessage = *hint;
+        messageShownAt = 0;
+        repaint (0, getHeight() - helpHeight, getWidth(), helpHeight);
     }
 }
 
@@ -1543,10 +1565,13 @@ void MainComponent::openFile (const juce::File& file)
             if (result == 1) load();
             if (result == 2)
             {
+                const auto hash = SongFolder::hashFile (autosave.file);
                 auto r = SongFolder::loadFile (autosave.file);
                 if (r.result.failed() || r.doc == nullptr) { showMessage ("Couldn't open the autosave", r.result.getErrorMessage()); return; }
                 r.doc->markDirty(); // it still has to be saved over the song
                 session.adopt (std::move (r.doc), SongFolder (file.getParentDirectory()));
+                // The undo steps up to that autosave come back too (undo journal).
+                if (session.restoreUndoFor (hash)) { state.transientMessage = "Opened the newest autosave, with its undo history."; messageShownAt = 0; state.changed(); }
             }
         });
 }
@@ -1574,45 +1599,95 @@ void MainComponent::importFiles (const juce::StringArray& files, juce::String la
             [this, files, laneId, tick] (int r) { if (r == 1) saveAs ([this, files, laneId, tick] { importFiles (files, laneId, tick); }); });
         return;
     }
-    auto& doc = session.getDocument();
-    ScopedCommand cmd (doc, "Import audio");
-    if (laneId.isEmpty())
+    if (importJob != nullptr)
     {
-        // The selected audio or vocal track, else a new audio track.
-        for (auto& id : state.selectedTracks)
-        {
-            auto t = doc.getSong().findTrack (id);
-            if ((t.getType() == TrackType::audio || t.getType() == TrackType::vocal) && ! t.getLanes().empty())
-            {
-                laneId = t.getLanes().front().getId();
-                break;
-            }
-        }
-        if (laneId.isEmpty())
-        {
-            int n = 1;
-            for (auto& t : doc.getSong().getTracks()) if (t.getType() == TrackType::audio) ++n;
-            auto id = SongEditor (doc).addTrack (TrackType::audio, juce::File (files[0]).getFileNameWithoutExtension());
-            laneId = state.getEdits().firstLaneOf (id);
-            juce::ignoreUnused (n);
-        }
+        showMessage ("Still importing", "Campus is still converting " + importJob->currentName() + ". Drop the next files when it's done.");
+        return;
+    }
+    // MP3s and files at another rate are converted to WAV on a worker thread (a few seconds for
+    // a long beat), so the window keeps working. The song itself changes in finishImport().
+    importJob = std::make_unique<audioimport::BackgroundImport> (files, session.getFolder()->getSubfolder ("Audio"),
+                                                                 session.getDocument().getSong().getSampleRate());
+    importLane = laneId;
+    importTick = tick;
+    importFolder = session.getFolder()->getFolder();
+    importDoc = &session.getDocument();
+    importJob->start();
+}
+
+void MainComponent::pumpImport()
+{
+    if (importJob == nullptr) return;
+    if (! importJob->isDone())
+    {
+        const auto pct = juce::roundToInt (importJob->getProgress() * 100.0);
+        state.transientMessage = "Importing " + importJob->currentName()
+                               + (importJob->getNumFiles() > 1 ? " (" + juce::String (importJob->getNumFiles()) + " files)" : juce::String())
+                               + ": " + juce::String (pct) + "%";
+        messageShownAt = 0;
+        repaint (0, getHeight() - helpHeight, getWidth(), helpHeight);
+        return;
+    }
+    auto results = importJob->takeResults();
+    importJob.reset();
+    state.transientMessage.clear();
+    repaint (0, getHeight() - helpHeight, getWidth(), helpHeight);
+    finishImport (results);
+}
+
+void MainComponent::finishImport (std::vector<audioimport::BackgroundImport::Item>& results)
+{
+    // Another song, or the same song saved somewhere else, while the files were converting: the
+    // WAVs are in the old folder, so they don't belong to what is open now.
+    if (importDoc != &session.getDocument() || ! session.hasFolder() || session.getFolder()->getFolder() != importFolder)
+    {
+        showMessage ("Import stopped", "The song changed while the files were converting, so nothing was added. Import them again.");
+        return;
     }
     juce::StringArray failed;
-    auto at = tick;
-    // MP3s and files at another rate are converted to WAV here (a few seconds for a long beat).
-    juce::MouseCursor::showWaitCursor();
-    auto lane = doc.getSong().findById (laneId);
-    const auto trackId = lane.getParent().getParent()[P::id].toString();
-    for (auto& path : files)
+    std::vector<audioimport::Imported> ok;
+    for (auto& r : results)
     {
-        juce::String audioId;
-        auto r = session.importAudio (juce::File (path), audioId);
-        if (r.failed()) { failed.add (r.getErrorMessage()); continue; }
-        auto clip = state.getEdits().placeClip (laneId, audioId, at);
-        state.noteSourceUsed (trackId, audioId);
-        if (auto c = state.getEdits().findClip (clip); c.isValid()) at = spanOf (Clip (c), state.map()).end;
+        if (r.result.failed()) failed.add (r.result.getErrorMessage());
+        else ok.push_back (r.imported);
     }
-    juce::MouseCursor::hideWaitCursor();
+    if (! ok.empty())
+    {
+        auto& doc = session.getDocument();
+        ScopedCommand cmd (doc, "Import audio");
+        auto laneId = importLane;
+        // The lane it was dropped on may have gone while converting: then it lands as if no lane was given.
+        if (laneId.isNotEmpty() && ! doc.getSong().findById (laneId).isValid()) laneId.clear();
+        if (laneId.isEmpty())
+        {
+            // The selected audio or vocal track, else a new audio track.
+            for (auto& id : state.selectedTracks)
+            {
+                auto t = doc.getSong().findTrack (id);
+                if ((t.getType() == TrackType::audio || t.getType() == TrackType::vocal) && ! t.getLanes().empty())
+                {
+                    laneId = t.getLanes().front().getId();
+                    break;
+                }
+            }
+            if (laneId.isEmpty())
+            {
+                auto id = SongEditor (doc).addTrack (TrackType::audio, results.front().source.getFileNameWithoutExtension());
+                laneId = state.getEdits().firstLaneOf (id);
+            }
+        }
+        auto at = importTick;
+        auto lane = doc.getSong().findById (laneId);
+        const auto trackId = lane.getParent().getParent()[P::id].toString();
+        for (auto& imp : ok)
+        {
+            const auto audioId = session.addImportedAudio (imp);
+            if (audioId.isEmpty()) { failed.add ("The song is read-only."); break; }
+            auto clip = state.getEdits().placeClip (laneId, audioId, at);
+            state.noteSourceUsed (trackId, audioId);
+            if (auto c = state.getEdits().findClip (clip); c.isValid()) at = spanOf (Clip (c), state.map()).end;
+        }
+    }
     if (! failed.isEmpty()) showMessage ("Some files weren't imported", failed.joinIntoString ("\n"));
     state.changed();
 }

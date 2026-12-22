@@ -151,6 +151,10 @@ public:
     virtual void setMetronome (bool) {}
     virtual bool getMetronome() const { return false; }
 
+    /** Blocks that finished late (the audio fell behind) since the last call; for the slow
+        plug-in hint (Spec 11). Message thread. */
+    virtual uint64_t takeLateBlocks() { return 0; }
+
     /** Called on the message thread when recording or playback could not do what was asked, or
         stopped by itself (disk full, interface unplugged). The text is for the user. */
     std::function<void (const juce::String&)> onProblem;

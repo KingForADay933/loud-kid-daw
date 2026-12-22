@@ -95,5 +95,5 @@ These are guesses to confirm. Each has a default the build will use if the owner
 
 - [ ] **One tempo at MVP?** Default: one tempo and one time signature per song in Phase 1; the tempo map holds one point and grows in a later phase.
 - [ ] **Sample rates at MVP.** Default: 44.1 and 48 kHz only, picked when the song is made. Higher rates later.
-- [ ] **Undo history size.** Default: 1,000 steps, in memory only.
+- [ ] **Undo history size.** Default: 1,000 steps. (Dec 2026: the undo journal also writes them next to the song on every save and autosave, so undo survives closing Campus or a crash; see `model/src/UndoJournal.h`.)
 - [ ] **New pass wins its range in the comp.** Default: yes. The alternative is keeping the old comp and making the user swipe the new take in.

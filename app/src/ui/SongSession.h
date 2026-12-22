@@ -4,6 +4,8 @@
 #include "NewSong.h"
 #include "Editor.h"
 
+namespace campus::audioimport { struct Imported; }
+
 namespace campus
 {
 /** Owns the one open song. The window asks it to make a new song, open, save and import; it
@@ -47,8 +49,15 @@ public:
 
     /** Copies a WAV into Audio/ and adds it to the pool. Needs a saved song. Returns the pool id. */
     juce::Result importAudio (const juce::File& source, juce::String& audioIdOut);
+    /** Adds a file a BackgroundImport already wrote into this song's Audio/ to the pool. Returns
+        its audio id (empty if the song is read-only or has no folder). */
+    juce::String addImportedAudio (const audioimport::Imported&);
 
     static juce::String savedBy() { return juce::String ("Campus ") + CAMPUS_VERSION; }
+
+    /** Undo journal: brings back the undo history written with the file whose SHA-256 this is
+        (the session file, or the autosave opened after a crash). True if it did. */
+    bool restoreUndoFor (const juce::String& openedFileHash);
 
     /** Clears the crash marker; called when the window closes normally. */
     void closeCleanly();
@@ -59,6 +68,12 @@ private:
     /** Pool files at another rate than the song's are converted on open (they would play fast or
         slow, out of time with their waveforms). Returns the note for onNotice, empty if none. */
     juce::String fixPoolRates();
+    /** Copies pads' library sounds into Audio/ (audioimport::collectPadSounds). True if any changed. */
+    bool collectPadSounds();
+    /** Undo/save.journal or Undo/autosave.journal in the song folder. */
+    juce::File journalFile (bool forAutosave) const;
+    /** Writes the undo steps next to the file just saved (or removes a journal that can't be). */
+    void writeUndoJournal (const juce::File& savedFile, bool forAutosave);
 
     std::unique_ptr<SongDocument> doc;
     std::optional<SongFolder> folder;

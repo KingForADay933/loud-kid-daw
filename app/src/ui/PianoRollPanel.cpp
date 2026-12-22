@@ -217,7 +217,10 @@ public:
             if (rn.data.tick >= len) continue;   // hidden past the end until the pattern grows again
             auto r = rectOf (rn.data).reduced (0.5f, 1.0f);
             const bool sel = panel.selection.count (rn.index) > 0;
-            g.setColour (sel ? colour.brighter (0.35f) : colour.withMultipliedBrightness (0.55f + 0.45f * (float) rn.data.velocity / 127.0f));
+            // A muted note (format 10) is drawn hollow and grey: still there, not played.
+            const auto body = rn.data.muted ? Pal::muted().withAlpha (0.35f)
+                                            : colour.withMultipliedBrightness (0.55f + 0.45f * (float) rn.data.velocity / 127.0f);
+            g.setColour (sel ? body.brighter (0.35f) : body);
             g.fillRoundedRectangle (r, 3.0f);
             g.setColour (sel ? Pal::text() : colour.darker (0.5f));
             g.drawRoundedRectangle (r, 3.0f, sel ? 1.5f : 1.0f);
@@ -439,12 +442,13 @@ public:
 
     // ---- gestures ----
 
-    enum class Drag { none, draw, move, stretch, box, paint, erase, velocity, audition, slip, ruler } drag = Drag::none;
+    enum class Drag { none, draw, move, stretch, box, paint, erase, velocity, audition, slip, ruler, mute } drag = Drag::none;
     std::vector<int> dragIdx;
     std::vector<NoteData> orig;
     juce::int64 anchorTick = 0, lastPaintTick = -1;
     int anchorNote = 0, lastPreviewNote = -1;
     bool copied = false, gestureOpen = false, boxAdds = false;
+    int muteTo = -1, mutedInDrag = 0;   // Mute tool drag: -1 = not decided yet, else 0 / 1
     juce::Rectangle<float> box;
     std::set<int> boxStart;
 
@@ -529,7 +533,23 @@ public:
         }
         if (tool == Tool::mute)
         {
-            ui.say ("Muting single notes needs a new song-file field; it comes with the next file-format update. Delete (D) or lower the velocity for now.");
+            // Click a note to mute it (it stays, greyed, and doesn't play); click again to bring it
+            // back. A click on a selected note does the whole selection, all one way. Dragging
+            // across notes does each one it touches the same way as the first, as one undo step.
+            drag = Drag::mute;
+            muteTo = -1;
+            mutedInDrag = 0;
+            if (hit.index < 0) return;
+            const bool inSel = panel.selection.count (hit.index) > 0;
+            const auto idx = inSel ? selectionVector() : std::vector<int> { hit.index };
+            const bool on = ! p.getNotes()[(size_t) hit.index].isMuted();
+            muteTo = on ? 1 : 0;
+            std::vector<NoteData> d;
+            for (int i : idx) { auto n = NoteData::from (p.getNotes()[(size_t) i]); n.muted = on; d.push_back (n); }
+            begin (on ? "Mute notes" : "Unmute notes");
+            editor().updateNotes (p.getId(), idx, d);
+            mutedInDrag = (int) idx.size();
+            ui.say (juce::String (mutedInDrag) + (mutedInDrag == 1 ? " note " : " notes ") + (on ? "muted: kept, but silent." : "back on."));
             ui.state.changed();
             return;
         }
@@ -650,6 +670,20 @@ public:
                 for (auto& rn : rowNotes (p, row().getId()))
                     if (rectOf (rn.data).intersects (box)) sel.insert (rn.index);
                 panel.selection = sel;
+                break;
+            }
+            case Drag::mute:
+            {
+                const auto hit = hitAt (pos);
+                if (hit.index < 0) break;
+                auto d = NoteData::from (p.getNotes()[(size_t) hit.index]);
+                if (muteTo < 0) muteTo = d.muted ? 0 : 1;   // started on empty space: the first note decides
+                if (d.muted == (muteTo == 1)) break;
+                d.muted = muteTo == 1;
+                begin (muteTo == 1 ? "Mute notes" : "Unmute notes");
+                ed.updateNotes (p.getId(), { hit.index }, { d });
+                ++mutedInDrag;
+                ui.say (juce::String (mutedInDrag) + (mutedInDrag == 1 ? " note " : " notes ") + (muteTo == 1 ? "muted: kept, but silent." : "back on."));
                 break;
             }
             case Drag::erase:

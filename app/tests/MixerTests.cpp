@@ -3,6 +3,7 @@
 #include "Ducker.h"
 #include "MixerLogic.h"
 #include "PluginWindowLogic.h"
+#include "SlowPluginWatch.h"
 #include "../src/ui/Keymap.h"
 #include "NewSong.h"
 #include <cmath>
@@ -237,6 +238,40 @@ void testPluginWindows()
             "a modifier alone is not a key press");
     expect (! k (0xFF, none).has_value(), "an unknown key gives nothing");
 }
+
+void testSlowPluginHint()
+{
+    std::printf ("Mixer: slow plug-in hint (Spec 11)\n");
+    using W = SlowPluginWatch;
+    const std::vector<W::Sample> two { { "FatComp", 9.0 }, { "TinyEq", 0.4 } };
+    {
+        W w;
+        expect (! w.update (0.0, 0, two).has_value(), "no late blocks, no hint");
+        expect (! w.update (0.25, 5, two).has_value(), "5 late blocks: not yet");
+        expect (! w.update (0.5, 5, two).has_value(), "10 late blocks: still not (more than 10 needed)");
+        auto h = w.update (0.75, 1, two);
+        expect (h.has_value() && h->startsWith ("FatComp ") && h->contains ("11 times"), "the 11th names the slowest plug-in: " + h.value_or ("none"));
+        expect (! w.update (1.0, 20, two).has_value(), "one hint, then quiet");
+        auto again = w.update (31.0, 11, two);
+        expect (again.has_value() && again->startsWith ("FatComp"), "after 30 s it can be named again");
+    }
+    {
+        W w;
+        expect (! w.update (0.0, 6, two).has_value() && ! w.update (2.5, 6, two).has_value(),
+                "late blocks more than 2 seconds apart don't add up");
+    }
+    {
+        W w;
+        w.update (0.0, 6, two);
+        const std::vector<W::Sample> swapped { { "FatComp", 0.5 }, { "TinyEq", 7.0 } };
+        expect (! w.update (0.5, 6, swapped).has_value(), "late blocks split between plug-ins: neither has more than 10");
+    }
+    {
+        W w;
+        expect (! w.update (0.0, 50, {}).has_value(), "no VST3s: nothing to name");
+        expect (! w.update (0.1, 50, { { "Idle", 0.0 } }).has_value(), "a plug-in that didn't run isn't blamed");
+    }
+}
 } // namespace
 
 void testMixer (int& checks, int& failures)
@@ -247,4 +282,5 @@ void testMixer (int& checks, int& failures)
     testStripsAndRoutes();
     testDucker();
     testPluginWindows();
+    testSlowPluginHint();
 }

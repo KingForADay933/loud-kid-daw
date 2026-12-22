@@ -242,7 +242,7 @@ static void testFileFormat()
     const auto text = save (*doc);
     expect (text == save (*doc), "two saves are byte-identical");
     expect (! text.containsChar ('\r'), "Unix line endings");
-    expect (text.startsWith ("{\n  \"format\": \"campus-song\",\n  \"formatVersion\": 9,"), "header first");
+    expect (text.startsWith ("{\n  \"format\": \"campus-song\",\n  \"formatVersion\": 10,"), "header first");
     expect (text.contains ("\"pitch\": {") && text.contains ("\"targetNote\": 67") && text.contains ("\"voiceRange\": \"mid\"")
                 && text.contains ("\"split\": true") && text.indexOf ("\"fadeOut\"") < text.indexOf ("\"pitch\""),
             "format 4: a clip's pitch edits, after its fades");
@@ -406,7 +406,42 @@ static void testFileFormat()
         const auto ft = fixture9.loadFileAsString();
         auto f = SessionJson::read (ft);
         expect (f.result.wasOk() && f.fileVersion == 9, "fixture v9 loads");
-        expect (SessionJson::write (f.song, f.savedBy) == ft, "fixture v9 re-saves byte for byte");
+        expect (SessionJson::write (f.song, f.savedBy) == SessionJson::write (fixtureSong()->getTree(), f.savedBy),
+                "fixture v9 matches today's fixture song");
+    }
+
+    auto fixture10 = juce::File (CAMPUS_MODEL_FIXTURES).getChildFile ("format-v10").getChildFile ("Late Night.campus");
+    expect (fixture10.existsAsFile(), "format-v10 fixture is in the repo");
+    if (fixture10.existsAsFile())
+    {
+        const auto ft = fixture10.loadFileAsString();
+        auto f = SessionJson::read (ft);
+        expect (f.result.wasOk() && f.fileVersion == 10, "fixture v10 loads");
+        expect (SessionJson::write (f.song, f.savedBy) == ft, "fixture v10 re-saves byte for byte");
+    }
+
+    // Muted notes (format 10): only a muted note carries the key, and it reads back.
+    {
+        auto doc = createNewSong();
+        SongEditor ed (*doc);
+        auto song = doc->getSong();
+        const auto pat = song.getPatterns().front().getId();
+        const auto hat = song.getTracks().front().getRows()[3].getId();
+        ed.setStep (pat, hat, 1, true);
+        ed.setStep (pat, hat, 2, true);
+        const auto plain = SessionJson::write (doc->getTree(), "Campus test");
+        expect (! plain.contains ("\"muted\": true"), "unmuted notes save no muted key");
+        auto d = NoteData::from (song.findPattern (pat).getNotes()[0]);
+        d.muted = true;
+        ed.updateNotes (pat, { 0 }, { d });
+        const auto text = SessionJson::write (doc->getTree(), "Campus test");
+        auto back = SessionJson::read (text);
+        auto notes = Pattern (Song (back.song).findPattern (pat)).getNotes();
+        expect (back.result.wasOk() && notes.size() == 2 && notes[0].isMuted() && ! notes[1].isMuted()
+                    && ! notes[1].state.hasProperty (P::muted),
+                "a muted note reads back muted; the other stays plain");
+        doc->undoLast();
+        expect (! Pattern (doc->getSong().findPattern (pat)).getNotes()[0].isMuted(), "muting is one undo step");
     }
 
     // Kit sounds on their own channels (format 9): only a routed row carries "output".
@@ -469,9 +504,9 @@ static void testUnknownAndNewer()
             "unknown keys written back on save");
     expect (SessionJson::write (SessionJson::read (resaved).song, "Campus test") == resaved, "stable after a second round trip");
 
-    auto newer = text.replaceFirstOccurrenceOf ("\"formatVersion\": 9", "\"formatVersion\": 10");
+    auto newer = text.replaceFirstOccurrenceOf ("\"formatVersion\": 10", "\"formatVersion\": 11");
     auto n = SessionJson::read (newer);
-    expect (n.result.wasOk() && n.newerThanApp && n.fileVersion == 10, "newer file opens, flagged newer");
+    expect (n.result.wasOk() && n.newerThanApp && n.fileVersion == 11, "newer file opens, flagged newer");
 
     auto broken = text.replaceFirstOccurrenceOf ("\"bpm\": 140.0", "\"bpm\": \"fast\"");
     auto b = SessionJson::read (broken);
@@ -492,10 +527,10 @@ static void testMigrations()
     expect (r.wasOk() && (int) root["b"] == 2 && (int) root["formatVersion"] == 3, "1 -> 2 -> 3 in order");
     juce::var root2 (new juce::DynamicObject());
     expect (migrate (root2, 1, 4, steps).failed(), "a missing step fails instead of guessing");
-    expect (shippedMigrations().size() == 8 && shippedMigrations()[7].fromVersion == 8 && shippedMigrations()[0].fromVersion == 1 && shippedMigrations()[1].fromVersion == 2
+    expect (shippedMigrations().size() == 9 && shippedMigrations()[8].fromVersion == 9 && shippedMigrations()[7].fromVersion == 8 && shippedMigrations()[0].fromVersion == 1 && shippedMigrations()[1].fromVersion == 2
                 && shippedMigrations()[2].fromVersion == 3 && shippedMigrations()[3].fromVersion == 4 && shippedMigrations()[4].fromVersion == 5
                 && shippedMigrations()[5].fromVersion == 6 && shippedMigrations()[6].fromVersion == 7,
-            "eight steps shipped: 1 -> 2 up to 8 -> 9");
+            "nine steps shipped: 1 -> 2 up to 9 -> 10");
 }
 
 static void testClipPitch()
@@ -1385,12 +1420,123 @@ static void testSongFolder()
     expect (folder.getFolder() == newFolder && loaded.doc->getSong().getName() == "Late Night v2", "document now belongs to the new folder");
 
     // A file from a newer Campus opens read-only and is never saved over.
-    auto newerText = session.loadFileAsString().replace ("\"formatVersion\": 9", "\"formatVersion\": 10");
+    auto newerText = session.loadFileAsString().replace ("\"formatVersion\": 10", "\"formatVersion\": 11");
     writeFileAtomically (session, newerText);
     auto newer = SongFolder (folderFile).load();
     expect (newer.result.wasOk() && newer.readOnly && newer.doc->isReadOnly(), "newer file opens read-only");
     expect (SongFolder (folderFile).save (*newer.doc, "Campus test").failed() && session.loadFileAsString() == newerText,
             "read-only song is never saved over");
+}
+
+static void testUndoJournal()
+{
+    section ("Undo journal: undo history survives a save and reopen");
+    auto parent = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("campus-undo-journal");
+    parent.deleteRecursively();
+    parent.createDirectory();
+    juce::File folderFile;
+    expect (SongFolder::create (parent, "Journal", folderFile).wasOk(), "song folder made");
+    SongFolder folder (folderFile);
+
+    auto doc = createNewSong ({ "Journal", 48000 });
+    expect (doc->getUndoJournal().empty(), "a new song has nothing to undo");
+    SongEditor ed (*doc);
+    auto s = doc->getSong();
+    const auto text = [] (SongDocument& d) { return SessionJson::write (d.getTree(), "Campus test"); };
+    std::vector<juce::String> states { text (*doc) };
+
+    ed.setTempo (96.0);                                                   states.push_back (text (*doc));
+    const auto bass = ed.addTrack (TrackType::instrument, "Bass");         states.push_back (text (*doc));
+    ed.renameTrack (bass, "Sub Bass");                                     states.push_back (text (*doc));
+    doc->beginGesture ("Fader");
+    for (double db = -1.0; db > -9.0; db -= 1.0) ed.setFader (bass, db);   // one step, many moves
+    doc->endGesture();                                                     states.push_back (text (*doc));
+    const auto kit = trackNamed (s, "Kit");
+    const auto beat = s.getPatterns().front().getId();
+    ed.setStep (beat, kit.getRows()[0].getId(), 4, true, 90);              states.push_back (text (*doc));
+    ed.addMarker (1920, "Hook");                                           states.push_back (text (*doc));
+    const auto gone = ed.addTrack (TrackType::audio, "Scratch");           states.push_back (text (*doc));
+    expect (ed.deleteTrack (gone).wasOk(), "a track can be deleted");     states.push_back (text (*doc));
+    ed.setFader (bass, -std::numeric_limits<double>::infinity());         states.push_back (text (*doc));
+
+    auto steps = doc->getUndoJournal();
+    expect (steps.size() == states.size() - 1, "one journal step per undo step: " + juce::String ((int) steps.size()));
+
+    // Save, write the journal for that file, and read both back as a fresh open would.
+    expect (folder.save (*doc, "Campus test").wasOk(), "saved");
+    const auto session = folder.getSessionFile();
+    const auto journalFile = folderFile.getChildFile ("Undo/save.journal");
+    expect (journal::writeFile (journalFile, steps, SongFolder::hashFile (session)).wasOk(), "journal written");
+    std::vector<journal::Step> back;
+    juce::String forHash;
+    expect (journal::readFile (journalFile, back, forHash).wasOk() && back.size() == steps.size()
+                && forHash == SongFolder::hashFile (session), "journal reads back, for that file");
+
+    auto opened = SongFolder::loadFile (session);
+    expect (opened.result.wasOk() && opened.doc != nullptr, "song opens");
+    if (opened.doc == nullptr) return;
+    auto& d2 = *opened.doc;
+    expect (! d2.getUndoManager().canUndo(), "nothing to undo before the journal");
+    expect (d2.restoreUndoJournal (back), "the journal matches the song and comes back");
+    expect (! d2.isDirty(), "bringing it back changes nothing in the song");
+    expect (d2.getUndoManager().getUndoDescriptions().size() == (int) steps.size(), "every step is in the undo list");
+
+    // Undo all the way back: each state matches the one before that step in the first session.
+    bool allMatch = true;
+    for (int i = (int) states.size() - 2; i >= 0; --i)
+    {
+        if (! d2.undoLast()) { allMatch = false; break; }
+        if (text (d2) != states[(size_t) i]) { allMatch = false; std::printf ("  state differs after undoing step %d\n", i + 1); break; }
+    }
+    expect (allMatch, "undoing after reopening walks back through every earlier state");
+    expect (! d2.undoLast(), "and then there is nothing left to undo");
+    expect (d2.redoLast() && text (d2) == states[1], "redo works on restored steps");
+    while (d2.redoLast()) {}
+    expect (text (d2) == states.back(), "redo all the way forward returns to the saved song");
+
+    // New edits after the restored ones keep journaling.
+    SongEditor ed2 (d2);
+    ed2.setTempo (120.0);
+    expect (d2.getUndoJournal().size() == steps.size() + 1, "a new edit adds a step after the restored ones");
+
+    // A journal for another state is refused and changes nothing.
+    auto other = SongFolder::loadFile (session);
+    SongEditor (*other.doc).setTempo (77.0);
+    other.doc->clearUndoHistory();
+    const auto before = text (*other.doc);
+    expect (! other.doc->restoreUndoJournal (back), "a journal that doesn't match the song is refused");
+    expect (text (*other.doc) == before && ! other.doc->getUndoManager().canUndo(), "the song and its (empty) undo are untouched");
+
+    // A damaged file is refused.
+    journalFile.replaceWithText ("not a journal");
+    expect (journal::readFile (journalFile, back, forHash).failed(), "a damaged journal is refused");
+
+    // Undo through the document keeps the journal in step; undoing to the start leaves nothing to write.
+    {
+        auto d3 = createNewSong();
+        SongEditor e3 (*d3);
+        e3.setTempo (100.0);
+        e3.setTempo (101.0);
+        d3->undoLast();
+        expect (d3->getUndoJournal().size() == 1, "an undone step is not journaled");
+        e3.setTempo (102.0);
+        auto j = d3->getUndoJournal();
+        expect (j.size() == 2 && j.back().ops.size() == 1, "a new edit after undo replaces the undone step");
+        d3->undoLast();
+        d3->undoLast();
+        expect (d3->getUndoJournal().empty(), "nothing undoable, nothing to write");
+    }
+    // Values JSON can't hold survive the file.
+    {
+        juce::var objVal (new juce::DynamicObject());
+        objVal.getDynamicObject()->setProperty ("x", 1.5);
+        juce::MemoryBlock mb ("abc", 3);
+        expect (journal::sameValue (-std::numeric_limits<double>::infinity(), -std::numeric_limits<double>::infinity())
+                    && journal::sameValue (3, 3.0) && journal::sameValue (juce::var (mb), juce::var (juce::MemoryBlock ("abc", 3)))
+                    && ! journal::sameValue (juce::var ("a"), juce::var ("b")),
+                "value comparison by content");
+    }
+    parent.deleteRecursively();
 }
 
 static int writeFixtures (const juce::File& dir)
@@ -1558,6 +1704,7 @@ int main (int argc, char** argv)
     testUnknownAndNewer();
     testMigrations();
     testUndo();
+    testUndoJournal();
     testClipPitch();
     testClipGainAndFx();
     testAutomation();

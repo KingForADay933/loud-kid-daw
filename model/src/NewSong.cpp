@@ -115,7 +115,7 @@ std::unique_ptr<SongDocument> createNewSong (const NewSongOptions& o)
         ed.addPattern (kit, "Beat 1");
     }
 
-    doc->getUndoManager().clearUndoHistory();
+    doc->clearUndoHistory();
     doc->markSaved();
     return doc;
 }

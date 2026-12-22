@@ -344,7 +344,7 @@ public:
                 const float gapW = hits > 4 ? 1.0f : 2.0f;
                 const float bw = (r.getWidth() - 2.0f - gapW * (float) (hits - 1)) / (float) hits;
                 const double ramp = juce::jlimit (-100, 100, c.rollVelocity) / 100.0;
-                g.setColour (muted ? colour.withSaturation (0.0f).withAlpha (0.5f) : colour);
+                g.setColour ((muted || c.muted) ? colour.withSaturation (0.0f).withAlpha (0.5f) : colour);
                 for (int k = 0; k < hits; ++k)
                 {
                     const double pos = (double) k / (double) (hits - 1);
@@ -362,7 +362,7 @@ public:
             else if (c.on)
             {
                 const float h = juce::jmax (4.0f, r.getHeight() * (float) c.velocity / 127.0f);
-                g.setColour (muted ? colour.withSaturation (0.0f).withAlpha (0.5f) : colour);
+                g.setColour ((muted || c.muted) ? colour.withSaturation (0.0f).withAlpha (0.5f) : colour);
                 g.fillRoundedRectangle (r.withTop (r.getBottom() - h), 3.0f);
             }
             if (c.on && c.extra > 0)

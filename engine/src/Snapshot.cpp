@@ -146,6 +146,7 @@ std::vector<TickNote> patternNotes (const Pattern& pattern, const Track& track, 
     std::vector<TickNote> out;
     for (auto& n : pattern.getNotes())
     {
+        if (n.isMuted()) continue;   // format 10: kept and drawn, never played
         auto it = rows.find (n.getRow());
         if (it == rows.end()) continue;
         const auto& row = it->second;

@@ -68,6 +68,7 @@ struct StepCell
     int rollTicks = 0;      // the top note's roll (0 = none), and how many hits it plays
     int rollHits = 1;
     int rollVelocity = 0, rollPitch = 0;
+    bool muted = false;     // the top note is muted (format 10: set in the piano roll)
 };
 
 int stepCount (const Pattern&);

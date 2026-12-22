@@ -105,6 +105,8 @@ struct Note : Node
     int getRollTicks() const { return state[P::rollTicks]; }
     int getRollVelocity() const { return state[P::rollVelocity]; }
     int getRollPitch() const { return state[P::rollPitch]; }
+    /** Muted (format 10, the piano roll's Mute tool): kept and drawn, never played. */
+    bool isMuted() const { return state[P::muted]; }
 };
 
 struct Pattern : Node

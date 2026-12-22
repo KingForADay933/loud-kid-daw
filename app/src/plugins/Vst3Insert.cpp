@@ -232,8 +232,10 @@ void Vst3Insert::process (float* const* channels, int numChannels, int n, const 
         juce::FloatVectorOperations::copy (channels[0], s[0], n);
         juce::FloatVectorOperations::copy (channels[1], s[1], n);
     }
-    lastBlockMs.store (juce::Time::highResolutionTicksToSeconds (juce::Time::getHighResolutionTicks() - started) * 1000.0,
-                       std::memory_order_relaxed);
+    const double took = juce::Time::highResolutionTicksToSeconds (juce::Time::getHighResolutionTicks() - started) * 1000.0;
+    lastBlockMs.store (took, std::memory_order_relaxed);
+    for (double peak = peakBlockMs.load (std::memory_order_relaxed);
+         took > peak && ! peakBlockMs.compare_exchange_weak (peak, took, std::memory_order_relaxed);) {}
 }
 
 juce::Optional<juce::AudioPlayHead::PositionInfo> Vst3Insert::getPosition() const

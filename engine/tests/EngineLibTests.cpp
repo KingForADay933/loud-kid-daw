@@ -778,6 +778,22 @@ void testPatterns()
         for (auto& e : sw) if (e.channel == 1) times.push_back (e.time);
         expect (first == map.ticksToSamples (480) && times.size() == 4 && times[0] == map.ticksToSamples (720 + 80)
                     && times[3] == map.ticksToSamples (720 + 80 + 180), "swing moves every hit of a roll together");
+
+        section ("Muted notes (format 10): kept in the pattern, never played");
+        const auto before = notesOf().size();
+        auto m = noteAt (2);
+        m.muted = true;
+        ed.updateNotes (p, { 2 }, { m });
+        auto mutedOut = notesOf();
+        bool has41 = false;
+        for (auto& e : mutedOut) has41 = has41 || e.note == 41;
+        expect (mutedOut.size() == before - 1 && ! has41, "the muted note is left out of playback");
+        auto rolled = noteAt (0);
+        rolled.muted = true;
+        ed.updateNotes (p, { 0 }, { rolled });
+        int hatHits = 0;
+        for (auto& e : notesOf()) if (e.channel == 1) ++hatHits;
+        expect (hatHits == 0 && song.findPattern (p).getNotes().size() == 3, "a muted roll plays none of its hits; the notes stay");
     }
 }
 

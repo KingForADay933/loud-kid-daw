@@ -1291,6 +1291,7 @@ NoteData NoteData::from (const Note& n)
     d.rollTicks = n.getRollTicks();
     d.rollVelocity = n.getRollVelocity();
     d.rollPitch = n.getRollPitch();
+    d.muted = n.isMuted();
     return d;
 }
 
@@ -1487,6 +1488,9 @@ void SongEditor::writeNote (juce::ValueTree n, const NoteData& d, const Pattern&
         n.setProperty (P::note, (juce::int64) juce::jlimit (0, 127, d.note >= 0 ? d.note : Row (row).getRoot()), um)
          .setProperty (P::slide, d.slide, um);
     }
+    // Muted notes (format 10): only a muted note carries the key.
+    if (d.muted) n.setProperty (P::muted, true, um);
+    else n.removeProperty (P::muted, um);
     // Rolls (format 8): only a rolled note carries the keys, so songs without rolls save as before.
     const int roll = rollTicksAllowed (d.rollTicks);
     if (roll > 0)

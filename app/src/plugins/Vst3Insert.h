@@ -57,6 +57,9 @@ public:
     juce::String getProblem() const { return problem; }
     /** How long its last block took, in milliseconds (the CPU hint names the slowest). */
     double getLastBlockMs() const noexcept { return lastBlockMs.load(); }
+    /** Its slowest block since the last call, in milliseconds, and starts over (the slow plug-in
+        hint, Spec 11). Message thread. */
+    double takePeakBlockMs() noexcept { return peakBlockMs.exchange (0.0); }
 
     /** Message thread: the user finished a change in the plug-in's window, so its state should
         be written to the song. */
@@ -87,7 +90,7 @@ private:
     int preparedBlock = 0;
     int markerNumber = 0;
     std::atomic<bool> badOutput { false }, notesOff { false };
-    std::atomic<double> lastBlockMs { 0.0 };
+    std::atomic<double> lastBlockMs { 0.0 }, peakBlockMs { 0.0 };
     engine::ProcessContext current;   // audio thread: the block being processed (for the play head)
     std::shared_ptr<std::atomic<bool>> alive = std::make_shared<std::atomic<bool>> (true);
     std::vector<juce::AudioProcessorParameter*> automatable;

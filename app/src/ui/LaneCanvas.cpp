@@ -465,6 +465,7 @@ void LaneCanvas::drawPatternMiniature (juce::Graphics& g, const Clip& c, const T
             const int ri = rowIndex.count (n.getRow()) ? rowIndex[n.getRow()] : 0;
             const float x = (float) state.view.tickToX ((double) t0);
             const float nw = juce::jmax (2.0f, (float) ((double) n.getLengthTicks() * ppt) - 1.0f);
+            g.setColour (Pal::ink().withAlpha (n.isMuted() ? 0.15f : 0.5f));   // muted notes (format 10) fade
             g.fillRect (x, r.getY() + (float) ri * rowH, nw, juce::jmax (1.5f, rowH - 1.0f));
         }
     }
