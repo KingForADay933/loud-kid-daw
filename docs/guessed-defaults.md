@@ -178,6 +178,7 @@ To change one, say the PR and number (for example "22.3: change").
 - Take lanes start at Small (52 px; they were fixed at 38). *(open)* (#61.2)
 - Locked lanes refuse a drag; unlocking brings each lane's own size back. *(open)* (#61.3)
 - Track and take lane sizes are remembered with the song folder, but are not undo steps and don't mark the song unsaved. *(open)* (#61.4)
+- Alt+scroll resizes take lanes along with the tracks; locked lanes and bus rows keep their size. *(open)* (#61.5)
 
 ## VPitch (Spec 14)
 

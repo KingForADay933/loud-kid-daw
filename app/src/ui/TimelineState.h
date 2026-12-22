@@ -96,6 +96,9 @@ public:
     std::set<juce::String> shownAutomation;
     /** Track and take lane heights, and which booths' lanes are locked to a preset. */
     sizes::Sizes trackSizes;
+    /** Alt+scroll: every track and take lane grows or shrinks; what is under the mouse (y in the
+        lanes) stays there. Bus rows (automation only) and locked lanes keep their size. */
+    void scrollTrackSizes (float wheelDelta, int mouseY);
     std::set<juce::String> foldedGroups;
     std::vector<TimelineRow> layoutRows() const;
     int contentHeight() const;
@@ -202,6 +205,7 @@ public:
     void changed() { if (onChanged) onChanged(); }
 
 private:
+    float sizeWheel = 0.0f;   // small trackpad moves add up until they are worth a pixel
     SongDocument* doc;
     Transport& transport;
     std::unique_ptr<TimelineEditor> edits;

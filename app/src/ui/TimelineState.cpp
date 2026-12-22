@@ -114,6 +114,45 @@ std::vector<TimelineRow> TimelineState::layoutRows() const
     return rows;
 }
 
+void TimelineState::scrollTrackSizes (float wheelDelta, int mouseY)
+{
+    sizeWheel += wheelDelta;
+    if (std::abs (sizeWheel) < 0.05f) return;
+    const double factor = std::pow (1.5, (double) std::exchange (sizeWheel, 0.0f) * 2.0);
+
+    // The spot under the mouse, as a lane of a row and how far down it is.
+    struct Part { int y, height; };
+    auto partsOf = [this]
+    {
+        std::vector<Part> parts;
+        for (auto& r : layoutRows())
+        {
+            parts.push_back ({ r.y, r.mainHeight });
+            for (auto& l : r.takeLanes) parts.push_back ({ l.y, l.height });
+            for (auto& l : r.autoLanes) parts.push_back ({ l.y, l.height });
+        }
+        return parts;
+    };
+    const auto before = partsOf();
+    for (auto& t : edits->timelineTracks())
+    {
+        if (t.getType() == TrackType::group) continue;
+        juce::StringArray takes;
+        for (auto& take : t.getTakes()) takes.add (take.getId());
+        trackSizes.scaleTrack (t.getId(), takes, factor);
+    }
+    const auto after = partsOf();
+    const int contentY = mouseY + verticalScroll;
+    for (size_t i = 0; i < before.size() && i < after.size(); ++i)
+        if (contentY >= before[i].y && contentY < before[i].y + before[i].height)
+        {
+            const double down = (double) (contentY - before[i].y) / before[i].height;
+            verticalScroll = juce::jmax (0, after[i].y + juce::roundToInt (down * after[i].height) - mouseY);
+            break;
+        }
+    changed();   // the panel keeps the scroll inside the song
+}
+
 int TimelineState::contentHeight() const
 {
     auto rows = layoutRows();

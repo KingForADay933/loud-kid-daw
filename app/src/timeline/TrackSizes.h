@@ -32,6 +32,10 @@ public:
     void setTrackHeight (const juce::String& trackId, int height);
     void resetTrack (const juce::String& trackId) { tracks.erase (trackId); }
 
+    /** Grows or shrinks one track and its take lanes (and later takes) together. Locked lanes stay
+        at their preset. Alt+scroll does this to every track. */
+    void scaleTrack (const juce::String& trackId, const juce::StringArray& takeIds, double factor);
+
     // ---- Take lanes ----
     /** A locked booth's preset, else the lane's own size, else the booth's size, else the default. */
     int laneHeight (const juce::String& trackId, const juce::String& takeId) const;

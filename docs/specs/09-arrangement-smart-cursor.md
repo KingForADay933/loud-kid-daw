@@ -121,6 +121,7 @@ Navigation follows FL Studio (owner, 11 Dec 2026, T5), with Pro Tools' two zoom 
 | Move | Result |
 | --- | --- |
 | Ctrl + scroll | Zooms in or out around the mouse |
+| Alt + scroll | Makes every track and take lane taller or shorter, keeping what is under the mouse in place (owner, 21 Dec 2026). Locked take lanes and the bus rows keep their size |
 | Page Up, Page Down | Zooms in or out around the playhead |
 | Shift+1, Shift+2, Shift+3 | Three quick zoom levels (about 1 bar, 4 bars and 16 bars across the window) |
 | Shift+4, or Alt+A | Zooms to the whole song |

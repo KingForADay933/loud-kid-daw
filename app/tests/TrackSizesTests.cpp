@@ -43,6 +43,16 @@ void runTrackSizesTests (int& checks, int& failures)
     expect (s.lockedTo ("v1") == nullptr && s.laneHeight ("v1", "a") == 180 && s.laneHeight ("v1", "b") == defaultLane, "unlocking brings each lane's own size back");
     expect (s.setAllLanes ("v1", { "a", "b" }, 90) && s.laneHeight ("v1", "a") == 90 && s.laneHeight ("v1", "new") == 90, "resizing all lanes includes later takes");
 
+    Sizes z;
+    z.setLaneHeight ("v1", "a", 100);
+    z.lockLanes ("v2", "medium");
+    z.scaleTrack ("v1", { "a", "b" }, 1.5);
+    z.scaleTrack ("v2", { "c" }, 1.5);
+    expect (z.trackHeight ("v1") == 105 && z.laneHeight ("v1", "a") == 150 && z.laneHeight ("v1", "b") == 78, "scaling keeps a track's and its lanes' proportions");
+    expect (z.trackHeight ("v2") == 105 && z.laneHeight ("v2", "c") == 70, "scaling leaves locked lanes at their preset");
+    z.scaleTrack ("v1", { "a", "b" }, 0.01);
+    expect (z.trackHeight ("v1") == minHeight && z.laneHeight ("v1", "a") == minHeight, "scaling stops at the smallest size");
+
     expect (Sizes::fromJson ("not json {").laneHeight ("v1", "a") == defaultLane, "a damaged file gives the defaults");
     const auto odd = Sizes::fromJson (R"({"takeLanes":{"a":9999,"b":"tall"},"lockedLanes":{"v1":"gigantic"}})");
     expect (odd.laneHeight ("v1", "a") == maxHeight && odd.laneHeight ("v1", "b") == defaultLane && odd.lockedTo ("v1") == nullptr, "odd values are limited or skipped");

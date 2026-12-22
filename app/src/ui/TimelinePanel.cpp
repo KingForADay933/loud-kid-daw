@@ -332,7 +332,7 @@ void Ruler::mouseUp (const juce::MouseEvent&)
 
 TrackHeaders::TrackHeaders (TimelineState& s) : state (s)
 {
-    help (*this, "Track: click to select (Ctrl or Shift adds). Double-click the name to rename. Drag it up or down to reorder. Drag the line under a track or take lane to resize it (Ctrl+drag: all of them), or right-click for preset sizes.");
+    help (*this, "Track: click to select (Ctrl or Shift adds). Double-click the name to rename. Drag it up or down to reorder. Drag the line under a track or take lane to resize it (Ctrl+drag: all of them), right-click for preset sizes, or Alt+scroll to resize everything.");
 }
 
 TrackHeaders::Buttons TrackHeaders::buttonsFor (const TimelineRow& r, int y) const
@@ -378,8 +378,11 @@ TrackHeaders::Buttons TrackHeaders::buttonsFor (const TimelineRow& r, int y) con
         if (r.hasTakes)
         {
             b.takesFold = { getWidth() - 24, y + 7, 16, 16 };
-            b.laneSize = { getWidth() - 24, y + 24, 16, 16 };
-            b.filter = { getWidth() - 102, y + 24, 76, 15 };
+            if (r.mainHeight >= secondLineHeight)
+            {
+                b.laneSize = { getWidth() - 24, y + 24, 16, 16 };
+                b.filter = { getWidth() - 102, y + 24, 76, 15 };
+            }
             b.tune = { getWidth() - 66, y + 6, 38, 18 };
         }
     }
@@ -700,7 +703,7 @@ void TrackHeaders::paint (juce::Graphics& g)
         else
             g.drawText (r.track.getName(), x + 16, y + 5, (b.automation.isEmpty() ? getWidth() - 8 : b.automation.getX() - 4) - x - 16, 20,
                         juce::Justification::centredLeft, true);
-        if (! r.noClips() && r.mainHeight >= 50)
+        if (! r.noClips() && r.mainHeight >= secondLineHeight)
         {
             g.setColour (Pal::muted());
             g.setFont (lkc::Fonts::body (11.0f));
@@ -737,7 +740,7 @@ void TrackHeaders::paint (juce::Graphics& g)
             else arrow.addTriangle (fa.getX(), fa.getY(), fa.getRight(), fa.getY(), fa.getCentreX(), fa.getBottom());
             g.setColour (Pal::muted());
             g.fillPath (arrow);
-            if (r.mainHeight >= 50)
+            if (! b.filter.isEmpty())
             {
                 g.setColour (Pal::muted());
                 g.setFont (lkc::Fonts::body (10.0f, true));
@@ -870,7 +873,7 @@ juce::String TrackHeaders::getTooltip()
         if (b.solo.contains (pos)) return "Solo: hear only this track and others soloed";
         if (b.fold.contains (pos)) return "Fold or unfold this group";
         if (b.takesFold.contains (pos)) return "Show or hide this track's take lanes";
-        if (r.mainHeight >= 50 && b.laneSize.contains (pos))
+        if (b.laneSize.contains (pos))
         {
             if (auto* p = state.trackSizes.lockedTo (r.track.getId())) return "Take lanes are locked to " + juce::String (p->name) + ": click to change or unlock";
             return "Lock all of this track's take lanes to one size";
@@ -968,7 +971,7 @@ void TrackHeaders::mouseDown (const juce::MouseEvent& e)
             state.changed();
             return;
         }
-        if (r.mainHeight >= 50 && b.laneSize.contains (e.getPosition()))
+        if (b.laneSize.contains (e.getPosition()))
         {
             auto m = lockMenu (id, true);
             m.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea (localAreaToGlobal (b.laneSize)), [this, id] (int c)
@@ -1251,8 +1254,9 @@ void TrackHeaders::renameTrack (const TimelineRow& r, int y)
     namebox::wireCommitCancel (*nameEditor, finish);
 }
 
-void TrackHeaders::mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& w)
+void TrackHeaders::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
 {
+    if (e.mods.isAltDown() && ! e.mods.isCtrlDown()) { state.scrollTrackSizes (w.deltaY, e.y); return; }
     state.verticalScroll = juce::jlimit (0, juce::jmax (0, state.contentHeight() - getHeight() + 40),
                                          state.verticalScroll - (int) (w.deltaY * 300.0f));
     state.changed();

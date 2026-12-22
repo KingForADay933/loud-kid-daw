@@ -33,6 +33,16 @@ const Preset* findPreset (const juce::String& key)
 int Sizes::trackHeight (const juce::String& trackId, int fallback) const { return find (tracks, trackId, fallback); }
 void Sizes::setTrackHeight (const juce::String& trackId, int height) { tracks[trackId] = clampHeight (height); }
 
+void Sizes::scaleTrack (const juce::String& trackId, const juce::StringArray& takeIds, double factor)
+{
+    auto scaled = [factor] (int h) { return clampHeight (juce::roundToInt (h * factor)); };
+    tracks[trackId] = scaled (trackHeight (trackId));
+    if (takeIds.isEmpty() || lockedTo (trackId) != nullptr) return;
+    for (auto& id : takeIds)
+        if (auto it = lanes.find (id); it != lanes.end()) it->second = scaled (it->second);
+    booths[trackId] = scaled (find (booths, trackId, defaultLane));   // lanes with no size of their own
+}
+
 int Sizes::laneHeight (const juce::String& trackId, const juce::String& takeId) const
 {
     if (auto* p = lockedTo (trackId)) return p->height;

@@ -57,6 +57,8 @@ public:
     void showAddTrackMenu();
     void addVst3InstrumentTrack (const PluginRef&);
     static constexpr int addRowHeight = 36;
+    /** Tracks at least this tall have room for the line between the name and the buttons. */
+    static constexpr int secondLineHeight = 66;
 
 private:
     struct Buttons { juce::Rectangle<int> arm, mute, solo, fold, monitor, input, takesFold, filter, laneSize, tune, automation; };
