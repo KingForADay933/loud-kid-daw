@@ -37,6 +37,8 @@ public:
     ~MainComponent() override;
 
     SongSession& getSession() { return session; }
+    /** Keeps track and take lane sizes beside the song (on save, song close and quit). */
+    void saveViewSizes();
     MixerPanel& getMixer() { return mixer; }
     /** The mixer tab of the bottom panel (F9), optionally maximised over the timeline. */
     void setMixerOpen (bool open, bool maximise = false);
@@ -116,6 +118,9 @@ private:
     void refreshAll();
     void followPlayhead();
     void saveAs (std::function<void()> then = {});
+    /** Cache/view-sizes.json in the song folder; none for a song never saved. */
+    juce::File viewSizesFile() const;
+    void loadViewSizes();
     void save (std::function<void()> then = {});
     void openWithChooser();
     void importWithChooser();

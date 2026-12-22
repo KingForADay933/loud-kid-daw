@@ -60,7 +60,7 @@ To change one, say the PR and number (for example "22.3: change").
 - Dragging a mixer strip only changes the order, never groups or routing. *(open)* (#53.3)
 - Waveform height keys follow Pro Tools (Ctrl+Alt+] taller, Ctrl+Alt+[ shorter) but change one track, not all; Ctrl+Alt+\ puts it back. *(open)* (#63.1)
 - Waveform height goes from 0.25x to 32x, and each key press is 1.4x (two presses double it). *(open)* (#63.2)
-- Waveform height covers a vocal track's comp and all its take lanes, and lasts until the song is closed, like track heights. *(open)* (#63.3)
+- Waveform height covers a vocal track's comp and all its take lanes, and is remembered with the song folder like track sizes (not an undo step). *(open)* (#63.3)
 - The mix bus and master never move; in the playlist, buses reorder among themselves at the bottom. *(open)* (#53.4)
 - A split kit's own channels follow the kit while they still sit right after it. *(open)* (#53.5)
 
@@ -162,6 +162,11 @@ To change one, say the PR and number (for example "22.3: change").
 
 - VStrip preset "Off" keeps VStrip in place, bypassed, rather than removing it. (#23.1)
 - Pre/post-roll lengths and loop record are window settings, not saved in the song; punch markers are saved. (#23.2)
+- With nothing selected, pre-roll plays before the playhead and the take starts at the playhead; there is no post-roll, because nothing says where the take ends. *(open)* (#58.1)
+- Pre-roll that does not fit before bar 1 becomes a count-in of clicks, even with the metronome off. *(open)* (#58.2)
+- A selection or punch pass ignores a loop that ends inside it, for that pass only. *(open)* (#58.3)
+- With Loop rec on and a selection that is exactly the loop, the loop is recorded in cycles. *(open)* (#58.4)
+- MIDI from the playhead: notes played along with the pre-roll are dropped; a pickup in its last beat lands on the first beat. *(open)* (#58.5)
 - The Show filter always shows a take the comp is playing, even if rated below the filter. (#23.3)
 - A click on a take lane over silence fills that gap up to the take's own edges. (#23.4)
 - Up / Down only offer takes that cover the whole segment. (#23.5)
@@ -177,6 +182,11 @@ To change one, say the PR and number (for example "22.3: change").
 - Trimming a heard edge outwards extends the comp; trimming inwards leaves it alone. (#29.7)
 - A slice line or Ctrl+E across a vocal row splits every take lane. (#29.8)
 - Several clips moved onto a vocal row together share one new take lane. (#29.9)
+- Size presets for tracks and take lanes: Mini 34, Small 52, Medium 70, Large 120, Extra large 200, Jumbo 300 px. *(open)* (#61.1)
+- Take lanes start at Small (52 px; they were fixed at 38). *(open)* (#61.2)
+- Locked lanes refuse a drag; unlocking brings each lane's own size back. *(open)* (#61.3)
+- Track and take lane sizes are remembered with the song folder, but are not undo steps and don't mark the song unsaved. *(open)* (#61.4)
+- Alt+scroll resizes take lanes along with the tracks; locked lanes and bus rows keep their size. *(open)* (#61.5)
 
 ## VPitch (Spec 14)
 

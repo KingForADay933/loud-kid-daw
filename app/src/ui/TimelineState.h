@@ -1,13 +1,14 @@
 // LKA Campus: the timeline's on-screen state, shared by the toolbar, ruler, headers and lanes. AGPLv3.
 //
-// None of this is saved in the song: zoom, selection, tool, track heights and folding are
-// per window. Edits to the song go through TimelineEditor.
+// None of this is saved in the song: zoom, selection, tool and folding are per window, and track
+// and take lane sizes are kept beside the song (Cache/view-sizes.json). Edits to the song go through TimelineEditor.
 #pragma once
 #include "AutomationWriter.h"
 #include "MixerAudio.h"
 #include "RenderLogic.h"
 #include "TimelineEdits.h"
 #include "Tools.h"
+#include "TrackSizes.h"
 #include "Transport.h"
 #include "VocalLogic.h"
 #include "WaveZoom.h"
@@ -90,20 +91,17 @@ public:
     juce::int64 snapTick (juce::int64 t, bool alt) const { return snap.snap (t, gridTicks(), alt); }
 
     // ---- Rows ---------------------------------------------------------------------------
-    static constexpr int defaultTrackHeight = 70, minTrackHeight = 34, maxTrackHeight = 300, groupHeight = 30;
-    static constexpr int takeLaneHeight = 38;
+    static constexpr int groupHeight = 30;
     static constexpr int autoLaneHeight = 48, busRowHeight = 30;   // Spec 18
     /** Tracks whose automation lanes show (the header's "A"; folded by default). */
     std::set<juce::String> shownAutomation;
-    std::map<juce::String, int> trackHeights;
-    /** Waveform height per track, in wavezoom steps (0 = normal; only other values are kept).
-        Changes the picture only, never the sound. */
-    std::map<juce::String, int> waveSteps;
-    int waveStepsFor (const juce::String& trackId) const
-    {
-        auto it = waveSteps.find (trackId);
-        return it != waveSteps.end() ? it->second : 0;
-    }
+    /** Track and take lane heights, and which booths' lanes are locked to a preset. Also
+        the waveform height per track (a picture setting, never the sound). */
+    sizes::Sizes trackSizes;
+    /** Alt+scroll: every track and take lane grows or shrinks; what is under the mouse (y in the
+        lanes) stays there. Bus rows (automation only) and locked lanes keep their size. */
+    void scrollTrackSizes (float wheelDelta, int mouseY);
+    int waveStepsFor (const juce::String& trackId) const { return trackSizes.waveSteps (trackId); }
     /** Audio and vocal tracks have waveforms; the others have nothing to stretch. */
     static bool hasWaveforms (const Track& t) { return t.getType() == TrackType::audio || t.getType() == TrackType::vocal; }
     /** Sets a track's waveform height and says so in the help strip. */
@@ -148,6 +146,18 @@ public:
         Show, 808, VST3). The window sets them (the mixer does the work). */
     std::function<void (const juce::String& trackId)> onOpenInstrument, onChangeInstrument;
     void pushRecordSettings() { transport.setPrePostRoll (roll.pre(), roll.post()); transport.setLoopRecord (loopRecord); }
+
+    /** The pass being recorded, in ticks (set when record starts it, dropped when playback stops). */
+    std::optional<RollPlan> activeRoll;
+    void beginRoll (const RollPlan&);
+    /** Polled by the window: drops activeRoll once its pass has stopped; true when it just did.
+        Playback starts a moment after it is asked to, so a pass gets 2 s to begin. */
+    bool rollEnded();
+    /** What the ruler shows: the pass being recorded, else (stopped, a track armed, the roll on)
+        what a press of record would do. */
+    std::optional<RollPlan> shownRoll() const;
+    /** Count-in, pre-roll or post-roll playing now, for audio and MIDI passes alike. */
+    Transport::RollPhase rollPhase() const;
 
     // ---- Selection ----------------------------------------------------------------------
     std::set<juce::String> selectedClips;
@@ -222,8 +232,11 @@ public:
 
 private:
     juce::String rememberedTrack;
+    float sizeWheel = 0.0f;   // small trackpad moves add up until they are worth a pixel
     SongDocument* doc;
     Transport& transport;
+    bool rollPlayed = false;
+    juce::uint32 rollAskedAt = 0;
     std::unique_ptr<TimelineEditor> edits;
     std::unique_ptr<AutomationWriter> automation;
 };

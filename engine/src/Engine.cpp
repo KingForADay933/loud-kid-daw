@@ -43,6 +43,8 @@ void EngineCore::prepare (double sampleRate, int maxBlockSize, int numInputs, in
     punchedIn.store (false);
     writingPass.store (false);
     punchInAt = punchOutAt = stopAt = -1;
+    punchInAhead.store (false);
+    stopAhead.store (false);
     beginPreroll = -1;
     pendingDiscontinuity = true;
 }
@@ -99,6 +101,8 @@ void EngineCore::stopNow (juce::int64 pos, bool discard) noexcept
     playing.store (false);
     starting.store (false);
     punchInAt = punchOutAt = stopAt = -1;
+    punchInAhead.store (false);
+    stopAhead.store (false);
     if (beginPreroll >= 0)
     {
         // Stopped before it started: the pass never wrote, so close it as empty.
@@ -175,6 +179,8 @@ void EngineCore::applyCommand (const TransportCommand& c, juce::int64& pos, bool
             punchInAt = c.a;
             punchOutAt = c.b;
             stopAt = c.c;
+            punchInAhead.store (punchInAt >= 0);
+            stopAhead.store (stopAt >= 0);
             break;
     }
 }
@@ -249,7 +255,7 @@ void EngineCore::process (const float* const* in, int numIn, float* const* out, 
     for (int done = 0; done < n;)
     {
         int len = juce::jmin (block, n - done);
-        if (play)
+        if (play && countInLeft.load() <= 0)
         {
             // Events at this exact sample (Spec 4: punches and the selection's end are sample-exact).
             if (punchInAt >= 0 && pos == punchInAt)
@@ -260,6 +266,7 @@ void EngineCore::process (const float* const* in, int numIn, float* const* out, 
                     punchedIn.store (true);
                 }
                 punchInAt = -1;
+                punchInAhead.store (false);
             }
             if (punchOutAt >= 0 && pos == punchOutAt)
             {
@@ -312,6 +319,7 @@ void EngineCore::process (const float* const* in, int numIn, float* const* out, 
             b.playing = play && ! counting;
             b.countIn = counting;
             b.countInPos = countInTotal - countLeft;
+            b.countInTotal = countInTotal;
             b.punchedIn = punchedIn.load();
             b.discontinuity = disc;
             b.metronome = metronome.load();
@@ -446,6 +454,7 @@ void Engine::stopThreads()
 {
     builder.stop();
     disk.stop();
+    engineCore.recorder().stopWriterThread();
 }
 
 void Engine::prepare (double sampleRate, int maxBlock, int numInputs, int numOutputs)
@@ -956,6 +965,16 @@ void Engine::service()
     updateCapture();
 
     auto& rec = engineCore.recorder();
+    if (loopSetAside)
+    {
+        // Set aside for one pass only: back once that pass has played and its file is closed.
+        if (isPlaying()) loopSetAsidePlayed = true;
+        else if (loopSetAsidePlayed && ! rec.isPassOpen())
+        {
+            loopSetAside = options.ignoreLoop = false;
+            songChanged();
+        }
+    }
     if (rec.hasFailed() && engineCore.isWriting())
     {
         stop();
@@ -976,6 +995,7 @@ void Engine::service()
 void Engine::play()
 {
     if (isPlaying()) return;
+    restoreLoop();
     // QuickPunch without a mode (Spec 4, R2): with a track armed, playback writes a pass file from
     // the start, so a punch has handles back to here. With no punch it is deleted at stop.
     if (! engineCore.recorder().isPassOpen())
@@ -1231,28 +1251,33 @@ juce::Result Engine::record (std::optional<RecordRange> selection)
         return openPass (true, juce::jmin (twoSeconds, engineCore.recorder().historyAvailable()), false);
     }
 
-    const auto bar = snapshot->tempo.ticksToSamples (snapshot->tempo.ticksPerBar());
-    const auto pre = (juce::int64) std::llround (prerollBars * (double) bar);
-    const auto post = (juce::int64) std::llround (postrollBars * (double) bar);
+    restoreLoop();   // the last pass may have set it aside a moment ago
+    const auto& map = snapshot->tempo;
+    const auto bar = map.ticksToSamples (map.ticksPerBar()), beat = map.ticksToSamples (ticksPerQuarter);
+    const bool songMode = snapshot->playMode == PlayMode::song;
+    const bool hasRange = selection.has_value() && selection->end > selection->start;
+    const bool rangeIsLoop = hasRange && selection->start == snapshot->loopStart && selection->end == snapshot->loopEnd;
 
-    if (selection.has_value() && selection->end > selection->start)
-    {
-        // Selection record (Spec 4): pre-roll, punch over the range, post-roll, stop.
-        const auto start = juce::jmax<juce::int64> (0, selection->start - pre);
-        if (auto r = openPass (false, 0, false); r.failed()) return r;
-        locate (start);
-        engineCore.post ({ TransportCommand::Type::schedule, selection->start, selection->end, selection->end + post });
-        engineCore.post ({ TransportCommand::Type::play });
-        return juce::Result::ok();
-    }
-    if (loopRecord && snapshot->loopEnabled && snapshot->playMode == PlayMode::song)
+    if (loopRecord && snapshot->loopEnabled && songMode && (! hasRange || rangeIsLoop))
     {
         // Loop record: one continuous file, one take per cycle (Spec 4).
-        const auto start = juce::jmax<juce::int64> (0, snapshot->loopStart - pre);
         if (auto r = openPass (false, 0, true); r.failed()) return r;
-        locate (start);
-        engineCore.post ({ TransportCommand::Type::schedule, snapshot->loopStart, -1, -1 });
-        engineCore.post ({ TransportCommand::Type::play });
+        startRoll (planRoll (snapshot->loopStart, -1, prerollBars, 0.0, bar, beat));
+        return juce::Result::ok();
+    }
+    if (hasRange)
+    {
+        // Selection record (Spec 4): pre-roll, punch over the range, post-roll, stop.
+        if (auto r = openPass (false, 0, false); r.failed()) return r;
+        startRoll (planRoll (selection->start, selection->end, prerollBars, postrollBars, bar, beat));
+        return juce::Result::ok();
+    }
+    if (songMode && prerollBars > 0.0)
+    {
+        // From the playhead: the song starts earlier and the take starts where the playhead was.
+        const auto here = getPosition();
+        if (auto r = openPass (false, 0, false); r.failed()) return r;
+        startRoll (planRoll (here, -1, prerollBars, 0.0, bar, beat));
         return juce::Result::ok();
     }
     // Record from here, with 2 s of handle before the press (Spec 4 default).
@@ -1260,6 +1285,47 @@ juce::Result Engine::record (std::optional<RecordRange> selection)
         return r;
     engineCore.post ({ TransportCommand::Type::play });
     return juce::Result::ok();
+}
+
+void Engine::startRoll (const RollPlan& plan)
+{
+    // A loop that ends inside the pass would jump back before the punch-in or the end is reached,
+    // so the pass plays through it; service() puts it back after the pass.
+    const bool loopRecording = plan.stop < 0 && loopRecord && plan.in == snapshot->loopStart;
+    if (snapshot->playMode == PlayMode::song && snapshot->loopEnabled && ! loopRecording && plan.loopWouldCut (snapshot->loopEnd))
+    {
+        loopSetAside = options.ignoreLoop = true;
+        loopSetAsidePlayed = false;
+        rebuildNow();
+    }
+    locate (plan.start);
+    if (engineCore.recorder().isPassOpen())
+        engineCore.post ({ TransportCommand::Type::schedule, plan.in, plan.out, plan.stop });
+    if (plan.countIn > 0)
+        engineCore.post ({ TransportCommand::Type::countIn, plan.countIn });
+    engineCore.post ({ TransportCommand::Type::play });
+}
+
+void Engine::playRoll (const RollPlan& plan)
+{
+    if (isPlaying() || snapshot == nullptr) return;
+    restoreLoop();
+    startRoll (plan);
+}
+
+void Engine::restoreLoop()
+{
+    if (! loopSetAside) return;
+    loopSetAside = options.ignoreLoop = false;
+    rebuildNow();
+}
+
+Engine::RollPhase Engine::getRollPhase() const noexcept
+{
+    if (! isPlaying() || engineCore.isPunchedIn()) return RollPhase::none;
+    if (engineCore.isPunchInAhead())
+        return engineCore.getCountInLeft() > 0 ? RollPhase::countIn : RollPhase::preRoll;
+    return engineCore.isStopAhead() ? RollPhase::postRoll : RollPhase::none;
 }
 
 double Engine::recordMinutesLeft() const

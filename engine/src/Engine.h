@@ -5,6 +5,7 @@
 // the device callback runs EngineCore::process(). Every link between them is a lock-free queue,
 // ring or atomic.
 #pragma once
+#include "Roll.h"
 #include "Graph.h"
 #include "Preview.h"
 #include "Recorder.h"
@@ -68,6 +69,9 @@ public:
     bool isStarting() const noexcept       { return starting.load(); }
     bool isPunchedIn() const noexcept      { return punchedIn.load(); }
     bool isWriting() const noexcept        { return writingPass.load(); }
+    /** A scheduled punch-in is still ahead (pre-roll) / a scheduled stop is still ahead. */
+    bool isPunchInAhead() const noexcept   { return punchInAhead.load(); }
+    bool isStopAhead() const noexcept      { return stopAhead.load(); }
     juce::int64 getPosition() const noexcept { return position.load(); }
     /** Samples of count-in still to play (Spec 16); the position holds still meanwhile. */
     juce::int64 getCountInLeft() const noexcept { return countInLeft.load(); }
@@ -111,6 +115,7 @@ private:
 
     SpscQueue<TransportCommand> commands { 256 };
     std::atomic<bool> playing { false }, starting { false }, punchedIn { false }, writingPass { false };
+    std::atomic<bool> punchInAhead { false }, stopAhead { false };   // for the display
     std::atomic<bool> metronome { false }, deviceRunning { false };
     std::atomic<float> metronomeGain { 0.5f };   // -6 dB (Spec 8 default)
     std::atomic<int> startTimeoutMs { 500 };
@@ -127,8 +132,8 @@ private:
     bool pendingDiscontinuity = true;
     float peakHold = 0.0f;
 
-    Recorder rec;
     CaptureBuffer capture;
+    Recorder rec;                     // after capture: its writer thread uses it, so it must go first
     PreviewPlayer preview;
 };
 
@@ -249,10 +254,18 @@ public:
     // ---- Recording (Spec 4, Spec 8) -----------------------------------------------------
     struct RecordRange { juce::int64 start = 0, end = 0; };     // samples
     /** Ctrl+Space / F12 / numpad 3.
-        Stopped: selection record if a range is given (pre-roll, punch over the range, post-roll),
-        loop record if loop record is on and the loop is on, otherwise record from here.
+        Stopped: loop record if loop record is on and the loop is on (and no other range is given),
+        selection record if a range is given (pre-roll, punch over the range, post-roll),
+        otherwise from here until stop, with the pre-roll before it. Pre-roll that does not fit
+        before bar 1 is counted in.
         Playing: punches in, and on the next press out (QuickPunch without a mode, R2). */
     juce::Result record (std::optional<RecordRange> selection = {});
+    /** Plays a planned pass without recording audio (MIDI passes, Spec 16): from its start, after
+        its count-in, straight through a loop that would cut it. */
+    void playRoll (const RollPlan&);
+    enum class RollPhase { none, countIn, preRoll, postRoll };
+    /** Which part of the roll around a recording is playing now (none while punched in). */
+    RollPhase getRollPhase() const noexcept;
     /** Ctrl+Period: stops and keeps the pass as unused audio, no takes (Spec 8). */
     void discardPass();
     bool isRecording() const noexcept { return engineCore.isWriting(); }
@@ -340,6 +353,8 @@ public:
 private:
     GraphInput resolve (std::shared_ptr<const SessionSnapshot>);
     void updateSoloMutes();
+    void startRoll (const RollPlan&);
+    void restoreLoop();
     juce::Result openPass (bool punchNow, int preroll, bool loopRec);
     std::shared_ptr<InsertSlot> slotFor (const InsertInfo&);
     void checkLatencyChanges();
@@ -386,6 +401,7 @@ private:
     int latIn = 0, latOut = 0, latCal = 0;
     double prerollBars = 2.0, postrollBars = 1.0;  // Spec 4 defaults
     bool loopRecord = false;
+    bool loopSetAside = false, loopSetAsidePlayed = false;   // a pass is playing through the loop
     juce::String passId;
     int passNumber = 0;
     bool captureEnabled = true;
