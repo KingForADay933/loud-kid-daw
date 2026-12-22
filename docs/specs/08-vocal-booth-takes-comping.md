@@ -76,6 +76,7 @@ A vocal track shows its comp lane on top and one lane per take under it, open by
 | Listen | Plays this take instead of the comp until clicked again, so a user can hear a whole pass |
 | Right-click | Rename, colour, delete take (undoable; its ranges in the comp become silence, Spec 1), reveal the file |
 
+- **Lane sizes** (owner, 21 Dec 2026). Drag a lane's bottom edge in the header to resize it; Ctrl+drag resizes all of the track's lanes. Right-click a lane > Lane size picks a preset (Spec 9). The padlock on the track header locks all of its lanes, and takes recorded later, to one preset; unlocking brings each lane's own size back. Sizes are kept in the song folder (`Cache/view-sizes.json`), are not undo steps and never mark the song unsaved.
 - **Newest take on top.** Each new pass adds a lane directly under the comp lane.
 - **Colour.** Each take gets the next colour from the Loud Kid Sunset accents, in the order yellow, pink, violet, tangerine (owner kept these defaults, 11 Dec 2026). Any lane's colour can be changed by clicking its colour swatch in the lane header or from the right-click menu, and comp segments show the colour of the take they play. Matching colours across tracks recorded together is Phase 2 (Spec 1 already stores the pass id).
 - **Ratings filter.** "Show" at the bottom of the lanes picks All, 3 and up, 4 and up, or 5 only. It hides lanes from view; it never changes the comp or deletes anything (Spec 1).

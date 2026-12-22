@@ -22,7 +22,7 @@ void TimelineState::setDocument (SongDocument& d)
     selectedTracks.clear();
     currentSource.clear();
     lastAudioSource.clear();
-    trackHeights.clear();
+    trackSizes.clear();
     foldedGroups.clear();
     foldedTakes.clear();
     takeFilters.clear();
@@ -58,8 +58,7 @@ std::vector<TimelineRow> TimelineState::layoutRows() const
             auto lanes = t.getLanes();
             r.laneId = lanes.empty() ? juce::String() : lanes.front().getId();
         }
-        auto h = trackHeights.find (t.getId());
-        r.mainHeight = r.isGroup ? groupHeight : (h != trackHeights.end() ? h->second : defaultTrackHeight);
+        r.mainHeight = r.isGroup ? groupHeight : trackSizes.trackHeight (t.getId());
         r.height = r.mainHeight;
         r.y = y;
         if (t.getType() == TrackType::vocal)
@@ -68,8 +67,9 @@ std::vector<TimelineRow> TimelineState::layoutRows() const
             if (foldedTakes.count (t.getId()) == 0)
                 for (auto& take : vocal::laneTakes (t, filterFor (t.getId())))
                 {
-                    r.takeLanes.push_back ({ take.getId(), y + r.height, takeLaneHeight });
-                    r.height += takeLaneHeight;
+                    const int h = trackSizes.laneHeight (t.getId(), take.getId());
+                    r.takeLanes.push_back ({ take.getId(), y + r.height, h });
+                    r.height += h;
                 }
         }
         if (! r.isGroup && shownAutomation.count (t.getId()) > 0)
@@ -99,8 +99,7 @@ std::vector<TimelineRow> TimelineState::layoutRows() const
         TimelineRow r;
         r.track = t;
         r.isBusRow = true;
-        auto h = trackHeights.find (t.getId());
-        r.mainHeight = h != trackHeights.end() ? juce::jmax (busRowHeight, h->second) : busRowHeight;
+        r.mainHeight = trackSizes.trackHeight (t.getId(), busRowHeight);
         r.height = r.mainHeight;
         r.y = y;
         if (shownAutomation.count (t.getId()) > 0)

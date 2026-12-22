@@ -93,16 +93,16 @@ MainComponent::MainComponent (std::unique_ptr<Transport> t)
 
     state.onChanged = [this] { refresher.triggerAsyncUpdate(); };
     session.onSongReplaced = [this] { songReplaced(); };
-    session.onSongClosing = [this] { importJob.reset(); transport->setSong (nullptr); };
+    session.onSongClosing = [this] { saveViewSizes(); importJob.reset(); transport->setSong (nullptr); };
     session.onNotice = [this] (const juce::String& text)
     {
         state.transientMessage = text;
         messageShownAt = 0;
         state.changed();
     };
-    session.onTitleChanged = [this] { refreshAll(); };
+    session.onTitleChanged = [this] { saveViewSizes(); refreshAll(); };
     session.isRecording = [this] { return transport->isRecording(); };
-    session.onBeforeSave = [this] { mixer.capturePluginStates(); };
+    session.onBeforeSave = [this] { mixer.capturePluginStates(); saveViewSizes(); };
     transport->songFolder = [this]
     {
         if (auto* f = session.getFolder()) return f->getFolder();
@@ -246,6 +246,7 @@ void MainComponent::songReplaced()
     waveforms.clear();
     clipboard = {};
     state.setDocument (doc);
+    loadViewSizes();
     mixer.songReplaced();
     pushCurrentPatterns();
     if (bypassPluginOnOpen.isNotEmpty())
@@ -262,6 +263,29 @@ void MainComponent::songReplaced()
         if (n > 0) state.transientMessage = bypassPluginOnOpen + " is bypassed after the crash. Click its dot to turn it back on.";
     }
     refreshAll();
+}
+
+juce::File MainComponent::viewSizesFile() const
+{
+    auto* f = session.getFolder();
+    return f != nullptr ? f->getSubfolder ("Cache").getChildFile ("view-sizes.json") : juce::File();
+}
+
+void MainComponent::loadViewSizes()
+{
+    const auto file = viewSizesFile();
+    if (file.existsAsFile()) state.trackSizes = sizes::Sizes::fromJson (file.loadFileAsString());
+}
+
+void MainComponent::saveViewSizes()
+{
+    // Best effort: a file that can't be written only means default sizes on the next open.
+    const auto file = viewSizesFile();
+    if (file == juce::File()) return;
+    const auto text = state.trackSizes.toJson();
+    if (file.existsAsFile() ? file.loadFileAsString() == text : text == sizes::Sizes().toJson()) return;
+    file.getParentDirectory().createDirectory();
+    writeFileAtomically (file, text);
 }
 
 void MainComponent::showExport()
@@ -738,7 +762,7 @@ void MainComponent::finishRender()
     const auto file = done->getRendered().file.file.fromLastOccurrenceOf ("/", false, false);
     if (newTrack.isNotEmpty())
     {
-        if (plan.wholeTrack) state.trackHeights[plan.trackId] = TimelineState::minTrackHeight;   // muted and folded
+        if (plan.wholeTrack) state.trackSizes.setTrackHeight (plan.trackId, sizes::minHeight);   // muted and folded
         state.selectedTracks = { newTrack };
         say ("Rendered " + plan.describe + " to a new track (" + file + "). Right-click its name for Unrender.");
     }

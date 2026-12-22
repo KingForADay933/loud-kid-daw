@@ -201,7 +201,11 @@ public:
     void shutdown() override
     {
         shotComponent = nullptr;
-        if (window != nullptr) window->getMain().getSession().closeCleanly();
+        if (window != nullptr)
+        {
+            window->getMain().saveViewSizes();
+            window->getMain().getSession().closeCleanly();
+        }
         window = nullptr;
         pluginHost = nullptr;   // a normal quit clears the plug-in crash marker
     }
@@ -496,7 +500,7 @@ private:
             // 10: Hook Vox's take lanes and comp (Spec 8), a comp segment selected and a boundary's
             // crossfade showing. 11: the Add vocal booth panel over the same view.
             for (auto& r : rows)
-                if (r.track.getName() != "Hook Vox") s.trackHeights[r.track.getId()] = 40;
+                if (r.track.getName() != "Hook Vox") s.trackSizes.setTrackHeight (r.track.getId(), 40);
             main.getBottomPanel().setPanelHeight (BottomPanel::minHeight);
             s.view.showRange (bar * 3 + ticksPerQuarter * 2, bar * 9);
             s.setPlayheadTick (bar * 6 + ticksPerQuarter);
@@ -536,7 +540,7 @@ private:
                 }
             }
             for (auto& r : s.layoutRows())
-                if (r.track.getName() != "Hook Vox" && r.track.getName() != "Hook Double") s.trackHeights[r.track.getId()] = 40;
+                if (r.track.getName() != "Hook Vox" && r.track.getName() != "Hook Double") s.trackSizes.setTrackHeight (r.track.getId(), 40);
             main.getBottomPanel().setPanelHeight (BottomPanel::minHeight);
             s.view.showRange (bar * 3 + ticksPerQuarter * 2, bar * 9);
             main.resized();
@@ -555,7 +559,7 @@ private:
                 if (r.track.getName() == "Guitar loop" && ! clipsOf ((size_t) (&r - rows.data())).empty())
                     guitarClip = clipsOf ((size_t) (&r - rows.data())).back().getId();
                 if (r.track.getName() == "Hook Vox") hookTrack = r.track.getId();
-                if (r.track.getName() != "Hook Vox") s.trackHeights[r.track.getId()] = 52;
+                if (r.track.getName() != "Hook Vox") s.trackSizes.setTrackHeight (r.track.getId(), 52);
             }
             if (guitarClip.isNotEmpty())
             {
@@ -601,7 +605,7 @@ private:
             for (auto& t : doc.getSong().getTracks()) if (t.getType() == TrackType::master) master = t.getId();
             for (auto& r : rows)
             {
-                s.trackHeights[r.track.getId()] = 46;
+                s.trackSizes.setTrackHeight (r.track.getId(), 46);
                 s.foldedTakes.insert (r.track.getId());   // room for the lanes
             }
             if (gtr.isNotEmpty())
@@ -765,7 +769,7 @@ private:
             for (auto& t : doc.getSong().getTracks())
                 if (t.getName() == "Hook Vox") s.rendering[t.getId()] = 0.62;
             s.foldedTakes.clear();
-            for (auto& r : s.layoutRows()) { s.trackHeights[r.track.getId()] = 62; s.foldedTakes.insert (r.track.getId()); }
+            for (auto& r : s.layoutRows()) { s.trackSizes.setTrackHeight (r.track.getId(), 62); s.foldedTakes.insert (r.track.getId()); }
             main.getBottomPanel().setPanelHeight (BottomPanel::minHeight);
             s.transientMessage = "Rendered 4 pattern clips on Kit to a new track (Kit R1.wav). Right-click its name for Unrender.";
             main.resized();
@@ -907,7 +911,7 @@ private:
                 const auto name = r.track.getName();
                 const bool tall = name == "Pad (stereo)" || name == "Guitar loop" || name == "Vocal 1";
                 s.foldedTakes.insert (r.track.getId());
-                s.trackHeights[r.track.getId()] = scene == 34 ? (name == "Vocal 1" ? 300 : 34) : (tall ? 130 : 34);
+                s.trackSizes.setTrackHeight (r.track.getId(), scene == 34 ? (name == "Vocal 1" ? 300 : 34) : (tall ? 130 : 34));
             }
             if (scene == 34)
             {
@@ -920,6 +924,21 @@ private:
             {
                 s.view.showBars (8, bar, 0);
             }
+        }
+        else if (scene == 35 || scene == 36)
+        {
+            // Take lane sizes. 35: Hook Vox's top take made tall for editing, the others small.
+            // 36: every lane locked to Medium (the padlock on the track).
+            main.getBottomPanel().setPanelHeight (0);
+            for (auto& r : s.layoutRows())
+            {
+                if (r.track.getName() != "Hook Vox") { s.trackSizes.setTrackHeight (r.track.getId(), 34); s.foldedTakes.insert (r.track.getId()); continue; }
+                s.selectedTracks = { r.track.getId() };
+                if (scene == 36) s.trackSizes.lockLanes (r.track.getId(), "medium");
+                else if (! r.takeLanes.empty()) s.trackSizes.setLaneHeight (r.track.getId(), r.takeLanes.front().takeId, 160);
+            }
+            s.view.showRange (bar * 3 + ticksPerQuarter * 2, bar * 9);
+            main.resized();
         }
         else if (scene == 23 || scene == 24)
         {

@@ -1,13 +1,14 @@
 // LKA Campus: the timeline's on-screen state, shared by the toolbar, ruler, headers and lanes. AGPLv3.
 //
-// None of this is saved in the song: zoom, selection, tool, track heights and folding are
-// per window. Edits to the song go through TimelineEditor.
+// None of this is saved in the song: zoom, selection, tool and folding are per window, and track
+// and take lane sizes are kept beside the song (Cache/view-sizes.json). Edits to the song go through TimelineEditor.
 #pragma once
 #include "AutomationWriter.h"
 #include "MixerAudio.h"
 #include "RenderLogic.h"
 #include "TimelineEdits.h"
 #include "Tools.h"
+#include "TrackSizes.h"
 #include "Transport.h"
 #include "VocalLogic.h"
 #include <map>
@@ -89,12 +90,12 @@ public:
     juce::int64 snapTick (juce::int64 t, bool alt) const { return snap.snap (t, gridTicks(), alt); }
 
     // ---- Rows ---------------------------------------------------------------------------
-    static constexpr int defaultTrackHeight = 70, minTrackHeight = 34, maxTrackHeight = 300, groupHeight = 30;
-    static constexpr int takeLaneHeight = 38;
+    static constexpr int groupHeight = 30;
     static constexpr int autoLaneHeight = 48, busRowHeight = 30;   // Spec 18
     /** Tracks whose automation lanes show (the header's "A"; folded by default). */
     std::set<juce::String> shownAutomation;
-    std::map<juce::String, int> trackHeights;
+    /** Track and take lane heights, and which booths' lanes are locked to a preset. */
+    sizes::Sizes trackSizes;
     std::set<juce::String> foldedGroups;
     std::vector<TimelineRow> layoutRows() const;
     int contentHeight() const;

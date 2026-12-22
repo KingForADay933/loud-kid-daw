@@ -25,7 +25,7 @@ The timeline is the centre of the one window (design plan, main surfaces): a too
 - **Adding tracks.** The "+" under the last track offers Instrument (Talent Show or a VST3 instrument), Audio, Vocal (same as "Add vocal booth", Spec 8), Bus and FX bus (Spec 10).
 - **Group tracks.** Select tracks and press Ctrl+G: they fold under a new Group track whose strip is their bus, routed to the mix bus, as one undo step (owner adopted Ableton's group tracks, 11 Dec 2026, S3). The group header's arrow folds and unfolds them. Ungroup is in its right-click menu. Pro Tools' Ctrl+G (a linked-fader group) is not in Phase 1; Ctrl+Shift+G is kept free for it.
 - **Reordering.** Drag a track header up or down; a yellow line shows where it lands. Several selected tracks move together, and a group takes its tracks along. Dropping a track between a group's tracks puts it in the group (the line is indented); dragging it out takes it out. Buses reorder among themselves at the bottom; the mix bus and master stay put. The mixer shows the same order.
-- **Track heights.** Drag the divider under a track; Ctrl+drag resizes every track.
+- **Track heights.** Drag the divider under a track; Ctrl+drag resizes every track. Right-click > Track size picks a preset: Mini (34 px), Small (52), Medium (70, the default), Large (120), Extra large (200) or Jumbo (300); with several tracks selected, all of them take it. Take lanes use the same list (Spec 8).
 
 ## Tools
 
